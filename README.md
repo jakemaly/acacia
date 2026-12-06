@@ -16,6 +16,3 @@ Upon death, the model creates a reflection on why it died, deriving the earliest
 
 ## so what?
 Acacia represents a fundamental shift in AI systems, with implications for physical intelligence, robotics, and recursive self-improvement. Traditional long-horizon agent tasks like those found in Software Engineering have a static environment - if you don't change anything, nothing happens. In Minecraft, the world is constantly changing around you, and no two environments will ever be the same. Acacia shows that dynamic environments demand continuous learning and adaptation that persist past training cutoffs, especially for Transformer-based models (LLMs, VLAs, etc). 
-
-## closing
-Acacia is still a work-in-progress. Currently, the agent is capable enough to beat the game in Easy and Normal mode. However, beating the game in Hardcore Mode is the current challenge, and requires a lot of engineering efforts to make it a reality due to the long-horizon and costly nature.
