@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { filterStatusPlayers } from '../src/status-privacy.mjs';
 import { gameTools } from '../src/game-tools.mjs';
-import { freshPrivateSession, initialAgentPrompt } from '../src/pi.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { freshPrivateSession, initialAgentPrompt, latestSession } from '../src/pi.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -91,4 +91,15 @@ test('legacy hunt results do not reveal another collector', () => {
 test('status without a player list is left intact', () => {
   const raw = { content: [{ type: 'text', text: 'overworld (survival)\nHostiles: creeper nearby' }] };
   assert.deepEqual(filterStatusPlayers(raw), raw);
+});
+
+test('continues the newest saved session or starts one', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'latest-session-'));
+  t.after(() => rm(dir, { recursive: true }));
+  await writeFile(join(dir, 'activity.jsonl'), '{}\n');
+  assert.equal((await latestSession(dir)).getEntries().length, 0);
+  const saved = freshPrivateSession(dir);
+  saved.appendMessage({ role: 'user', content: [{ type: 'text', text: 'return portal 5,38,-19' }], timestamp: 1 });
+  saved.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Noted.' }], timestamp: 2 });
+  assert.equal((await latestSession(dir)).getSessionId(), saved.getSessionId());
 });

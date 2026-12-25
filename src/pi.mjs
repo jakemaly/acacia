@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,6 +42,11 @@ export function gameplaySystemPrompt({ objectives = false } = {}) {
 
 export function freshPrivateSession(directory) {
   return SessionManager.create(directory, directory);
+}
+
+export async function latestSession(directory) {
+  const name = (await readdir(directory)).filter(file => /^\d{4}-.*\.jsonl$/.test(file)).sort().at(-1);
+  return name ? SessionManager.open(join(directory, name)) : freshPrivateSession(directory);
 }
 
 export function initialAgentPrompt(promptText, resumeSession, instruction) {
@@ -109,7 +114,7 @@ export async function openai(agentDir, { modelId: requestedModel = modelId } = {
 export const claudeModelId = 'claude-sonnet-5-6';
 const claudeBridge = fileURLToPath(import.meta.resolve('pi-claude-bridge/src/index.ts'));
 export const claudeBridgeConfig = {
-  provider: { strictMcpConfig: true, userSettings: false, systemPromptPreset: false, forceTwoHundredK: [claudeModelId] },
+  provider: { strictMcpConfig: true, userSettings: false, systemPromptPreset: false },
 };
 
 export async function claude(agentDir, { modelId: requestedModel = claudeModelId } = {}) {
@@ -123,7 +128,7 @@ export async function claude(agentDir, { modelId: requestedModel = claudeModelId
   if (failure) throw new Error(`Claude bridge did not load: ${failure}`);
   const model = runtime.getModel('claude-bridge', requestedModel);
   if (!model) throw new Error(`The Claude bridge does not provide ${requestedModel}.`);
-  return { runtime, model, thinkingLevel: 'low', extensionPaths: [claudeBridge] };
+  return { runtime, model, thinkingLevel: 'low', extensionPaths: [claudeBridge], compactAtTokens: 300_000, continueSession: true };
 }
 
 export async function play({ directory, socket, remoteMcp, agentDir, signal, record, promptText, collectContext = false,
@@ -131,7 +136,7 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
   const labController = lab?.controller?.type;
   const planned = ['deterministic', 'hybrid'].includes(labController);
   const needsInference = !['tool', 'idle', 'deterministic'].includes(labController);
-  const { runtime, model, thinkingLevel: selectedThinking = thinkingLevel, extensionPaths = [] } = needsInference ? await inference(agentDir, { modelId: requestedModel }) : {};
+  const { runtime, model, thinkingLevel: selectedThinking = thinkingLevel, extensionPaths = [], compactAtTokens, continueSession } = needsInference ? await inference(agentDir, { modelId: requestedModel }) : {};
   if (needsInference && requestedModel && model?.id !== requestedModel) {
     throw new Error(`Inference did not select ${requestedModel}.`);
   }
@@ -486,7 +491,7 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
       const brief = episode && hardcoreStagePrompt(episode.selection.stage);
       const handoff = () => `Verified current state:\n${JSON.stringify(episode.current().handoff)}`;
       const settingsManager = SettingsManager.inMemory({
-        compaction: { enabled: true, reserveTokens: Math.floor(model.contextWindow * 0.4) },
+        compaction: { enabled: true, reserveTokens: compactAtTokens ? model.contextWindow - compactAtTokens : Math.floor(model.contextWindow * 0.4) },
         cacheWarming: 'off',
       });
       const resourceLoader = new DefaultResourceLoader({
@@ -498,7 +503,7 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
       playSignal.throwIfAborted();
       ({ session } = await createAgentSession({
         cwd: directory, agentDir, model, modelRuntime: runtime, thinkingLevel: selectedThinking, settingsManager, resourceLoader,
-        sessionManager: freshPrivateSession(directory),
+        sessionManager: resumeSession && continueSession ? await latestSession(directory) : freshPrivateSession(directory),
         customTools: tools, noTools: 'all', tools: tools.map(tool => tool.name),
       }));
       if (extensionPaths.length) await session.bindExtensions({});

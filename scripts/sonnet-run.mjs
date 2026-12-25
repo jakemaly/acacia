@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,10 +13,9 @@ const { claude, claudeBridgeConfig, claudeModelId } = await import('../src/pi.mj
 const { recoverRuns, startRun } = await import('../src/run.mjs');
 await writeFile(join(agentDir, 'claude-bridge.json'), JSON.stringify({ provider: {
   ...claudeBridgeConfig.provider, pathToClaudeCodeExecutable: join(homedir(), '.local/bin/claude') } }));
-const release = JSON.parse(await readFile(new URL('../deploy/sonnet-release.json', import.meta.url), 'utf8'));
 await recoverRuns(root);
 const run = startRun({
-  root, agentDir, id: resumeId, resume: Boolean(resumeId), pinnedRelease: release, inference: claude,
+  root, agentDir, id: resumeId, resume: Boolean(resumeId), image: process.env.ACACIA_IMAGE ?? 'minecraft-mine-ai:sonnet', inference: claude,
   modelId: claudeModelId, thinkingLevel: 'low', hardcore: true, stagedHardcore: false, recoverRuntime: true,
   host: '127.0.0.1', viewerPort: 3177, gamePort: 25677, allowed: new Set(['127.0.0.1']),
   jar: process.env.MINECRAFT_SERVER_JAR,

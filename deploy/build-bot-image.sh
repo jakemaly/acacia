@@ -40,7 +40,7 @@ tar --extract --file="$context/source.tar" --directory="$context/deploy/mine-ai-
 rm "$context/source.tar"
 printf '%s\n' "$commit" > "$context/deploy/mine-ai-source.commit"
 
-image_tag='minecraft-mine-ai:acacia-fork-compat'
+image_tag="${MINE_AI_IMAGE_TAG:-minecraft-mine-ai:acacia-fork-compat}"
 temporary_tag="minecraft-mine-ai:build-$$"
 previous_image="$(docker image inspect --format '{{.Id}}' "$image_tag" 2>/dev/null || true)"
 docker build \
@@ -51,7 +51,7 @@ docker build \
   --build-arg "ACACIA_SOURCE_WORKING_TREE=$working_tree" \
   --build-arg "ACACIA_SOURCE_DIGEST=$source_digest" \
   --file "$context/deploy/Dockerfile" --tag "$temporary_tag" "$context"
-if [[ "$previous_image" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+if [[ -z "${MINE_AI_IMAGE_TAG:-}" && "$previous_image" =~ ^sha256:[a-f0-9]{64}$ ]]; then
   docker tag "$previous_image" minecraft-mine-ai:previous
 fi
 docker tag "$temporary_tag" "$image_tag"

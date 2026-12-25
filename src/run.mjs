@@ -375,7 +375,7 @@ export function startRun(config) {
       const promptText = config.lab?.instruction ?? config.lab?.fixture?.instruction ??
         (extraInstructions ? `${gameplay.trimEnd()}\n\n${extraInstructions}` : gameplay);
       const selectedImage = (resume && savedManifest?.imageDigest) || config.lab?.image || config.collection?.runtime?.image ||
-        config.pinnedRelease?.localImage || mineImage;
+        config.pinnedRelease?.localImage || config.image || mineImage;
       const inspected = await inspectGameImage(selectedImage, { signal, onBuild: () => {
         run.detail = 'Minecraft image is missing. Building the current version automatically.';
       } });
