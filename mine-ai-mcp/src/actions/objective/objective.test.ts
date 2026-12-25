@@ -8,10 +8,9 @@ import { botFixture } from "../../test-support/bot.js";
 import { deferred } from "../../test-support/async.js";
 import { actionResultSchema, defineAction, type ActionContext, type ActionResult, type RequestExecution } from "../action.js";
 import type { ExploreFrontierResult, FortressEvidence } from "../explore-frontier/contract.js";
-import { collectBlockInputSchema } from "../collect-block/contract.js";
 import { objectiveSchema } from "./contract.js";
 import { createRunObjectiveAction } from "./index.js";
-import { NETHER_SCAFFOLD_STOCK, objectiveRoute, stockedRoute } from "./routes.js";
+import { objectiveRoute } from "./routes.js";
 
 const inputSchema = z.looseObject({});
 const resultSchema = actionResultSchema({});
@@ -284,40 +283,6 @@ test("a fortress search approaches observed brick footing before hunting and ret
   assert.deepEqual(result.value, { blocked: null, verified: { rods: 1, target: 1, returned: true, returnPortal, fortress } });
 });
 
-test("a healthy fed bot continues an empty fortress search from where it stopped, but goes home when hurt", () => {
-  const returnPortal = { x: 4, y: 60, z: 9 };
-  for (const [health, food, stays] of [[20, 16, true], [15, 16, false], [20, 7, false]] as const) {
-    const bot = botFixture({ dimension: "the_nether", blocks: { "4,60,9": "nether_portal" }, items: [{ name: "bread", count: food }] });
-    bot.health = health;
-    const route = objectiveRoute(bot, objectiveSchema.parse({ kind: "fortress_sortie", search: [{ heading: 90, chunks: 2 }],
-      return_portal: returnPortal }));
-    route.next();
-    const next = route.next(fortressFrontier());
-    if (!stays) {
-      assert.equal(next.done, false);
-      assert.equal(next.value.action, "enter_nether_portal");
-      continue;
-    }
-    assert.equal(next.done, true);
-    assert.match(next.value.blocked ?? "", /stayed here instead of returning/);
-    assert.deepEqual(next.value.verified, { rods: 0, target: 15, returned: false, returnPortal });
-  }
-});
-
-test("a sighted fortress without observed footing is reported in place instead of abandoned", () => {
-  const returnPortal = { x: 4, y: 60, z: 9 };
-  const bot = botFixture({ dimension: "the_nether", blocks: { "4,60,9": "nether_portal" }, groundY: null, items: [{ name: "bread", count: 16 }] });
-  bot.health = 20;
-  const route = objectiveRoute(bot, objectiveSchema.parse({ kind: "fortress_sortie", search: [{ heading: 0, chunks: 8 }],
-    return_portal: returnPortal }));
-  route.next();
-  const fortress = { kind: "nether_bricks" as const, position: { x: 172, y: 37, z: -172 } };
-  const next = route.next(fortressFrontier(fortress));
-  assert.equal(next.done, true);
-  assert.match(next.value.blocked ?? "", /without a standable approach.*Travel to the observed fortress/);
-  assert.deepEqual(next.value.verified, { rods: 0, target: 15, returned: false, returnPortal, fortress });
-});
-
 test("a fortress search without a sighting returns without waiting for blazes in empty territory", () => {
   const returnPortal = { x: 4, y: 60, z: 9 };
   const bot = botFixture({ dimension: "the_nether", blocks: { "4,60,9": "nether_portal" } });
@@ -456,14 +421,11 @@ test("the End objective changes method after a missed arrow, then advances past 
   assert.deepEqual(routeResult(output).verified, { crystalsDestroyed: 1, loadedCrystalsRemaining: 1 });
 });
 
-test("no loaded dragon is waited for, then is a blocker and never victory", () => {
-  const route = objectiveRoute(botFixture({ dimension: "the_end" }), objectiveSchema.parse({ kind: "dragon_fight" }));
-  const wait = route.next();
-  assert.ok(!wait.done);
-  assert.equal(wait.value.action, "wait_for_dragon_fountain");
-  const output = route.next({ status: "failed", error: "The fountain did not load." });
-  assert.ok(output.done);
-  assert.match(output.value.blocked ?? "", /absence does not verify victory/);
+test("no loaded dragon is a blocker and never victory", async () => {
+  const action = createRunObjectiveAction(botFixture({ dimension: "the_end" }), () => []);
+  const output = await new ActionRunner().run(action, { objective: { kind: "dragon_fight" } });
+  assert.equal(output.result.status, "failed");
+  assert.match(routeResult(output).blocked ?? "", /absence does not verify victory/);
 });
 
 test("strict bed objective reports a failed cycle without conventional dragon attacks", () => {
@@ -667,42 +629,4 @@ test("an empty but safely finished hunt can use a fresh target without retrying 
   const end = route.next({ status: "failed", error: "Shelter blocked" });
   assert.equal(end.done, true);
   assert.equal(end.value.blocked, "Shelter blocked");
-});
-
-test("Nether travel restocks bridge blocks before departing and again when a crossing uses them up", () => {
-  const items = [{ name: "netherrack", count: 17 }];
-  const bot = botFixture({ items });
-  bot.game.dimension = "the_nether";
-  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })));
-  const first = route.next();
-  assert.equal(first.done, false);
-  assert.equal(first.value.action, "collect_block");
-  assert.equal(collectBlockInputSchema.parse(first.value.args).block_name, "netherrack");
-  items[0]!.count = NETHER_SCAFFOLD_STOCK - 1;
-  assert.deepEqual((route.next({ status: "succeeded" }).value as { args: unknown }).args, { block_name: "netherrack", count: 1 });
-  items[0]!.count = NETHER_SCAFFOLD_STOCK;
-  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "navigate");
-  items[0]!.count = 0;
-  assert.equal((route.next({ status: "failed", error: "stranded" }).value as { action: string }).action, "collect_block");
-  items[0]!.count = NETHER_SCAFFOLD_STOCK;
-  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "navigate");
-  assert.equal(route.next({ status: "succeeded" }).done, true);
-});
-
-test("travel outside the Nether never mines for bridge blocks", () => {
-  const bot = botFixture({ items: [] });
-  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })));
-  assert.equal((route.next().value as { action: string }).action, "navigate");
-  assert.equal(route.next({ status: "failed", error: "blocked" }).done, true);
-});
-
-test("a body stranded on a bridge walks back to solid ground before mining bridge blocks", () => {
-  const bot = botFixture({ blocks: { "0,63,0": "netherrack" }, position: { x: 0.5, y: 64, z: 0.5 }, groundY: 0, items: [] });
-  bot.game.dimension = "the_nether";
-  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })),
-    () => ({ x: -30, y: 64, z: 0 }));
-  const back = route.next().value as { action: string; args: unknown };
-  assert.equal(back.action, "navigate");
-  assert.deepEqual(back.args, { x: -30, y: 64, z: 0, range: 1 });
-  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "collect_block");
 });

@@ -1,0 +1,24 @@
+{
+  "id": "critical-health-handoff",
+  "name": "Critical health during travel",
+  "description": "Expose a long-running travel action to critical damage before its first observation.",
+  "version": 1,
+  "seed": "61006",
+  "worldType": "flat",
+  "difficulty": "normal",
+  "controller": {
+    "type": "tool",
+    "name": "navigate",
+    "arguments": { "x": 120, "y": -59, "z": 0, "range": 1, "rationale": "Test monitoring during a long journey." }
+  },
+  "timeLimitMs": 60000,
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/gamerule naturalRegeneration false",
+    "/fill -3 -60 -3 3 -60 3 minecraft:stone",
+    "/fill -2 -59 -2 2 -56 2 minecraft:air",
+    "/tp Acacia 0.5 -59 0.5"
+  ],
+  "activateCommands": ["/damage Acacia 12 minecraft:generic"],
+  "checks": [{ "kind": "toolResult", "path": "handoff.healthCritical", "equals": true }]
+}

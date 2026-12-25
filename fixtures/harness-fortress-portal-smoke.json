@@ -1,0 +1,84 @@
+{
+  "id": "harness-fortress-portal-smoke",
+  "name": "Fortress rod pickup and portal crossing",
+  "description": "Confirm collection and a real return portal in the generated fortress under one action. One already wounded, stationary blaze with a deterministic rod drop isolates ownership, evidence, and portal traversal from crossfire.",
+  "version": 1,
+  "seed": "-5335131384818472281",
+  "worldType": "normal",
+  "difficulty": "hard",
+  "controller": {
+    "type": "tool",
+    "name": "run_objective",
+    "arguments": {
+      "objective": {
+        "kind": "fortress_sortie",
+        "rods": 1,
+        "return_portal": {
+          "x": -28,
+          "y": 81,
+          "z": 350
+        },
+        "observe_for_ms": 5000
+      },
+      "rationale": "Gather one new blaze rod, then actually return through the known north portal."
+    }
+  },
+  "timeLimitMs": 90000,
+  "prepareBefore": [
+    "/execute in minecraft:the_nether run forceload add -48 344 -18 368"
+  ],
+  "preflight": [
+    {
+      "dimension": "minecraft:the_nether",
+      "pos": {
+        "x": -28,
+        "y": 82,
+        "z": 357
+      },
+      "name": "spawner"
+    }
+  ],
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/execute in minecraft:the_nether run fill -29 80 350 -26 84 350 minecraft:obsidian",
+    "/execute in minecraft:the_nether run fill -28 81 350 -27 83 350 minecraft:nether_portal[axis=x]",
+    "/execute in minecraft:the_nether run fill -29 80 351 -26 80 353 minecraft:nether_bricks",
+    "/execute in minecraft:the_nether run fill -29 81 351 -26 83 353 minecraft:air",
+    "/execute in minecraft:the_nether run data merge block -28 82 357 {Delay:32767s}",
+    "/execute in minecraft:the_nether run tp Acacia -27.5 82 356.5 90 0",
+    "/item replace entity Acacia armor.head with minecraft:diamond_helmet",
+    "/item replace entity Acacia armor.chest with minecraft:diamond_chestplate",
+    "/item replace entity Acacia armor.legs with minecraft:diamond_leggings",
+    "/item replace entity Acacia armor.feet with minecraft:golden_boots",
+    "/item replace entity Acacia weapon.mainhand with minecraft:diamond_sword",
+    "/item replace entity Acacia weapon.offhand with minecraft:shield",
+    "/give Acacia minecraft:shield",
+    "/give Acacia minecraft:diamond_pickaxe",
+    "/give Acacia minecraft:bow",
+    "/give Acacia minecraft:arrow 64",
+    "/give Acacia minecraft:cooked_beef 64",
+    "/give Acacia minecraft:cobblestone 64"
+  ],
+  "activateCommands": [
+    "/execute in minecraft:the_nether run summon minecraft:blaze -29.5 82 355.5 {NoAI:1b,Health:4.0f,PersistenceRequired:1b,DeathLootTable:\"minecraft:empty\",HandItems:[{id:\"minecraft:blaze_rod\",count:1}],HandDropChances:[2.0f,0.0f]}"
+  ],
+  "checks": [
+    {
+      "kind": "healthAtLeast",
+      "value": 1
+    },
+    {
+      "kind": "inventoryAtLeast",
+      "item": "blaze_rod",
+      "count": 1
+    },
+    {
+      "kind": "dimension",
+      "dimension": "overworld"
+    },
+    {
+      "kind": "actionIdle"
+    }
+  ],
+  "requiredBuild": "candidate"
+}

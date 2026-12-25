@@ -1,0 +1,78 @@
+template: ../../templates/flat-single-action.yaml
+
+tags: [acceptance]
+description: >-
+  Collect two arrows from two skeletons across open ground while carrying a
+  loaded bow. An arrow hunt reserves its ammunition for the whole request,
+  defensive interruptions included, so the bot must answer the skeletons behind
+  its shield and finish holding more arrows than it started with, rather than
+  spending the very item it was sent for.
+  The original unenchanted bow must retain its full durability, so bonus loot
+  cannot hide arrows fired during the hunt or its defensive interruptions.
+
+world:
+  type: flat
+  time: midnight
+  difficulty: normal
+  gamerules:
+    doDaylightCycle: false
+    doMobSpawning: false
+    keepInventory: true
+    naturalRegeneration: true
+    randomTickSpeed: 0
+
+reset:
+  - "kill @e[type=!minecraft:player]"
+  - "fill -16 -59 -16 72 -40 56 air"
+
+entities:
+  - type: skeleton
+    pos: [13.5, -60, 2.5]
+    nbt: '{PersistenceRequired:1b,HandItems:[{id:"minecraft:bow",count:1},{id:"minecraft:arrow",count:1}],HandDropChances:[0.0f,2.0f]}'
+  - type: skeleton
+    pos: [19.5, -60, -2.5]
+    nbt: '{PersistenceRequired:1b,HandItems:[{id:"minecraft:bow",count:1},{id:"minecraft:arrow",count:1}],HandDropChances:[0.0f,2.0f]}'
+
+players:
+  - name: Fletcher
+    pos: [0.5, -60, 0.5]
+    equipment:
+      head: iron_helmet
+      chest: iron_chestplate
+      legs: iron_leggings
+      feet: iron_boots
+      offhand: shield
+    inventory:
+      - { item: iron_sword, count: 1 }
+      - { item: bow, count: 1 }
+      - { item: arrow, count: 8 }
+      - { item: cooked_beef, count: 8 }
+
+client:
+  command: bun
+  cwd: ../..
+  args: [client-host.ts, drivers/arrow-reservation.ts]
+params:
+  action: collect_mob_drop
+  expect: { status: succeeded, interruptionContains: "[HOSTILE_CONTACT]" }
+  input:
+    mob_name: skeleton
+    drop_name: arrow
+    count: 2
+
+tick:
+  - "gamemode spectator @a[name=!Fletcher,gamemode=!spectator]"
+
+goal:
+  kind: all
+  timeout: 150
+  goals:
+    - kind: hasItem
+      who: Fletcher
+      item: arrow
+      count: 10
+    - kind: survive
+      who: Fletcher
+      seconds: 1
+    - kind: completion
+      who: Fletcher

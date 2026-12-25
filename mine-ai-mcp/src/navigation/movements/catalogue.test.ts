@@ -76,6 +76,7 @@ function runway(
   return world;
 }
 
+
 interface OfferRow {
   readonly shape: string;
   readonly world: () => MemoryWorld;
@@ -382,6 +383,7 @@ test("walking and downward excavation reject suspended gravel but retain support
     true,
   );
 });
+
 
 test("a descent retains its landing floor as an execution precondition", () => {
   const world = flat([{ x: 0, y: 63, z: 0 }, SOLID], [{ x: 1, y: 64, z: 0 }, SOLID]);
@@ -734,7 +736,6 @@ test("a column is never a landing: no jump onto it, no drop onto it, and a walke
   const lip = runway([-6, 12], (x) => x >= 1);
   for (let y = 58; y <= 66; y += 1) lip.load({ x: 1, y, z: 0 }, VINE);
   lip.load({ x: 1, y: 67, z: 0 }, SOLID);
-  lip.load({ x: 1, y: 57, z: 0 }, SOLID);
   assert.deepEqual(
     generateFrom(lip, ORIGIN).filter(to(1, 63, 0)).map((movement) => movement.step.kind),
     ["walk"],
@@ -750,26 +751,6 @@ test("a column is never a landing: no jump onto it, no drop onto it, and a walke
     [],
     "a falling body slides to the column's foot instead of settling on its top",
   );
-});
-
-test("a hanging column is entered only when its foot is above safe ground", () => {
-  const LAVA = { stateId: 9, collisionShapes: [], traits: { empty: true, liquid: "lava", damaging: true } } as const;
-  const enters = (foot: (world: MemoryWorld) => void) => {
-    const world = runway([-6, 12], (x) => x >= 1);
-    for (let y = 40; y <= 57; y += 1) world.load({ x: 1, y, z: 0 }, AIR);
-    for (let y = 58; y <= 62; y += 1) world.load({ x: 1, y, z: 0 }, VINE);
-    foot(world);
-    return generateFrom(world, ORIGIN).filter(to(1, 63, 0)).some((movement) => movement.step.kind === "walk");
-  };
-  assert.equal(enters((world) => world.load({ x: 1, y: 56, z: 0 }, SOLID)), true);
-  assert.equal(enters((world) => world.load({ x: 1, y: 54, z: 0 }, LAVA as never)), false);
-  assert.equal(enters((world) => world.load({ x: 1, y: 57, z: 0 }, LAVA as never)), false);
-  assert.equal(enters(() => {}), false);
-
-  const above = flatWorld();
-  for (let y = 58; y <= 62; y += 1) above.load({ x: 0, y, z: 0 }, VINE);
-  above.load({ x: 0, y: 57, z: 0 }, LAVA as never);
-  assert.equal(generateFrom(above, ORIGIN).some((movement) => movement.step.kind === "climb" && movement.step.to.y === 62), false);
 });
 
 test("a thin block is walked over underfoot and broken at head height", () => {

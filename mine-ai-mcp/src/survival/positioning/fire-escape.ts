@@ -109,34 +109,3 @@ export function nearbyFireEscape(bot: Bot, world: WorldView, reason: FireEscapeR
 }
 
 const WATER_BANK_PREFERENCE = 0.5;
-
-const LAVA_SHORE_RADIUS = 8;
-
-export function lavaShore(bot: Bot, world: WorldView): Vec3 | null {
-  const surface = bot.entity.position.floored();
-  const liquidAt = (x: number, y: number, z: number) => {
-    const block = world.blockAt(x, y, z);
-    return block.kind === "loaded" && block.traits.liquid === "lava";
-  };
-  while (liquidAt(surface.x, surface.y + 1, surface.z)) surface.y += 1;
-  let nearest: Vec3 | null = null;
-  let nearestDistance = Infinity;
-  for (let dx = -LAVA_SHORE_RADIUS; dx <= LAVA_SHORE_RADIUS; dx++)
-    for (let dz = -LAVA_SHORE_RADIUS; dz <= LAVA_SHORE_RADIUS; dz++)
-      for (const dy of [0, 1]) {
-        const bank = surface.offset(dx + 0.5, dy, dz + 0.5);
-        const distance = Math.hypot(bank.x - bot.entity.position.x, bank.z - bot.entity.position.z) + dy / 2;
-        if (distance >= nearestDistance) continue;
-        const x = surface.x + dx;
-        const y = surface.y + dy;
-        const z = surface.z + dz;
-        const feet = world.blockAt(x, y, z);
-        const floor = world.blockAt(x, y - 1, z);
-        if (feet.kind !== "loaded" || feet.traits.damaging || feet.traits.liquid !== null) continue;
-        if (!isPassable(feet) || !isHeadPassable(world.blockAt(x, y + 1, z))) continue;
-        if (!isSafeSupport(floor) || !isStandableTop(floor)) continue;
-        nearest = bank;
-        nearestDistance = distance;
-      }
-  return nearest;
-}

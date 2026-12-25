@@ -31,14 +31,13 @@ Enter the Nether only when view_status shows ALL of these: diamond chestplate an
 
 In the Nether:
 1. Look around with view_blocks before moving. Build or block up around the portal if ghasts are near. Travel in legs of 16 to 32 blocks and check for lava before each. Water does not work there.
-   Keep at least 64 scaffold blocks at all times and never drop netherrack, basalt or cobblestone. Travel and search with run_objective, which restocks blocks and walks back from a bridge that runs out. Never cross open air with raw_control or place_block.
 2. Never hit a piglin, open a chest near one, or mine gold near one. Avoid bastions.
-3. Use the fortress_sortie objective with rods: 8 and a verified return portal. Before hunting, stand on the spawner's own floor within 3 blocks of it, never on a level below or on a bridge beside it. If the blazes give no rod in 3 minutes, move closer on that floor instead of repeating the same position. Leave the fortress when health drops below 12, food drops below 8, or many blazes are loaded. Come back later for the rest. Abandon rods on the floor rather than fight a swarm.
+3. Use the fortress_sortie objective with rods: 8 and a verified return portal. Leave the fortress when health drops below 12, food drops below 8, or many blazes are loaded. Come back later for the rest. Abandon rods on the floor rather than fight a swarm.
 4. With eight rods, return to the Overworld.
 
 Then, prepare for the End:
 1. Hunt for more food, get to 20-30 in inventory.
-2. Hunt Endermen and use the umbrella to safely kill them and collect 15 ender pearls. After a hurt retreat into a shelter, stay sealed until 20 health and no Enderman has been seen for 30 seconds. Endermen that attacked you teleport back, so never step out for one pearl.
+2. Hunt Endermen and use the umbrella to safely kill them and collect 15 ender pearls.
 3. Bring 12 beds for the dragon. Collect village beds when available, or craft shears from two spare iron ingots and use `shear_sheep` through `discover_skill` and `use_skill` to collect wool. White wool can also be made from four string. Each bed needs three same-color wool and three planks. Keep one inventory slot per bed and a separate bed for sleeping in the Overworld.
 4. Pack the full End kit before leaving for the stronghold: 12 beds, 16 spare obsidian, a diamond or netherite pickaxe, 64 scaffold blocks (use cobblestone by default), and at least 16 auto-edible food items. Confirm armor, an equipped shield and a spare. Make room before collecting beds, and keep the kit on your person through portal entry.
 5. Craft Eyes of Ender. Use the stronghold objective to locate the real frame and choose a safe approach. When the frame is within reach and the kit is ready, use the stronghold objective with activate: true and enter: true, or enter_end_portal for a confirmed active portal. Arrive with full health and hunger. If the kit check reports a shortage, refill it before entering.

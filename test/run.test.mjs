@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearStaleRunSockets, dragonAdvancement, inspectGameImage, mineImage, startRun } from '../src/run.mjs';
+import { clearStaleRunSockets, dragonAdvancement, inspectGameImage, mineImage, recoverDragonWin, startRun } from '../src/run.mjs';
 
 test('a missing default image is rebuilt and inspected before starting a run', async () => {
   let available = false;
@@ -45,6 +45,15 @@ test('only the bot’s server advancement proves a win', () => {
   assert.equal(dragonAdvancement(`${prefix}${message}`), `${prefix}${message}`);
 });
 
+test('staged recovery does not treat an advancement before the world save as a win', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'acacia-pending-win-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const advancement = '[04:39:50] [Server thread/INFO]: Acacia has made the advancement [Free the End]';
+  await writeFile(join(root, 'server.log'), `${advancement}\n`);
+  assert.equal(await recoverDragonWin(root, { id: 'aabbccddeeff', seed: '42', hardcore: true, stagedHardcore: true }), null);
+  assert.equal(await recoverDragonWin(root, { id: 'aabbccddeeff', seed: '42', hardcore: true }), advancement);
+});
+
 test('resume clears stale pinned and bot socket names before a new bot starts', async t => {
   const root = await mkdtemp(join(tmpdir(), 'acacia-sockets-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -64,7 +73,7 @@ test('resume clears stale pinned and bot socket names before a new bot starts', 
 test('resuming a missing world fails instead of starting a fresh world under the old ID', async t => {
   const root = await mkdtemp(join(tmpdir(), 'acacia-resume-missing-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const run = startRun({ root, id: 'aabbccddeeff', resume: true });
+  const run = startRun({ root, id: 'aabbccddeeff', resume: true, hardcore: true });
   await run.done;
   assert.equal(run.state, 'incomplete');
   assert.match(run.detail, /resume|saved|ENOENT/i);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Vec3 } from "vec3";
 import { MemoryWorld } from "../../../navigation/world/memory-world.js";
-import { botFixture, registry } from "../../../test-support/bot.js";
+import { botFixture } from "../../../test-support/bot.js";
 import { physicsEveryMillisecond } from "../../../test-support/physics.js";
 import { EndermanFight } from "./enderman.js";
 import type { FightScene } from "./scene.js";
@@ -10,7 +10,7 @@ import type { FightMovement } from "./movement.js";
 import { FightWeapons } from "./weapons.js";
 import { selectMeleeLoadout } from "../../weapons/equipment.js";
 
-for (const terrain of ["level", "late", "stationary", "gap", "blocked", "hold", "unshielded", "cancel", "knockback", "crowd"] as const)
+for (const terrain of ["level", "late", "stationary", "gap", "blocked", "hold", "unshielded", "cancel", "knockback"] as const)
   test(`roof bait returns to the centre and respects ${terrain}`, async () => {
     const bot = botFixture();
     bot.entity.position.set(0.5, 0, 0.5);
@@ -21,14 +21,12 @@ for (const terrain of ["level", "late", "stationary", "gap", "blocked", "hold", 
       for (let y = -1; y <= 2; y++) world.load({ x, y, z: 0 }, { stateId: y === -1 ? 1 : 0 });
     if (terrain === "gap") world.load({ x: 1, y: -1, z: 0 }, { stateId: 0 });
     if (terrain === "blocked") world.load({ x: 1, y: 0, z: 0 }, { stateId: 1 });
-    if (terrain === "crowd") for (const id of [8, 9])
-      bot.entities[id] = { id, name: "enderman", isValid: true, position: new Vec3(4, 1, id - 8) } as BotTarget;
     let controller = new AbortController();
     const controls = { forward: false, back: false, left: false, right: false };
     bot.setControlState = (key, value) => { if (key in controls) Reflect.set(controls, key, value); };
     let stopped = 0, resumed = 0, maximumX = 0.5, ticks = 0;
     const scene = { bot, target: { id: 7, position: new Vec3(10, 0, 0.5), width: 0.6, height: 2.9 },
-      targetId: 7, dead: new Set(), movement: terrain === "hold" ? "hold" : "pursue", navigation: { world },
+      targetId: 7, movement: terrain === "hold" ? "hold" : "pursue", navigation: { world },
       signal: controller.signal, settled: () => false,
       elapsedTicks: 20, position: { hasHeightProtection: () => true, at: () => bot.entity.position.distanceTo(new Vec3(0.5, 0, 0.5)) < 0.2 },
       execution: { run: async (_phase: string, effect: () => Promise<void>) => effect() }, reportDecision: () => {},
@@ -52,13 +50,9 @@ for (const terrain of ["level", "late", "stationary", "gap", "blocked", "hold", 
     });
     if ((terrain === "cancel" || terrain === "knockback")) await assert.rejects(fight.baitRoof(), /takeover/);
     else await fight.baitRoof();
-    assert.equal(stopped, ["level", "late", "stationary", "unshielded", "cancel", "knockback", "crowd"].includes(terrain) ? 1 : 0);
+    assert.equal(stopped, ["level", "late", "stationary", "unshielded", "cancel", "knockback"].includes(terrain) ? 1 : 0);
     assert.equal(resumed, stopped);
     assert.deepEqual(controls, { forward: false, back: false, left: false, right: false });
-    if (terrain === "crowd") {
-      assert.ok(maximumX > 1.3 && maximumX < 1.7, "a crowd limits the lure to one step from the roof");
-      assert.ok(bot.entity.position.distanceTo(new Vec3(0.5, 0, 0.5)) < 0.2);
-    }
     if (["level", "late", "stationary", "unshielded"].includes(terrain)) {
       assert.ok(maximumX > 2, "leave the old 0.8-block jitter and reach beyond the eave");
       if (terrain === "late") assert.ok(maximumX > 3 && maximumX < 3.3, "observed motion reverses the walk");
@@ -127,43 +121,5 @@ test("a shielded lure lands ready shared strikes before returning home without w
   assert.equal(weapons.strike(target, loadout), false, "a newly selected loadout is not proof that it is equipped");
   assert.equal(scene.attacks, hits.length);
 });
-
-for (const [bystander, position, metadata, stares] of [
-  ["behind the target", new Vec3(5.5, 0, 0.5), [], false],
-  ["beside the target", new Vec3(3.5, 0, 4.5), [], true],
-  ["behind the target but already provoked", new Vec3(5.5, 0, 0.5), ["creepy", "stared_at"], true],
-] as const)
-  test(`the provoking stare with another enderman ${bystander} is ${stares ? "allowed" : "withheld"}`, async () => {
-    const bot = botFixture();
-    bot.entity.position.set(0.5, 0, 0.5);
-    bot.entity.onGround = true;
-    bot.world.raycast = () => null;
-    const world = new MemoryWorld();
-    for (let x = -1; x <= 5; x++) for (let y = -1; y <= 2; y++)
-      world.load({ x, y, z: 0 }, { stateId: y === -1 ? 1 : 0 });
-    const enderman = (id: number, at: Vec3, raised: readonly string[]) => {
-      const flags: boolean[] = [];
-      for (const key of raised) flags[registry.entitiesByName.enderman!.metadataKeys!.indexOf(key)] = true;
-      return { id, name: "enderman", type: "hostile", kind: "Hostile mobs", isValid: true, position: at, width: 0.6, height: 2.9, metadata: flags } as unknown as BotTarget;
-    };
-    const target = enderman(7, new Vec3(3.5, 0, 0.5), []);
-    bot.entities[7] = target;
-    bot.entities[8] = enderman(8, position, metadata);
-    let stared = 0;
-    const scene = { bot, target, requestedTarget: target, targetId: 7, dead: new Set(), movement: "pursue",
-      navigation: { world }, signal: new AbortController().signal, settled: () => false, roofTargetHostile: () => false,
-      elapsedTicks: 20, position: { hasHeightProtection: () => true, at: () => true },
-      execution: { run: async (_phase: string, effect: () => Promise<void>) => effect() }, reportDecision: () => {},
-    } as unknown as FightScene;
-    const weapons = { contact: () => null, maintainGuard: async () => {}, currentLoadout: () => ({ shield: null }),
-      faceGuard: async () => {}, face: async () => { stared++; } } as unknown as FightWeapons;
-    const movement = { footing: { stop: async () => {}, start: () => {} },
-      positionEffect: async (effect: (signal: AbortSignal) => Promise<void>) => ({ kind: "completed", value: await effect(scene.signal) }),
-    } as unknown as FightMovement;
-    const fight = new EndermanFight(scene, weapons, movement);
-    using _physics = physicsEveryMillisecond(bot, () => { scene.elapsedTicks++; });
-    await Reflect.get(fight, "lureRoof").call(fight, new Vec3(0, 0, 0), true);
-    assert.equal(stared > 0, stares);
-  });
 
 type BotTarget = FightScene["target"];

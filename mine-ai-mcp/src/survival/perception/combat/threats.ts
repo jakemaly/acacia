@@ -37,14 +37,9 @@ function isAggressivePiglin(bot: Bot, entity: Entity): boolean {
   return typeof flags === "number" && (flags & 4) !== 0;
 }
 function angryEndermanLookingAtBot(bot: Bot, entity: Entity): boolean {
-  return provokedEnderman(bot, entity) && lookingAtBot(bot, entity, 2.55);
-}
-function provokedEnderman(bot: Bot, entity: Entity): boolean {
-  return entity.name === "enderman" && entityMetadata(bot, entity, "creepy") === true &&
-    entityMetadata(bot, entity, "stared_at") === true;
-}
-export function isBystander(bot: Bot, entity: Entity): boolean {
-  return canBeBystander(bot, entity) && !provokedEnderman(bot, entity);
+  if (entity.name !== "enderman" || entityMetadata(bot, entity, "creepy") !== true) return false;
+  if (entityMetadata(bot, entity, "stared_at") !== true) return false;
+  return lookingAtBot(bot, entity, 2.55);
 }
 function passiveInDaylight(bot: Bot, entity: Entity): boolean {
   if (entity.name !== "spider") return false;

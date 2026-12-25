@@ -101,6 +101,7 @@ function resolvePortalSupports(bot: Bot, request: BuildStructureRequest): BuildS
     : "No eligible block is available. Carry a safe scaffold block such as netherrack or cobblestone.");
 }
 
+
 function leftReason(state: BuildCellState): LeftReason | null {
   switch (state.kind) {
     case "correct":
@@ -194,6 +195,7 @@ function describeLeft(group: StructureAudit["left"][number]): string {
   return `${group.count} ${REASON_WORDS[group.reason]} (${named}${more})`;
 }
 
+
 export async function buildStructure(
   bot: Bot,
   request: BuildStructureRequest,
@@ -248,6 +250,7 @@ export async function buildStructure(
       );
   return { status: "failed", error, structure };
 }
+
 
 export function formatBuildStructureResult(result: BuildStructureResult): string {
   const { structure } = result;

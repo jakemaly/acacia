@@ -18,8 +18,6 @@ import { distanceToBody, meleeDistance } from "../../perception/combat/reach.js"
 import { equipCombatLoadout, readCombatItems, selectMeleeLoadout } from "../../weapons/equipment.js";
 import { EndCore, type EndCombatResult, type EndMoveResult } from "./core.js";
 
-const UNSEEN_STRAFE_TICKS = 600;
-
 export class PerchAttack {
   constructor(private readonly end: EndCore) {}
 
@@ -251,7 +249,6 @@ export class PerchAttack {
     let waitingRouteRevision: string | null = null;
     const targeting: { blockedHeadRoute: { head: Vec3; clouds: string; reason: string } | null } = { blockedHeadRoute: null };
     let blockedBodyRoute: string | null = null;
-    let unseenStrafeTicks = 0;
     let selectedPart: Parameters<Bot["attack"]>[0] | null = null;
     observation.refresh();
     if (observation.died) return finish("dragon_died");
@@ -354,9 +351,6 @@ export class PerchAttack {
             if (moved.kind === "failed") return finish("stopped", `Cannot reach the passage entrance to end the dragon's strafe: ${moved.reason}`);
           }
           report("waiting_for_perched_head");
-          unseenStrafeTicks = dragonPhase(bot, dragon) === 1 ? unseenStrafeTicks + 1 : 0;
-          if (unseenStrafeTicks >= UNSEEN_STRAFE_TICKS)
-            return finish("stopped", "[STRAFE_UNRESOLVED] The strafing dragon has not fired for 30 seconds, so it cannot see this position and will not land. Move to open island surface away from the fountain, let it fire, evade the fireball, then attack the next perch.");
           await this.end.tick(signal);
           continue;
         }

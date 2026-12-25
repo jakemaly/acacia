@@ -316,6 +316,7 @@ test("a break that brings sand down waits for it to land and breaks it again bef
   assert.equal(cell, "air");
 });
 
+
 function ledge() {
   const entity = {
     position: { x: 0.5, y: 63, z: 0.5 },
@@ -432,6 +433,7 @@ test("a descent remains in flight beyond its optimistic route cost", async () =>
   assert.equal(ticks, 25);
 });
 
+
 function applyHeading(position: { x: number; z: number }, held: ReadonlySet<string>, yaw: number): void {
   const ahead = (held.has("forward") ? 1 : 0) - (held.has("back") ? 1 : 0);
   const strafe = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
@@ -517,6 +519,7 @@ test("direct-down digging proceeds after the centring window and leaves arrival 
   assert.equal(centringTicks, 21);
   assert.equal(dug, true);
 });
+
 
 const placeAt = (actuator: MineflayerBot, position: Position3, support: Position3, stepId: string) =>
   actuator.startEffect(
@@ -610,6 +613,7 @@ test("placing an adjacent stair tread first moves the bot clear of its cell", as
   assert.equal(held.size, 0);
 });
 
+
 test("movement steering turns toward the landing and preserves pitch", () => {
   const rotations: { yaw: number; pitch: number; force: boolean | undefined }[] = [];
   const bot = surface({
@@ -653,6 +657,7 @@ test("a vertical step-up applies no horizontal input, and a continuous walk hand
     "completed",
   );
 });
+
 
 test("a mob entering the scaffold cell while aiming prevents the placement packet", async () => {
   let occupied = false;

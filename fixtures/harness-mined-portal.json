@@ -1,0 +1,58 @@
+{
+  "id": "harness-mined-portal",
+  "name": "Mine obsidian, build a portal, and enter",
+  "description": "Mine ten placed obsidian blocks and use them to build and ignite a portal, then enter the Nether under the same objective.",
+  "version": 1,
+  "seed": "61011",
+  "worldType": "normal",
+  "difficulty": "hard",
+  "requiredBuild": "candidate",
+  "controller": {
+    "type": "tool",
+    "name": "run_objective",
+    "arguments": {
+      "objective": {
+        "kind": "nether_portal",
+        "frame": {
+          "x": 8,
+          "y": 142,
+          "z": 0,
+          "axis": "x"
+        },
+        "mine_obsidian": true,
+        "enter": true
+      },
+      "rationale": "Mine ten obsidian, build and ignite the proposed frame, then confirm the Nether arrival."
+    }
+  },
+  "timeLimitMs": 210000,
+  "prepareBefore": [
+    "/forceload add -8 -8 32 8"
+  ],
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/fill -8 140 -8 28 140 8 minecraft:stone_bricks",
+    "/fill -8 141 -8 28 147 8 minecraft:air",
+    "/fill 18 141 -5 18 141 4 minecraft:obsidian",
+    "/item replace entity Acacia weapon.mainhand with minecraft:diamond_pickaxe",
+    "/item replace entity Acacia weapon.offhand with minecraft:shield",
+    "/give Acacia minecraft:cobblestone 24",
+    "/give Acacia minecraft:flint_and_steel",
+    "/give Acacia minecraft:cooked_beef 32",
+    "/give Acacia minecraft:arrow 64",
+    "/tp Acacia 0.5 141 0.5 -90 10"
+  ],
+  "checks": [
+    {
+      "kind": "healthAtLeast",
+      "value": 1
+    },
+    {
+      "kind": "dimension",
+      "dimension": "the_nether"
+    },
+    {
+      "kind": "actionIdle"
+    }
+  ]
+}

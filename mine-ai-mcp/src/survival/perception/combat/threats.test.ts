@@ -8,8 +8,6 @@ import { Vec3 } from "vec3";
 import type { HostileContext } from "./context.js";
 import { observeHostileResponse } from "../../combat/observation.js";
 import { DEFAULT_COMBAT_POLICY } from "../../policy/combat/contract.js";
-import { shieldFacing } from "../../weapons/shield-facing.js";
-import { hasSweepBystander } from "../../weapons/melee.js";
 import { isThreat, observeHostileContact, shouldAvoidEntity, SPIDER_PASSIVE_SKY_LIGHT } from "./threats.js";
 
 interface Mob {
@@ -779,26 +777,6 @@ test("an Enderman angry at a mob glancing at the bot is not a pre-hit cue", () =
   assert.deepEqual(observeHostileResponse(bot), { kind: "none" });
   metadata[STARED_AT] = true;
   assert.equal(isThreat(bot, mob, context()), true, "the same look once its anger is at a player");
-});
-
-test("a second enderman that has turned on the bot is swept and shielded against, a calm one is neither", () => {
-  const metadata: unknown[] = [];
-  const bot = botWith({
-    position: new Vec3(0.5, 0, 0.5),
-    mobs: [{ id: 7, name: "enderman", x: 2, metadata: [] }, { id: 8, name: "enderman", x: 0, metadata }],
-  });
-  bot.entities[7]!.position = new Vec3(2.5, 0, 0.5);
-  bot.entities[8]!.position = new Vec3(0.5, 0, 2.5);
-  const target = bot.entities[7]!;
-  const bearing = () => shieldFacing(bot, target, new Set()).minus(bot.entity.position);
-
-  assert.equal(hasSweepBystander(bot, target), true);
-  assert.ok(Math.abs(bearing().z) < 0.001);
-  metadata[CREEPY] = true;
-  assert.equal(hasSweepBystander(bot, target), true, "anger at another mob");
-  metadata[STARED_AT] = true;
-  assert.equal(hasSweepBystander(bot, target), false);
-  assert.ok(bearing().z > 0.5 && bearing().x > 0.5, "the shield covers both attackers");
 });
 
 test("a wounded bot with a shield and no shelter holds against an enderman rather than running from it", () => {

@@ -65,6 +65,7 @@ async function untilOwner(runner: ActionRunner, owner: string): Promise<void> {
   assert.equal(runner.status().owner, owner);
 }
 
+
 test("a task owns the preparation that runs before its executor", async () => {
   const calls: string[] = [];
   const action = stubAction(
@@ -205,6 +206,7 @@ test("an action without a highlighter skips collection display work", async () =
   assert.equal(output.result.status, "succeeded");
   assert.equal(visited, 0);
 });
+
 
 test("a claim waits for the interrupted owner to settle and keeps the session exclusive", async () => {
   const interruptedMaySettle = deferred();
@@ -349,6 +351,7 @@ test("higher priority reflexes request cancellation but cannot drive until the p
   if (higher.kind === "claimed") await higher.outcome;
   assert.equal(higherStarted, true);
 });
+
 
 test("a resumable task preempted by a reflex runs again once the body is handed back fit", async () => {
   const runs = { count: 0 };
@@ -628,6 +631,7 @@ for (const finish of ["complete", "cancel", "disconnect", "refuse"] as const) {
     }
   });
 }
+
 
 for (const outcome of ["resume", "return", "cancel", "cleared"] as const) {
   test(`fire handoff rechecks footing and hostile responses before foreground (${outcome})`, async () => {
@@ -951,6 +955,7 @@ test("a refused footing claim cannot release another reflex's navigation", async
     await reflex[Symbol.asyncDispose]();
   }
 });
+
 
 test("disconnect fails an executor that never settles and permanently closes admission", async () => {
   const runner = new ActionRunner();

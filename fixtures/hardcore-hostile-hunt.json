@@ -1,0 +1,38 @@
+{
+  "id": "hardcore-hostile-hunt",
+  "name": "Hostile hunt with prompt-only shield policy",
+  "description": "A controlled hostile-target hunt confirms a shield-free request reaches the combat controller and a real mob drop reaches inventory.",
+  "version": 1,
+  "seed": "61011",
+  "worldType": "normal",
+  "difficulty": "hard",
+  "controller": {
+    "type": "tool",
+    "name": "collect_mob_drop",
+    "arguments": {
+      "mob_name": "zombie",
+      "drop_name": "rotten_flesh",
+      "count": 1,
+      "rationale": "In this lab only, collect a hostile drop without a shield to verify that the tool does not reject the request."
+    }
+  },
+  "timeLimitMs": 60000,
+  "prepareBefore": ["/forceload add -8 -8 24 8"],
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/gamerule doDaylightCycle false",
+    "/time set midnight",
+    "/fill -6 140 -6 20 140 6 minecraft:stone_bricks",
+    "/fill -4 141 -4 18 145 4 minecraft:air",
+    "/fill -6 141 -6 20 142 -6 minecraft:oak_planks",
+    "/fill -6 141 6 20 142 6 minecraft:oak_planks",
+    "/item replace entity Acacia weapon.mainhand with minecraft:diamond_sword",
+    "/tp Acacia 0.5 141 0.5 -90 5",
+    "/summon minecraft:zombie 12.5 141 0.5 {NoAI:1b,PersistenceRequired:1b,DeathLootTable:\"minecraft:empty\",HandItems:[{id:\"minecraft:rotten_flesh\",count:1}],HandDropChances:[2.0f,0.0f]}"
+  ],
+  "checks": [
+    { "kind": "healthAtLeast", "value": 1 },
+    { "kind": "inventoryAtLeast", "item": "rotten_flesh", "count": 1 },
+    { "kind": "mobCountAtMost", "mob": "zombie", "count": 0 }
+  ]
+}

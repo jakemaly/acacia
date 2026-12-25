@@ -76,7 +76,7 @@ export function attachFireReflex(bot: Bot, driver: ReflexDriver, world: WorldVie
     act: async (reason, signal) => {
       const healthBefore = bot.health;
       const portalContact = overlapsEndPortal(bot);
-      const outcome = await escapeFire(bot, world, signal, reason, portalContact);
+      const outcome = await escapeFire(bot, world, signal, reason);
       if (outcome === "blocked" && portalContact) {
         const arrival = armSignal(bot, ["game", "forcedMove", "death"],
           () => bot.game.dimension === "the_end" || bot.health <= 0, { context: { signal }, timeoutMs: 250 });

@@ -152,17 +152,18 @@ export class EndCore {
       const landingDragons = Object.values(bot.entities).filter(
         (entity) => entity.isValid && entity.name === "ender_dragon" && dragonPhase(bot, entity) === 3,
       );
-      const escapeMovements = {
-        ...movements,
-        allowPlacing: false,
-        scaffold: null,
-        allowDigging: movements.allowDigging && !excavationInterrupted,
-      };
-      const obsolete = () => landingDragons.some((dragon) => isDragonPerched(dragonPhase(bot, dragon))) && !this.danger;
-      let moved = await this.move(goal, signal, obsolete, escapeMovements, budget.remaining);
-      if (moved.kind === "failed" && this.danger && !budget.exhausted) {
-        moved = await this.move(goal, signal, obsolete, escapeMovements, budget.remaining, true);
-      }
+      const moved = await this.move(
+        goal,
+        signal,
+        () => landingDragons.some((dragon) => isDragonPerched(dragonPhase(bot, dragon))) && !this.danger,
+        {
+          ...movements,
+          allowPlacing: false,
+          scaffold: null,
+          allowDigging: movements.allowDigging && !excavationInterrupted,
+        },
+        budget.remaining,
+      );
       if (moved.kind === "changed" && bot.health < healthBefore) excavationInterrupted = true;
       if (moved.kind === "failed") return this.result("stopped",
         `[END_ESCAPE_BLOCKED] No clear escape route was reached from ${bot.entity.position}. ${moved.reason}. Inspect the current clouds and terrain, then choose another supported exit; this action has stopped.`);
@@ -299,9 +300,8 @@ export class EndCore {
     obsolete: () => boolean = () => this.danger,
     movements: MovementPolicy = this.movements(),
     maximumMs?: number,
-    allowBreathEscape = false,
   ): Promise<EndMoveResult> {
-    return this.phase("approach", () => this.moveBody(goal, signal, obsolete, movements, maximumMs, allowBreathEscape));
+    return this.phase("approach", () => this.moveBody(goal, signal, obsolete, movements, maximumMs));
   }
 
   private async moveBody(
@@ -310,7 +310,6 @@ export class EndCore {
     obsolete: () => boolean,
     movements: MovementPolicy,
     maximumMs?: number,
-    allowBreathEscape = false,
   ): Promise<EndMoveResult> {
     await this.settle(signal);
     if (obsolete()) return { kind: "changed" };
@@ -326,7 +325,6 @@ export class EndCore {
         signal,
         stopSignal: stop.signal,
         stepField: null,
-        ...(allowBreathEscape ? { allowBreathEscape: true } : {}),
         ...(maximumMs !== undefined ? { timeoutMs: Math.max(1, maximumMs) } : {}),
       });
       signal.throwIfAborted();

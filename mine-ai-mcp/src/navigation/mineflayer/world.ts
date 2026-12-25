@@ -51,6 +51,7 @@ const INTERACTIVE = new Set([
   "bell",
 ]);
 
+
 function traits(block: MineflayerBlock): BlockTraits {
   const empty = block.boundingBox === "empty";
   const liquid = block.name === "water" ? "water" : block.name === "lava" ? "lava" : null;

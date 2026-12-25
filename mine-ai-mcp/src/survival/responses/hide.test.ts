@@ -5,7 +5,6 @@ import test from "node:test";
 import { Vec3 } from "vec3";
 import { botFixture } from "../../test-support/bot.js";
 import { combatTestContext } from "../../test-support/combat.js";
-import { DEFAULT_SCAFFOLD_BLOCKS } from "../../navigation/policy.js";
 import { DEFAULT_COMBAT_POLICY } from "../policy/combat/contract.js";
 import { hideInPlace } from "./hide.js";
 import { capBlock, countCapBlocks, DRAGON_PROTECTION_BLOCKS } from "../positioning/combat/hide-blocks.js";
@@ -173,11 +172,6 @@ test("with nothing to dig and nothing to place, the failure says the bot carried
 
   assert.equal(result.kind, "failed");
   assert.match(result.error ?? "", /no block worth placing is carried/);
-});
-
-test("every block routes may bridge with, and blackstone, can also build the emergency shelter", () => {
-  for (const name of [...DEFAULT_SCAFFOLD_BLOCKS, "blackstone"])
-    assert.equal(countCapBlocks(botFixture({ items: [{ name, count: 37 }] })), 37, name);
 });
 
 test("a wall-in that cannot clear the body's overlap refuses before placing walls", async () => {
@@ -586,22 +580,4 @@ test("a shelter shaft that would take seconds per block is not dug under fire", 
   const result = await hide(bot);
   assert.equal(digs, 0);
   assert.equal(result.kind, "failed");
-});
-
-test("a shelter whose cell is refused while a mob stands in it is finished once the cell clears", async () => {
-  const { bot } = botBesideDrop(32);
-  bot.health = 20;
-  const place = bot.placeBlock.bind(bot);
-  const occupied = new Vec3(-1, 65, 0);
-  let refusals = 0;
-  bot.placeBlock = async (support, face) => {
-    if (support.position.plus(face).equals(occupied) && refusals < 3) {
-      refusals += 1;
-      throw new Error("the cell is occupied");
-    }
-    await place(support, face);
-  };
-  const result = await hide(bot);
-  assert.equal(refusals, 3);
-  assert.equal(result.kind, "recovered");
 });

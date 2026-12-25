@@ -8,8 +8,6 @@ const HIDE_CAP_BLOCKS: readonly string[] = [
   "cobbled_deepslate",
   "end_stone",
   "stone",
-  "blackstone",
-  "basalt",
   "netherrack",
   "oak_planks",
   "spruce_planks",
@@ -17,6 +15,7 @@ const HIDE_CAP_BLOCKS: readonly string[] = [
 ];
 
 export const DRAGON_PROTECTION_BLOCKS: readonly string[] = ["end_stone", "obsidian", "bedrock"];
+
 
 export function capBlock(bot: Bot, names: readonly string[] = HIDE_CAP_BLOCKS): Item | null {
   const items = bot.inventory.items();
@@ -26,6 +25,7 @@ export function capBlock(bot: Bot, names: readonly string[] = HIDE_CAP_BLOCKS): 
   }
   return null;
 }
+
 
 export function countCapBlocks(bot: Bot, names: readonly string[] = HIDE_CAP_BLOCKS): number {
   return bot.inventory

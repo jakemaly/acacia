@@ -2,7 +2,6 @@ CREATE TABLE IF NOT EXISTS sql_bot_data_metadata (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS notes (
   note_id INTEGER PRIMARY KEY,
   bot_id TEXT NOT NULL,
@@ -15,9 +14,7 @@ CREATE TABLE IF NOT EXISTS notes (
   z REAL NOT NULL,
   world_age_ticks INTEGER
 ) STRICT;
-
 CREATE INDEX IF NOT EXISTS notes_bot_id_note_id ON notes (bot_id, note_id DESC);
-
 CREATE TABLE IF NOT EXISTS stronghold_throws (
   throw_id TEXT PRIMARY KEY,
   bot_id TEXT NOT NULL,
@@ -32,9 +29,7 @@ CREATE TABLE IF NOT EXISTS stronghold_throws (
   observed_at TEXT,
   state TEXT NOT NULL CHECK (state IN ('pending', 'tracking', 'observed', 'incomplete'))
 ) STRICT;
-
 CREATE INDEX IF NOT EXISTS stronghold_throws_by_search ON stronghold_throws (bot_id, dimension, search_id);
-
 CREATE TABLE IF NOT EXISTS bot_status (
   bot_id TEXT PRIMARY KEY,
   dimension TEXT NOT NULL,
@@ -56,7 +51,6 @@ CREATE TABLE IF NOT EXISTS bot_status (
   is_raining INTEGER NOT NULL CHECK (is_raining IN (0, 1)),
   updated_at TEXT NOT NULL
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS bot_inventory (
   bot_id TEXT NOT NULL,
   slot INTEGER NOT NULL CHECK (slot >= 0),
@@ -66,7 +60,6 @@ CREATE TABLE IF NOT EXISTS bot_inventory (
   held INTEGER NOT NULL CHECK (held IN (0, 1)),
   PRIMARY KEY (bot_id, slot)
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS bot_last_death (
   bot_id TEXT PRIMARY KEY,
   dimension TEXT NOT NULL,
@@ -76,7 +69,6 @@ CREATE TABLE IF NOT EXISTS bot_last_death (
   observed_at TEXT NOT NULL,
   cause TEXT
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS bot_tools (
   bot_id TEXT NOT NULL,
   class TEXT NOT NULL,
@@ -89,7 +81,6 @@ CREATE TABLE IF NOT EXISTS bot_tools (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (bot_id, class)
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS events (
   event_id INTEGER PRIMARY KEY AUTOINCREMENT,
   bot_id TEXT NOT NULL,
@@ -98,17 +89,14 @@ CREATE TABLE IF NOT EXISTS events (
   summary TEXT NOT NULL,
   payload_json TEXT NOT NULL CHECK (json_valid(payload_json))
 ) STRICT;
-
 CREATE INDEX IF NOT EXISTS events_by_bot
   ON events (bot_id, event_id);
-
 CREATE TABLE IF NOT EXISTS event_read_state (
   bot_id TEXT PRIMARY KEY,
   read_through_event_id INTEGER NOT NULL DEFAULT 0
     CHECK (read_through_event_id >= 0),
   updated_at TEXT NOT NULL
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS action_requests (
   request_id INTEGER PRIMARY KEY AUTOINCREMENT,
   bot_id TEXT NOT NULL,
@@ -117,10 +105,8 @@ CREATE TABLE IF NOT EXISTS action_requests (
   requested_at TEXT NOT NULL,
   request_json TEXT NOT NULL CHECK (json_valid(request_json))
 ) STRICT;
-
 CREATE INDEX IF NOT EXISTS action_requests_by_bot
   ON action_requests (bot_id, request_id);
-
 CREATE TABLE IF NOT EXISTS action_responses (
   request_id INTEGER PRIMARY KEY,
   responded_at TEXT NOT NULL,
@@ -131,7 +117,6 @@ CREATE TABLE IF NOT EXISTS action_responses (
     REFERENCES action_requests (request_id)
     ON DELETE CASCADE
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS action_executions (
   bot_id TEXT NOT NULL,
   action_id TEXT NOT NULL,
@@ -140,17 +125,14 @@ CREATE TABLE IF NOT EXISTS action_executions (
   PRIMARY KEY (bot_id, action_id),
   UNIQUE (bot_id, submission_id)
 ) STRICT;
-
 CREATE TABLE IF NOT EXISTS action_incidents (
   incident_id TEXT PRIMARY KEY,
   request_id INTEGER REFERENCES action_requests (request_id),
   preceding_request_id INTEGER REFERENCES action_requests (request_id),
   reference_json TEXT NOT NULL CHECK (json_valid(reference_json))
 ) STRICT;
-
 CREATE INDEX IF NOT EXISTS incidents_by_request ON action_incidents (request_id);
 CREATE INDEX IF NOT EXISTS incidents_by_preceding_request ON action_incidents (preceding_request_id);
-
 CREATE TABLE IF NOT EXISTS frontier_chunks (
   chunk_key TEXT PRIMARY KEY,
   dimension TEXT NOT NULL,
@@ -163,7 +145,6 @@ CREATE TABLE IF NOT EXISTS frontier_chunks (
   CHECK (chunk_key = dimension || '|' || chunk_x || '|' || chunk_z),
   UNIQUE (dimension, chunk_x, chunk_z)
 ) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS frontier_chunk_materials (
   chunk_key TEXT NOT NULL,
   material TEXT NOT NULL,
@@ -172,10 +153,8 @@ CREATE TABLE IF NOT EXISTS frontier_chunk_materials (
     REFERENCES frontier_chunks (chunk_key)
     ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-
 CREATE INDEX IF NOT EXISTS frontier_chunk_materials_by_material
   ON frontier_chunk_materials (material);
-
 CREATE TABLE IF NOT EXISTS frontier_chunk_biomes (
   chunk_key TEXT NOT NULL,
   biome TEXT NOT NULL,
@@ -185,7 +164,6 @@ CREATE TABLE IF NOT EXISTS frontier_chunk_biomes (
     REFERENCES frontier_chunks (chunk_key)
     ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS observed_containers (
   container_key TEXT PRIMARY KEY,
   dimension TEXT NOT NULL,
@@ -200,10 +178,8 @@ CREATE TABLE IF NOT EXISTS observed_containers (
   CHECK (container_key = dimension || '|' || block_x || '|' || block_y || '|' || block_z),
   UNIQUE (dimension, block_x, block_y, block_z)
 ) STRICT, WITHOUT ROWID;
-
 DROP VIEW IF EXISTS observed_container_slots;
 DROP VIEW IF EXISTS observed_container_items;
-
 CREATE VIEW observed_container_slots AS
 SELECT
   c.container_key,
@@ -219,7 +195,6 @@ SELECT
   c.observed_at
 FROM observed_containers AS c
 JOIN json_each(c.contents_json) AS item;
-
 CREATE VIEW observed_container_items AS
 SELECT
   c.container_key,
@@ -244,10 +219,8 @@ GROUP BY
   json_extract(item.value, '$.item'),
   c.observed_by_bot_id,
   c.observed_at;
-
 CREATE INDEX IF NOT EXISTS frontier_chunk_biomes_by_biome
   ON frontier_chunk_biomes (biome);
-
 CREATE VIEW IF NOT EXISTS frontier_map_chunks AS
 SELECT
   c.dimension,
@@ -281,7 +254,6 @@ SELECT
     )
   ) AS materials
 FROM frontier_chunks AS c;
-
 DROP VIEW IF EXISTS frontier_navigation;
 CREATE VIEW frontier_navigation AS
 SELECT
@@ -296,16 +268,13 @@ SELECT
   round(mod(mod(degrees(atan2((c.chunk_x * 16 + 8) - s.x, -((c.chunk_z * 16 + 8) - s.z))), 360) + 360, 360), 1) AS heading_degrees
 FROM frontier_map_chunks AS c
 JOIN bot_status AS s ON s.dimension = c.dimension;
-
 CREATE TABLE IF NOT EXISTS data_dictionary (
   database_name TEXT NOT NULL,
   table_name TEXT NOT NULL,
   column_name TEXT,
   description TEXT NOT NULL
 ) STRICT;
-
 DELETE FROM data_dictionary;
-
 INSERT INTO data_dictionary (database_name, table_name, column_name, description) VALUES
   ('main', 'notes', NULL, 'Free-form notes saved by bots in this world. Reads do not consume notes; no automatic expiry.'),
   ('main', 'notes', 'note_id', 'Unique note identifier; larger ids were saved later, regardless of wall-clock changes.'),

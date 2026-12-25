@@ -44,3 +44,15 @@ export function savedFightProof(id, seed, evidence, latest) {
       BigInt(before.tick) >= BigInt(after.tick) || BigInt(after.tick) > BigInt(latest.tick)) return null;
   return `Vanilla save confirmed the dragon kill in ${id} at world tick ${after.tick}, with Acacia alive in the End and the exit portal recorded.`;
 }
+
+export async function recoverSavedFightProof(directory, manifest) {
+  if (!manifest?.id || typeof manifest.seed !== 'string') return null;
+  try {
+    const evidence = JSON.parse(await readFile(join(directory, dragonEvidenceFile), 'utf8'));
+    if (!evidence.after) return null;
+    return savedFightProof(manifest.id, manifest.seed, evidence, await readDragonFight(directory));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}

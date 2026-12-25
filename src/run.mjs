@@ -7,35 +7,51 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { Agent, fetch } from 'undici';
-import { claudeModelId, play, thinkingLevel } from './pi.mjs';
+import { finishDuskTrial } from './dusk-dispatch.mjs';
+import { stagePromptDigest } from './hardcore-stages.mjs';
+import { play, modelId, thinkingLevel } from './pi.mjs';
+import { createCheckpointCollector, restoreCheckpoint } from './checkpoints.mjs';
+import { defaultPrimitives, minePolicy, recordedDeath } from './primitives.mjs';
 import { createRunNetwork } from './docker-network.mjs';
 import { createRecordingCamera } from './recording-camera.mjs';
-import { dragonEvidenceFile, readDragonFight, readSavedEndPlayer, readSavedPlayer, savedFightProof } from './dragon-proof.mjs';
-import { recordedDeath, savedJavaDeath } from './server-death.mjs';
+import { dragonEvidenceFile, readDragonFight, readSavedEndPlayer, readSavedPlayer, recoverSavedFightProof, savedFightProof } from './dragon-proof.mjs';
+
+import { savedJavaDeath } from './server-death.mjs';
 
 const docker = promisify(execFile).bind(null, 'docker');
 const serverImage = 'eclipse-temurin:21-jre@sha256:a80c51f2d09a3e7e00d521f1c817bbceb6b3be94109b4a784d46078099882dda';
-export const mineImage = 'minecraft-mine-ai:latest';
+export const livePolicies = Object.freeze(['control', 'dusk-v1', 'dusk-v2']);
+export const mineImage = 'minecraft-mine-ai:acacia-fork-compat';
+const revision = 'de4fef3260424d973bf81d0eaa15ff1a2f73ecff';
+const forkRepository = 'https://github.com/jakemaly/mine-ai-mcp';
+const forkCommit = '396b021b443ea009bea696fa185489d06bb95ce0';
 const jarHash = '4707d00eb834b446575d89a61a11b5d548d8c001';
 const bot = 'Acacia';
 const advancement = 'minecraft:end/kill_dragon';
-const owner = root => `acacia=${root}`;
-const basePolicy = {
-  combat: {
-    critical_health: 8,
-    engage_min_health: 12,
-    recover_to_health: 18,
-    protected_wait_ticks: 300,
-    volley_wait_ticks: 100,
-    hide: 'when_recovery_possible',
-  },
-  navigation: { hostile_avoidance_multiplier: 1 },
-};
+const owner = root => `minecraft-mine-ai=${root}`;
 const runtimeRecoveryWindow = 10 * 60_000;
 const runtimeRecoveryLimit = 2;
 const runtimeFailureCodes = new Set(['RUNTIME_UNRESPONSIVE', 'RUNTIME_EXITED']);
+
+export async function configureJavaWatchdog(world) {
+  const path = join(world, 'server.properties');
+  const settings = await readFile(path, 'utf8');
+  const line = /^max-tick-time=[^\r\n]*/gm;
+  const timeout = 'max-tick-time=180000';
+  const newline = settings.includes('\r\n') ? '\r\n' : '\n';
+  const updated = line.test(settings) ? settings.replace(line, timeout)
+    : [settings, settings.endsWith('\n') || !settings ? '' : newline, timeout, newline].join('');
+  if (updated === settings) return;
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, updated, { mode: (await lstat(path)).mode & 0o777, flag: 'wx' });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
 
 export function minecraftConnectionWatchdog() {
   let missingSince;
@@ -90,9 +106,54 @@ export function dragonAdvancement(log, username = bot) {
   ))?.[0].trimEnd() ?? null;
 }
 
+export async function recoverDragonWin(directory, manifest) {
+  function readLog(name) {
+    return readFile(join(directory, name), 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+  }
+  const proof = manifest?.stagedHardcore === true
+    ? await recoverSavedFightProof(directory, manifest)
+    : dragonAdvancement(await readLog('server.log'), manifest?.bot)
+      ?? dragonAdvancement(await readLog('server/logs/latest.log'), manifest?.bot)
+      ?? await recoverSavedFightProof(directory, manifest);
+  if (proof && manifest?.hardcore && await recordedDeath(directory)) return null;
+  return proof;
+}
+
 export async function clearStaleRunSockets(directory, sockets) {
   await Promise.all(['mcp', 'viewer', 'game'].flatMap(name => [directory, sockets]
     .map(path => rm(join(path, `${name}.sock`), { force: true }))));
+}
+
+export function createLabEvidenceCollector({ id, serverOutput, write, waitFor, serverExit }) {
+  let sample = 0;
+  return async checks => {
+    const items = [...new Set(checks.filter(check => check.kind === 'inventoryOrNearbyAtLeast').map(check => check.item))];
+    if (!items.length) return {};
+    const itemChecks = checks.filter(check => check.kind === 'inventoryOrNearbyAtLeast');
+    const firstLine = serverOutput.length;
+    const marker = `LAB_ITEMS_${id}_${++sample}`;
+    write(`/say ${marker}_BEGIN\n/scoreboard objectives add acacialab dummy\n`);
+    for (const item of items) {
+      const center = itemChecks.find(check => check.item === item)?.center;
+      const radius = center?.radius ?? 4;
+      const selector = `@e[type=minecraft:item,nbt={Item:{id:"minecraft:${item}"}},distance=..${radius}]`;
+      write('/scoreboard players set #total acacialab 0\n');
+      const origin = center
+        ? `/execute in ${center.dimension} positioned ${center.x} ${center.y} ${center.z}`
+        : '/execute at Acacia';
+      write(`${origin} as ${selector} store result score @s acacialab run data get entity @s Item.Count\n`);
+      write(`${origin} as ${selector} run scoreboard players operation #total acacialab += @s acacialab\n`);
+      write('/scoreboard players get #total acacialab\n');
+    }
+    write(`/say ${marker}_END\n`);
+    await waitFor(() => serverOutput.some(line => line.includes(`${marker}_END`)), serverExit);
+    const segment = serverOutput.slice(firstLine).join('\n');
+    const values = [...segment.matchAll(/#total has (\d+) \[acacialab\]/g)].map(match => Number(match[1]));
+    return { groundItems: Object.fromEntries(items.map((item, index) => [item, values[index] ?? 0])) };
+  };
 }
 
 async function verifiedJar(root, path, signal) {
@@ -144,18 +205,33 @@ function forward(host, port, path, allowed) {
 export function startRun(config) {
   const id = config.id ?? randomUUID().replaceAll('-', '').slice(0, 12);
   if (!/^[a-f0-9]{12}$/.test(id)) throw new Error('Invalid run ID.');
-  let seed = randomBytes(8).readBigInt64BE().toString();
+  const setupFixture = config.lab?.fixture ?? config.setupFixture;
+  let seed = setupFixture?.seed ?? config.lab?.checkpoint?.metadata?.runtime?.seed ?? randomBytes(8).readBigInt64BE().toString();
   const directory = join(config.root, id);
+  const hardcore = config.lab?.checkpoint
+    ? config.lab.checkpoint.metadata?.runtime?.hardcore === true : config.hardcore === true;
+  let stagedHardcore = hardcore && config.stagedHardcore === true && !config.lab;
+  const fixtureCover = config.lab?.fixture?.coverWhenExposed;
+  const profile = typeof fixtureCover === 'boolean'
+    ? { ...defaultPrimitives, coverWhenExposed: fixtureCover } : defaultPrimitives;
   const sockets = join(directory, 'io');
   const serverName = `mineai-${id}-server`;
   const mineName = `mineai-${id}-bot`;
   const network = `mineai-${id}`;
   const lifecycle = new AbortController();
   const operatorStop = new Error('Stopped by operator.');
+  const collector = config.collection && createCheckpointCollector({
+    root: config.root, run: directory, id, session: config.collection.id, collection: config.collection, bot,
+  });
   const run = {
-    id, seed, state: 'starting', detail: null,
-    stop() {
-      lifecycle.abort(operatorStop);
+    id, seed, hardcore, profile, parent: config.parent, lab: config.lab?.summary, state: 'starting', activity: [], detail: null,
+    model: config.modelId ?? modelId,
+    collectionSession: config.collection?.id,
+    checkpointStatus: collector?.status,
+    viewer: `http://${config.viewerHost ?? config.host}:${config.viewerPort}/`, spectator: `${config.host}:${config.gamePort}`,
+    stop(reason = operatorStop) {
+      if (config.lab) run.labStopReason = 'operator_stop';
+      lifecycle.abort(reason);
       return run.done;
     },
   };
@@ -168,15 +244,20 @@ export function startRun(config) {
     function canRecover() {
       const now = performance.now();
       while (retries.length && now - retries[0] >= runtimeRecoveryWindow) retries.shift();
-      return !lifecycle.signal.aborted && retries.length < runtimeRecoveryLimit;
+      return config.recoverRuntime === true && hardcore && !config.lab && !lifecycle.signal.aborted && retries.length < runtimeRecoveryLimit;
     }
-    for (;;) {
-      if (!await execute(resume, canRecover) || lifecycle.signal.aborted) return;
-      retries.push(performance.now());
-      resume = true;
-      run.state = 'starting';
-      run.detail = 'Reconnecting Acacia to the saved world.';
-      run.runtimeRestarts = (run.runtimeRestarts ?? 0) + 1;
+    try {
+      for (;;) {
+        if (!await execute(resume, canRecover) || lifecycle.signal.aborted) return;
+        retries.push(performance.now());
+        resume = true;
+        run.state = 'starting';
+        run.detail = 'Reconnecting Acacia to the saved world.';
+        run.decision = undefined;
+        run.runtimeRestarts = (run.runtimeRestarts ?? 0) + 1;
+      }
+    } finally {
+      await collector?.finish(hardcore ? run.death : undefined);
     }
   }
 
@@ -192,6 +273,16 @@ export function startRun(config) {
       const event = { time: new Date().toISOString(), type, ...payload };
       try {
         appendFileSync(join(directory, 'activity.jsonl'), `${JSON.stringify(event)}\n`, { mode: 0o600 });
+        if (type === 'action_progress') {
+          run.activity = [...run.activity.filter(previous => previous.type !== type || previous.id !== event.id).slice(-79), event];
+        } else if (type !== 'catalogue') {
+          run.activity = [...run.activity.slice(-79), event];
+        }
+        if (type === 'stage_entered') {
+          run.stage = payload.stage;
+          run.decision = undefined;
+        }
+        if (payload.decision) run.decision = payload.decision;
       } catch (failure) {
         fail(new Error(`Could not record run activity: ${failure.message}`));
       }
@@ -201,12 +292,13 @@ export function startRun(config) {
     const recording = resume
       ? join(directory, 'recording', 'segments', randomUUID().replaceAll('-', '').slice(0, 12))
       : join(directory, 'recording');
+    if (resume) run.recordingSegment = recording.slice(directory.length + 1);
     const forwards = [];
     const label = owner(config.root);
     const common = [
       '--rm', '--pull=never', '--init', '--user', `${process.getuid()}:${process.getgid()}`,
       '--label', label, '--network', network, '--cap-drop=ALL', '--security-opt', 'no-new-privileges',
-      '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
+      '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=128m',
     ];
     let server, serverExit, mineExit, agent, networkCreated, hasManifest, proof, stopped = false, savedManifest;
     let ready = false;
@@ -214,9 +306,14 @@ export function startRun(config) {
     let death, runtimeFailure, resumeEligible;
     let runtimeFailurePending = false, agentSettled = true;
     let survivalStarted = false;
-    let fightBaseline, savedFight = false, nextFightProbe = 0;
+    let fightBaseline, pendingDragonSave, savedFight = false, nextFightProbe = 0;
+    const agentAbort = new AbortController();
+    const checks = config.lab?.fixture?.checks ?? config.lab?.checks ?? [];
+    const requireSavedFight = checks.some(check => check.kind === 'savedDragonFight');
+    const labChecksVictory = requireSavedFight || checks.some(check => check.kind === 'serverDragonKill');
     let finish;
     const terminal = new Promise(resolve => { finish = resolve; });
+    const prompt = new URL(hardcore ? '../deploy/hardcore.txt' : '../deploy/prompt.txt', import.meta.url);
     const fightFile = join(directory, dragonEvidenceFile);
     const readFight = () => readDragonFight(directory).catch(() => null);
     async function writeFight(evidence) {
@@ -227,18 +324,30 @@ export function startRun(config) {
       if (proof || death) return;
       proof = value;
       record(type, { evidence: value, ...(type === 'advancement' && { advancement }) });
+      if (labChecksVictory) return;
       finish(value);
       abort.abort();
     }
+    function observeDragonAdvancement(evidence) {
+      if (!stagedHardcore) {
+        acceptProof(evidence, 'advancement');
+      } else if (!pendingDragonSave && !proof && !death) {
+        pendingDragonSave = performance.now();
+        run.detail = 'Dragon defeated. Waiting for Minecraft to save the exit portal.';
+        record('advancement', { evidence, advancement });
+        agentAbort.abort(new Error('Minecraft awarded Free the End.'));
+      }
+    }
     async function checkFight(player) {
-      if (savedFight || proof || death || !fightBaseline || !player) return;
+      if (savedFight || (proof && !requireSavedFight) || death || !fightBaseline || !player) return;
       const after = await readFight();
       const evidence = { runId: id, before: fightBaseline, after, player };
       const verifier = savedFightProof(id, seed, evidence, after);
       if (!verifier || death) return;
       await writeFight(evidence);
       savedFight = true;
-      acceptProof(verifier, 'dragon_fight_verified');
+      if (proof) record('dragon_fight_verified', { evidence: verifier });
+      else acceptProof(verifier, 'dragon_fight_verified');
     }
     try {
       if (resume) {
@@ -248,41 +357,82 @@ export function startRun(config) {
         } catch (failure) {
           throw new Error(`Cannot resume the saved world: ${failure.message}`);
         }
-        if (savedManifest.id !== id || savedManifest.hardcore !== true || typeof savedManifest.seed !== 'string') {
+        if (savedManifest.id !== id || savedManifest.hardcore !== hardcore || typeof savedManifest.seed !== 'string') {
           throw new Error('Cannot resume the saved world: run metadata does not match.');
         }
         run.seed = seed = savedManifest.seed;
+        stagedHardcore = hardcore && savedManifest.stagedHardcore === true;
       } else await mkdir(directory, { mode: 0o700 });
       await Promise.all([data, recording, sockets].map(path => mkdir(path, { mode: 0o700, recursive: Boolean(resume) })));
       if (resume) await clearStaleRunSockets(directory, sockets);
-      if (!resume) await mkdir(world, { mode: 0o700 });
+      if (config.lab?.checkpoint) await restoreCheckpoint(config.lab.checkpoint.path, world, { isolatedContainer: true });
+      else if (!resume) await mkdir(world, { mode: 0o700 });
       if (Buffer.byteLength(join(sockets, 'viewer.sock')) >= 108) throw new Error('Run directory is too long for Unix sockets.');
-      const [gameplay, decision] = await Promise.all(['hardcore.txt', 'decision.txt']
-        .map(name => readFile(new URL(`../deploy/${name}`, import.meta.url), 'utf8')));
-      const promptText = `${gameplay.trimEnd()}\n\n${decision.trim()}`;
-      const selectedImage = savedManifest?.imageDigest || config.image || mineImage;
+      const [gameplay, decision] = await Promise.all([
+        readFile(prompt, 'utf8'), readFile(new URL('../deploy/decision.txt', import.meta.url), 'utf8'),
+      ]);
+      const extraInstructions = decision.trim();
+      const promptText = config.lab?.instruction ?? config.lab?.fixture?.instruction ??
+        (extraInstructions ? `${gameplay.trimEnd()}\n\n${extraInstructions}` : gameplay);
+      const selectedImage = (resume && savedManifest?.imageDigest) || config.lab?.image || config.collection?.runtime?.image ||
+        config.pinnedRelease?.localImage || mineImage;
       const inspected = await inspectGameImage(selectedImage, { signal, onBuild: () => {
         run.detail = 'Minecraft image is missing. Building the current version automatically.';
-        console.log(run.detail);
       } });
       run.detail = null;
       const [image] = JSON.parse(inspected.stdout);
       const labels = image.Config.Labels ?? {};
-      const sourceDigest = labels['org.opencontainers.image.acacia-source-digest'];
-      if (!/^[a-f0-9]{64}$/.test(sourceDigest ?? '')) throw new Error('The image was not built by deploy/build-bot-image.sh.');
       const cameraName = `Cam_${id}`;
-      const camera = createRecordingCamera({ name: cameraName, directory: recording, signal,
-        write: command => server.stdin.write(command),
-        report: failure => console.error(`[recording] ${failure.message}`) });
+      const camera = labels['org.opencontainers.image.acacia-recording'] === 'native-first-person'
+        ? createRecordingCamera({ name: cameraName, directory: recording, signal,
+          write: command => server.stdin.write(command),
+          report: failure => console.error(`[recording] ${failure.message}`) })
+        : undefined;
+      const sourceCommit = labels['org.opencontainers.image.acacia-revision'];
+      const sourceWorkingTree = labels['org.opencontainers.image.acacia-working-tree'];
+      const sourceDigest = labels['org.opencontainers.image.acacia-source-digest'];
+      if (!savedManifest && config.pinnedRelease && (sourceCommit !== config.pinnedRelease.commit ||
+          sourceDigest !== config.pinnedRelease.digest || sourceWorkingTree !== 'clean')) {
+        throw new Error('The local bot image differs from the promoted release.');
+      }
+      const monorepoImage = /^[a-f0-9]{40}$/.test(sourceCommit ?? '') &&
+        ['clean', 'dirty'].includes(sourceWorkingTree) && /^[a-f0-9]{64}$/.test(sourceDigest ?? '') &&
+        labels['org.opencontainers.image.source'] === 'https://github.com/jakemaly/acacia';
+      const validLegacyImage = labels['org.opencontainers.image.revision'] === revision &&
+        labels['org.opencontainers.image.base-revision'] === revision &&
+        labels['org.opencontainers.image.source'] === forkRepository &&
+        /^[a-f0-9]{40}$/.test(labels['org.opencontainers.image.fork-revision'] ?? '') &&
+        (config.lab?.candidateImage || labels['org.opencontainers.image.fork-revision'] === forkCommit);
+      if (!monorepoImage && !validLegacyImage) {
+        throw new Error('The Mine AI image does not identify a supported Acacia build.');
+      }
+      if (config.liveTrial && (!hardcore || config.lab || !stagedHardcore ||
+          !livePolicies.includes(config.liveTrial.policy) || config.liveTrial.release !== sourceCommit ||
+          sourceWorkingTree !== 'clean' || sourceDigest !== config.pinnedRelease?.digest)) {
+        throw new Error('Live trial requires the selected staged Hardcore release.');
+      }
+      if (resume && !isDeepStrictEqual(config.liveTrial, savedManifest.liveTrial)) {
+        throw new Error('Cannot resume a trial with a different policy.');
+      }
+      const runtime = { image: image.Id, imageDigest: image.Id, forkRepository: labels['org.opencontainers.image.source'],
+        forkCommit: labels['org.opencontainers.image.fork-revision'],
+        forkWorkingTree: labels['org.opencontainers.image.fork-working-tree'] ?? 'clean',
+        ...(monorepoImage ? { sourceCommit, sourceWorkingTree, sourceDigest } : {}),
+        jarHash, promptSha256: stagedHardcore ? stagePromptDigest : createHash('sha256').update(promptText).digest('hex'),
+        ...(stagedHardcore && { stagedHardcore: true }),
+        ...(config.liveTrial && { liveTrial: config.liveTrial }),
+        hardcore, profile, model: run.model, thinkingLevel: config.thinkingLevel ?? thinkingLevel,
+        lab: config.lab?.summary, candidateImage: Boolean(config.lab?.candidateImage) };
       if (savedManifest && (savedManifest.imageDigest !== image.Id || savedManifest.sourceDigest !== sourceDigest || savedManifest.jarHash !== jarHash)) {
         throw new Error('Cannot resume the saved world with a different runtime.');
       }
+      if (config.collection?.runtime && !isDeepStrictEqual(config.collection.runtime, runtime)) {
+        throw new Error('The current Minecraft runtime differs from this collection session.');
+      }
+      if (config.collection) config.collection.runtime = runtime;
       if (!savedManifest) await writeFile(join(directory, 'run.json.tmp'), JSON.stringify({
-        id, seed, bot, version: '1.21.4', imageDigest: image.Id,
-        sourceCommit: labels['org.opencontainers.image.acacia-revision'],
-        sourceWorkingTree: labels['org.opencontainers.image.acacia-working-tree'], sourceDigest, jarHash,
-        promptSha256: createHash('sha256').update(promptText).digest('hex'),
-        hardcore: true, policy: basePolicy, model: claudeModelId, thinkingLevel,
+        id, seed, bot, version: '1.21.4', revision, forkRepository, forkCommit, imageDigest: image.Id, ...runtime,
+        parent: config.parent, collectionSession: config.collection?.id, lab: config.lab?.summary, slot: config.slot,
       }, null, 2));
       if (!savedManifest) await rename(join(directory, 'run.json.tmp'), join(directory, 'run.json'));
       hasManifest = true;
@@ -292,13 +442,14 @@ export function startRun(config) {
       await verifiedJar(config.root, jar, signal);
       signal.throwIfAborted();
       await writeFile(join(world, 'eula.txt'), 'eula=true\n');
-      if (!resume) await writeFile(join(world, 'server.properties'), [
-        'online-mode=false', 'gamemode=spectator', 'force-gamemode=true', 'difficulty=hard', 'hardcore=true',
-        `level-seed=${seed}`, 'view-distance=10', 'simulation-distance=10', 'spawn-protection=0',
-        'enable-rcon=false', 'enable-command-block=false', 'max-tick-time=180000', '',
+      if (!config.lab?.checkpoint && !resume) await writeFile(join(world, 'server.properties'), [
+        'online-mode=false', 'gamemode=spectator', 'force-gamemode=true',
+        `difficulty=${setupFixture?.difficulty ?? (hardcore ? 'hard' : 'normal')}`, `hardcore=${hardcore}`,
+        `level-seed=${seed}`, ...(setupFixture?.worldType === 'flat' ? ['level-type=minecraft:flat'] : []),
+        'view-distance=10', 'simulation-distance=10', 'spawn-protection=0',
+        'enable-rcon=false', 'enable-command-block=false', '',
       ].join('\n'));
-      await docker(['image', 'inspect', serverImage], { signal })
-        .catch(() => docker(['pull', serverImage], { timeout: 10 * 60_000, signal }));
+      if (config.recoverRuntime && hardcore && !config.lab) await configureJavaWatchdog(world);
       await createRunNetwork({ name: network, label, docker, signal });
       networkCreated = true;
       signal.throwIfAborted();
@@ -319,11 +470,11 @@ export function startRun(config) {
           botPromoted = true;
           server.stdin.write(`gamemode survival ${bot}\n`);
         }
-        camera.onLine(line);
+        camera?.onLine(line);
         const joined = line.match(/\[Server thread\/INFO\]: (\w+) joined the game$/)?.[1];
-        if (joined && joined !== bot && joined !== cameraName) record('spectator', { name: joined });
+        if (joined && joined !== bot && !(camera && joined === cameraName)) record('spectator', { name: joined });
         const evidence = dragonAdvancement(line);
-        if (evidence) acceptProof(evidence, 'advancement');
+        if (evidence) observeDragonAdvancement(evidence);
       }));
       await waitForJavaStartup(() => ready, serverExit, { signal });
       if (resume) {
@@ -332,6 +483,14 @@ export function startRun(config) {
           return null;
         });
         if (saved?.runId === id) fightBaseline = saved.before;
+        if (stagedHardcore) {
+          const priorLog = await readFile(join(directory, 'server.log'), 'utf8').catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+            return '';
+          });
+          const priorWin = dragonAdvancement(priorLog);
+          if (priorWin) observeDragonAdvancement(priorWin);
+        }
       }
       if (!fightBaseline) {
         const before = await readFight();
@@ -341,11 +500,12 @@ export function startRun(config) {
         }
       }
       ({ done: mineExit } = launch('mine-ai', [
-        ...common, '--name', mineName, '--memory', '4g', '--cpus', '4', '--pids-limit', '512',
+        ...common, '--name', mineName, '--memory', '3g', '--cpus', '2', '--pids-limit', '512',
         '-v', `${data}:/data:rw`, '-v', `${recording}:/recording:rw`, '-v', `${sockets}:/sockets:rw`,
         '-e', 'HOME=/data', '-e', `MINECRAFT_BOT=${bot}`, '-e', 'MINE_AI_RECORDING_DIR=/recording',
-        '-e', `MINE_AI_CAMERA_NAME=${cameraName}`,
-        '-e', `MINE_AI_BASE_POLICY=${JSON.stringify(basePolicy)}`, image.Id,
+        ...(camera ? ['-e', `MINE_AI_CAMERA_NAME=${cameraName}`] : []),
+        ...(config.viewerPrefix ? ['-e', `MINE_AI_VIEWER_PREFIX=${config.viewerPrefix}`] : []),
+        '-e', `MINE_AI_BASE_POLICY=${JSON.stringify(minePolicy(profile))}`, image.Id,
       ]));
       const mcp = join(directory, 'mcp.sock');
       await waitFor(() => pinSocket('mcp'), mineExit);
@@ -362,14 +522,14 @@ export function startRun(config) {
           throw Object.assign(new Error(failure.message), { runtimeFailure: failure });
         }
         const minecraft = status.minecraft;
-        if (minecraft?.username === bot) {
+        if (minecraft?.username === bot && (hardcore || collector || config.lab)) {
           if (minecraft.gamemode === 'survival') survivalStarted = true;
           const reportedDeath = minecraft.lastDeath;
           let newDeath = false;
           if (reportedDeath && (!death || reportedDeath.observedAt !== death.observedAt)) {
             death = reportedDeath;
             newDeath = true;
-          } else if (survivalStarted && minecraft.gamemode === 'spectator' && !death) {
+          } else if (hardcore && survivalStarted && minecraft.gamemode === 'spectator' && !death) {
             death = await recordedDeath(directory).catch(() => null) ?? {
               observedAt: new Date().toISOString(),
               cause: 'Acacia entered spectator mode after entering Survival.',
@@ -378,38 +538,109 @@ export function startRun(config) {
           }
           if (newDeath) {
             record('death', { death });
-            finish(death.cause);
-            abort.abort();
+            if (hardcore || config.lab) {
+              run.labStopReason = config.lab ? 'death' : undefined;
+              finish(death.cause);
+              abort.abort();
+            } else {
+              void collector.death(death);
+            }
           }
         }
         const connected = status.ok && minecraft?.connected && minecraft.username === bot;
-        camera.observe(connected ? minecraft : null);
+        camera?.observe(connected ? minecraft : null);
         if (!connected) return null;
         const { health, food, inventory, gamemode, dimension } = status.minecraft;
         run.player = { health, food, inventory, position: status.minecraft.position };
         if (fightBaseline && run.state === 'running' && gamemode === 'survival' && health > 0 &&
             (dimension === 'the_end' || dimension === 'minecraft:the_end')) {
-          if (!savedFight && !proof && !death && Date.now() >= nextFightProbe) {
+          if (!savedFight && (!proof || requireSavedFight) && !death && Date.now() >= nextFightProbe) {
             nextFightProbe = Date.now() + 10_000;
             await checkFight({ dimension: 'minecraft:the_end', mode: gamemode, health });
             if (!savedFight && !signal.aborted) server.stdin.write('execute in minecraft:the_end positioned 0 64 0 unless entity @e[type=minecraft:ender_dragon,distance=..192] run save-all\n');
           }
         }
+        if (run.state === 'running' && gamemode === 'survival') void collector?.sample(status.minecraft);
         return { gamemode, health, food };
       };
       try {
         await waitFor(async () => botPromoted && (await health().catch(() => null))?.gamemode === 'survival', mineExit);
+        if (setupFixture && !resume) {
+          const marker = `LAB_SETUP_${id}`;
+          for (const command of setupFixture.prepareBefore ?? []) server.stdin.write(`${command}\n`);
+          server.stdin.write(`/say ${marker}_WORLD_READY\n`);
+          await waitFor(() => serverOutput.some(line => line.includes(`${marker}_WORLD_READY`)), serverExit);
+          for (const [index, check] of (setupFixture.preflight ?? []).entries()) {
+            const { x, y, z } = check.pos;
+            const block = check.name.includes(':') ? check.name : `minecraft:${check.name}`;
+            const passed = `${marker}_PREFLIGHT_${index}_PASS`;
+            const failed = `${marker}_PREFLIGHT_${index}_FAIL`;
+            server.stdin.write(`/execute in ${check.dimension} if block ${x} ${y} ${z} ${block} run say ${passed}\n`);
+            server.stdin.write(`/execute in ${check.dimension} unless block ${x} ${y} ${z} ${block} run say ${failed}\n`);
+            await waitFor(() => serverOutput.some(line => line.includes(passed) || line.includes(failed)), serverExit);
+            if (serverOutput.some(line => line.includes(failed))) throw new Error(`Fixture preflight failed at ${x}, ${y}, ${z}.`);
+          }
+          for (const command of setupFixture.prepare ?? []) server.stdin.write(`${command}\n`);
+          const setupComplete = `${marker}_SETUP_COMPLETE`;
+          server.stdin.write(`/say ${setupComplete}\n`);
+          await waitFor(() => serverOutput.some(line => line.includes(setupComplete)), serverExit);
+          const readyAt = setupFixture.startWhen?.foodAtMost;
+          if (readyAt !== undefined) {
+            await waitFor(async () => (await health())?.food <= readyAt, serverExit);
+            for (const command of setupFixture.startCommands ?? []) server.stdin.write(`${command}\n`);
+            const startMarker = `${marker}_START`;
+            server.stdin.write(`/say ${startMarker}\n`);
+            await waitFor(() => serverOutput.some(line => line.includes(startMarker)), serverExit);
+          }
+        }
         if (!await pinSocket('viewer') || !await pinSocket('game')) throw new Error('Mine AI viewer or spectator socket is missing.');
-        forwards.push(await forward(config.host, config.viewerPort, join(directory, 'viewer.sock'), config.allowed));
+        forwards.push(await forward(config.viewerHost ?? config.host, config.viewerPort, join(directory, 'viewer.sock'), config.viewerHost ? new Set([config.viewerHost]) : config.allowed));
         forwards.push(await forward(config.host, config.gamePort, join(directory, 'game.sock'), config.allowed));
         signal.throwIfAborted();
         run.state = 'running';
-        agent = play({ directory, socket: mcp, agentDir: config.agentDir, signal, record, promptText, resume });
+        const collectLabEvidence = createLabEvidenceCollector({ id, serverOutput,
+          write: command => server.stdin.write(command), waitFor, serverExit });
+        agent = (config.play ?? play)({ directory, socket: mcp, agentDir: config.agentDir,
+          signal: stagedHardcore ? AbortSignal.any([signal, agentAbort.signal]) : signal, record, promptText,
+          collectContext: Boolean(collector), inference: config.inference, modelId: config.modelId, stagedHardcore, liveTrial: config.liveTrial,
+          lab: config.lab?.fixture ?? (config.lab?.checkpoint ? { controller: { type: 'agent' }, checks: config.lab.checks } : undefined),
+          resumeSession: resume || (config.lab?.checkpoint?.metadata?.context ? join(world, 'pi.jsonl') : undefined),
+          resumeSettings: config.lab?.checkpoint?.metadata?.contextSettings,
+          instruction: config.lab?.instruction,
+          collectLabEvidence: async checks => ({ ...await collectLabEvidence(checks), serverDragonKill: Boolean(proof), savedDragonFight: savedFight }),
+          async onLabControllerStart() {
+            const commands = config.lab?.fixture?.activateCommands ?? [];
+            if (!commands.length) return;
+            for (const command of commands) server.stdin.write(`${command}\n`);
+            const marker = `LAB_ACTIVATED_${id}`;
+            server.stdin.write(`/say ${marker}\n`);
+            await waitFor(() => serverOutput.some(line => line.includes(marker)), serverExit);
+          },
+          onLabOutcome(outcome) {
+            run.labOutcome = outcome;
+            run.labStopReason = outcome.passed ? 'verified_outcome' : 'criteria_failed';
+            run.detail = outcome.passed ? 'Lab outcome passed.'
+              : outcome.controllerResult?.error ?? 'Lab controller finished without satisfying its checks.';
+            finish(run.detail);
+            abort.abort();
+          },
+        });
+        const limitMs = config.lab?.timeLimitMs ?? config.lab?.fixture?.timeLimitMs;
+        const timeout = limitMs ? delay(limitMs, undefined, { signal }).then(() => {
+          if (signal.aborted) return null;
+          run.labStopReason = 'time_limit';
+          finish('Lab time limit reached.');
+          abort.abort(new Error('Lab time limit reached.'));
+          return null;
+        }) : new Promise(() => {});
         const watchConnection = minecraftConnectionWatchdog();
         const watchdog = async () => {
           while (!signal.aborted) {
-            await delay(1000, undefined, { signal });
+            await delay(hardcore ? 1000 : 3000, undefined, { signal });
             const started = performance.now();
+            if (pendingDragonSave && started - pendingDragonSave > 120_000) {
+              throw new Error('Minecraft awarded Free the End but did not save the completed fight within two minutes.');
+            }
             const connected = await health().catch(error => {
               if (error.runtimeFailure) throw error;
               return false;
@@ -422,10 +653,14 @@ export function startRun(config) {
           }
           return null;
         };
-        run.detail = await Promise.race([agent, terminal, watchdog(), exited(serverExit), exited(mineExit)]);
+        const agentResult = agent.then(detail => pendingDragonSave ? terminal : detail, failure => {
+          if (pendingDragonSave) return terminal;
+          throw failure;
+        });
+        run.detail = await Promise.race([agentResult, terminal, timeout, watchdog(), exited(serverExit), exited(mineExit)]);
       } finally {
         try {
-          if (!runtimeFailure && !signal.aborted && !proof && !death) {
+          if (!runtimeFailure && !signal.aborted && !proof && !death && config.recoverRuntime) {
             await health().catch(() => null);
             for (let attempt = 0; attempt < 3 && runtimeFailurePending && !signal.aborted; attempt++) {
               await delay(250, undefined, { signal });
@@ -438,10 +673,12 @@ export function startRun(config) {
       }
     } catch (failure) {
       stopped = signal.reason === operatorStop;
-      if (!stopped && !proof) error ??= signal.reason?.message ?? failure.message;
+      if (!stopped && !proof && !run.labStopReason) error ??= signal.reason?.message ?? failure.message;
+      if (config.lab && !run.labStopReason && !stopped) run.labStopReason = 'run_error';
     } finally {
       stopped ||= signal.reason === operatorStop;
       run.state = 'saving';
+      if (!(runtimeFailure && canRecover())) collector?.stop();
       abort.abort();
       forwards.forEach(close => close());
       if (agent) {
@@ -472,7 +709,7 @@ export function startRun(config) {
       if (hasManifest) {
         for (const name of ['mcp', 'viewer', 'game']) await rm(join(directory, `${name}.sock`), { force: true });
       }
-      if (hasManifest && !death) {
+      if ((hardcore || config.lab) && hasManifest && !death) {
         try {
           death = await recordedDeath(directory);
           if (!death && runtimeFailure && savedWorld) {
@@ -483,19 +720,25 @@ export function startRun(config) {
           error ??= `Could not read death evidence: ${failure.message}`;
         }
       }
-      if (death) proof = undefined;
-      if (savedWorld && !death && !savedFight && !proof) {
+      if (death && (hardcore || config.lab)) {
+        proof = undefined;
+        if (config.lab) run.labStopReason = 'death';
+      }
+      if (savedWorld && !death && !savedFight && (!proof || requireSavedFight)) {
         const player = await readSavedEndPlayer(directory, bot).catch(() => null);
         await checkFight(player).catch(failure => { error ??= failure.message; });
       }
       stopped ||= lifecycle.signal.reason === operatorStop;
-      const state = proof ? 'won' : stopped ? 'stopped' : death ? 'dead' : 'incomplete';
+      if (config.lab && !run.labStopReason) run.labStopReason = 'incomplete';
+      const labResult = config.lab ? labTerminalResult(run, { death, error, operatorStop }) : undefined;
+      let state = labResult?.state ?? (proof ? 'won' : stopped ? 'stopped' : hardcore && death ? 'dead' : 'incomplete');
+      const labDetail = labResult && (death ? labResult.detail : run.detail ?? labResult.detail);
       const savedPlayer = runtimeFailure && savedWorld && state === 'incomplete' && survivalStarted
         ? await readSavedPlayer(directory, bot).catch(() => null) : null;
       resumeEligible = canRecover() && resourcesReleased && agentSettled && savedPlayer?.health > 0 && savedPlayer.health <= 20;
-      let detail = proof ?? (state === 'dead' ? death.cause ?? 'Minecraft recorded Acacia’s death.'
+      let detail = proof ?? labDetail ?? (state === 'dead' ? death.cause ?? 'Minecraft recorded Acacia’s death.'
         : stopped ? operatorStop.message : runtimeFailure?.message ?? error ?? run.detail ?? 'Attempt ended before a verified outcome.');
-      if (!proof && state === 'incomplete' && runtimeFailure && !lifecycle.signal.aborted) {
+      if (!proof && state === 'incomplete' && runtimeFailure && config.recoverRuntime && !lifecycle.signal.aborted) {
         if (!resourcesReleased) detail += ' Docker did not release the previous world resources.';
         else if (!agentSettled) detail += ' The previous Pi session did not stop.';
         else if (!savedPlayer || !(savedPlayer.health > 0 && savedPlayer.health <= 20)) detail += ' The Java save did not confirm a surviving player.';
@@ -503,12 +746,24 @@ export function startRun(config) {
       }
       if (hasManifest) {
         if (runtimeFailure) record('runtime_interrupted', { failure: runtimeFailure, resumeEligible, savedWorld });
-        const temporary = join(directory, 'result.json.tmp');
-        await writeFile(temporary, JSON.stringify({
-          state, detail, death, player: run.player, runtimeFailure, runtimeRestarts: run.runtimeRestarts,
-          cleanupError: state !== 'incomplete' ? error : undefined,
-        }, null, 2));
-        await rename(temporary, join(directory, 'result.json'));
+        const liveTrial = config.liveTrial && await finishDuskTrial(directory, bot, config.liveTrial).catch(() =>
+          ({ ...config.liveTrial, applied: null, diamond: null, duringSequence: false }));
+        const saveResult = async () => {
+          const temporary = join(directory, 'result.json.tmp');
+          await writeFile(temporary, JSON.stringify({
+            state, detail, death, liveTrial, player: run.player, stage: run.stage, labOutcome: run.labOutcome, stopReason: run.labStopReason,
+            runtimeFailure, runtimeRestarts: run.runtimeRestarts,
+            cleanupError: state !== 'incomplete' ? error : undefined,
+          }, null, 2));
+          await rename(temporary, join(directory, 'result.json'));
+        };
+        await saveResult();
+        if (!config.lab && ['dead', 'incomplete'].includes(state) && lifecycle.signal.reason === operatorStop) {
+          state = 'stopped';
+          detail = operatorStop.message;
+          resumeEligible = false;
+          await saveResult();
+        }
       }
       Object.assign(run, { state, detail, death, runtimeFailure });
     }
@@ -586,6 +841,19 @@ export function startRun(config) {
       return waitForStartup(check, done, { signal });
     }
   }
+}
+
+function labTerminalResult(run, { death, error, operatorStop }) {
+  if (!death && run.labOutcome?.passed) return { state: 'passed', detail: 'Lab outcome passed.' };
+  const terminal = {
+    criteria_failed: { state: 'failed', detail: 'Lab controller finished without satisfying its checks.' },
+    death: { state: 'dead', detail: death?.cause ?? 'Acacia died during the lab attempt.' },
+    time_limit: { state: 'timed_out', detail: 'Lab time limit reached.' },
+    operator_stop: { state: 'stopped', detail: operatorStop.message },
+    run_error: { state: 'failed', detail: error ?? 'The lab run failed before it could verify an outcome.' },
+    incomplete: { state: 'incomplete', detail: error ?? run.detail ?? 'The attempt ended without a verified outcome.' },
+  };
+  return terminal[run.labStopReason] ?? { state: 'incomplete', detail: error ?? 'The lab attempt ended without a verified outcome.' };
 }
 
 export function waitForJavaStartup(check, done, options) {

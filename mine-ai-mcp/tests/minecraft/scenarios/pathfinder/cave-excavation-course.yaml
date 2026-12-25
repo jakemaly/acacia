@@ -1,0 +1,116 @@
+template: ../../templates/flat-single-action-no-regen.yaml
+
+tags:
+  - acceptance
+  - regression
+description: >-
+  Traverse the original carpet maze without breaking the walkable entry carpets or the avoidable body-height
+  stack. Clear the unavoidable carpet barrier, climb through dripstone, then excavate a forced falling-sand
+  column. Verify each arrival, cleared hazards and full health. Preserves carpet-maze, dripstone-stairs and
+  sand-curtain-tunnel in enclosed connected chambers.
+
+
+reset:
+  - fill -10 -64 -4 50 -46 4 air
+
+geometry:
+  - fill: { block: bedrock, from: [ -9, -61, -3 ], to: [ 11, -53, 3 ] }
+
+  - fill: { block: air, from: [ -8, -59, -1 ], to: [ -1, -56, 1 ] }
+
+  - fill: { block: air, from: [ 0, -59, -1 ], to: [ 10, -58, 1 ] }
+
+  - setblock: { block: moss_carpet, at: [ 0, -59, -1 ] }
+  - setblock: { block: moss_carpet, at: [ 0, -59, 0 ] }
+  - setblock: { block: moss_carpet, at: [ 0, -59, 1 ] }
+
+  - setblock: { block: moss_carpet, at: [ 5, -59, -1 ] }
+  - setblock: { block: moss_carpet, at: [ 5, -58, -1 ] }
+  - setblock: { block: moss_carpet, at: [ 5, -59, 0 ] }
+  - setblock: { block: moss_carpet, at: [ 5, -58, 0 ] }
+
+  - setblock: { block: moss_carpet, at: [ 8, -59, -1 ] }
+  - setblock: { block: moss_carpet, at: [ 8, -58, -1 ] }
+  - setblock: { block: moss_carpet, at: [ 8, -59, 0 ] }
+  - setblock: { block: moss_carpet, at: [ 8, -58, 0 ] }
+  - setblock: { block: moss_carpet, at: [ 8, -59, 1 ] }
+  - setblock: { block: moss_carpet, at: [ 8, -58, 1 ] }
+
+  - setblock: { block: gold_block, at: [ 10, -60, 0 ] }
+  - fill: { block: bedrock, from: [ 13, -60, -2 ], to: [ 24, -52, 2 ] }
+  - fill: { block: air, from: [ 14, -59, 0 ], to: [ 23, -53, 0 ] }
+  - fill: { block: stone, from: [ 18, -59, 0 ], to: [ 23, -59, 0 ] }
+  - fill: { block: stone, from: [ 20, -58, 0 ], to: [ 23, -58, 0 ] }
+  - setblock: { block: "pointed_dripstone[vertical_direction=up,thickness=tip]", at: [ 18, -58, 0 ] }
+  - setblock: { block: "pointed_dripstone[vertical_direction=up,thickness=tip]", at: [ 20, -57, 0 ] }
+  - fill: { block: bedrock, from: [ 29, -59, -3 ], to: [ 47, -49, 3 ] }
+
+  - fill: { block: air, from: [ 30, -57, 0 ], to: [ 45, -56, 0 ] }
+
+  - fill: { block: sand, from: [ 38, -57, 0 ], to: [ 38, -54, 0 ] }
+
+  - setblock: { block: emerald_block, at: [ 45, -58, 0 ] }
+  - fill: { block: bedrock, from: [ 11, -60, -2 ], to: [ 14, -53, 2 ] }
+  - fill: { block: air, from: [ 11, -59, 0 ], to: [ 14, -58, 0 ] }
+  - fill: { block: bedrock, from: [ 24, -58, -2 ], to: [ 30, -50, 2 ] }
+  - fill: { block: air, from: [ 23, -57, 0 ], to: [ 30, -56, 0 ] }
+
+players:
+  - name: CarpetWalker
+    pos: [ -7.5, -59, 0.5 ]
+    inventory:
+      - item: iron_pickaxe
+        count: 1
+      - { item: iron_shovel, count: 1 }
+
+tick:
+  - "gamemode spectator @a[name=!CarpetWalker,gamemode=!spectator]"
+
+params:
+  dig: true
+  legs:
+    - { target: [10, -59, 0], range: 0.75, label: "Carpets: walk, detour and excavate" }
+    - { target: [22, -57, 0], range: 0, label: "Dripstone: clear the rising passage" }
+    - { target: [45, -57, 0], range: 1.5, label: "Sand curtain: clear the forced falling column" }
+
+goal:
+  kind: all
+  timeout: 240
+  goals:
+    - kind: reach
+      who: CarpetWalker
+      pos: [45.5, -57, 0.5]
+      radius: 1.5
+
+    - kind: blockAt
+      who: CarpetWalker
+      pos: [ 0, -59, -1 ]
+      block: moss_carpet
+    - kind: blockAt
+      who: CarpetWalker
+      pos: [ 0, -59, 0 ]
+      block: moss_carpet
+    - kind: blockAt
+      who: CarpetWalker
+      pos: [ 0, -59, 1 ]
+      block: moss_carpet
+
+    - kind: blockAt
+      who: CarpetWalker
+      pos: [ 5, -58, 0 ]
+      block: moss_carpet
+
+    - kind: health
+      who: CarpetWalker
+      health: 20
+
+    - kind: completion
+      who: CarpetWalker
+    - { kind: blocksAt, block: air, positions: [ [ 18, -58, 0 ], [ 20, -57, 0 ], [ 38, -57, 0 ] ] }
+    - { kind: survive, who: CarpetWalker, seconds: 1 }
+client:
+  command: bun
+  cwd: ../..
+  args:
+    - client-host.ts
+    - drivers/pathfinder-course.ts

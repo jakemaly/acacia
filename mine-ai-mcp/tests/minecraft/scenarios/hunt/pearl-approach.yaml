@@ -1,0 +1,31 @@
+template: ../../templates/flat-single-action.yaml
+tags: [slow]
+description: Reach a viable shelter site from outside the local hunt radius, survive and collect a native pearl.
+world:
+  type: flat
+  difficulty: hard
+  time: 16000
+  gamerules: { doDaylightCycle: false, doMobSpawning: false, keepInventory: false }
+players:
+  - name: Actor
+    pos: [0.5, -60, 0.5]
+    equipment: { head: diamond_helmet, chest: diamond_chestplate, legs: diamond_leggings, feet: diamond_boots, offhand: shield }
+    inventory:
+      - { item: diamond_sword, count: 1 }
+      - { item: cobblestone, count: 64 }
+      - { item: cooked_beef, count: 10 }
+entities:
+  - { type: enderman, pos: [20.5, -60, 0.5], nbt: "{PersistenceRequired:1b}" }
+  - { type: enderman, pos: [21.5, -60, 2.5], nbt: "{PersistenceRequired:1b}" }
+  - { type: enderman, pos: [19.5, -60, -2.5], nbt: "{PersistenceRequired:1b}" }
+params:
+  action: run_objective
+  input:
+    objective: { kind: pearls, pearls: 1, attempts: 2 }
+goal:
+  kind: all
+  timeout: 120
+  goals:
+    - { kind: hasItem, who: Actor, item: ender_pearl, count: 1 }
+    - { kind: health, who: Actor, health: 12 }
+    - { kind: completion, who: Actor }

@@ -20,6 +20,7 @@ export interface ActionRunnerOptions {
   readonly tools?: () => ToolSnapshot;
 }
 
+
 const outcomes = {
   actionBusy: (activeAction: { action: string; startedAt: string }) =>
     `[ACTION_BUSY] ${activeAction.action} has been running since ${activeAction.startedAt}; no new action started.`,
@@ -403,6 +404,7 @@ export class ActionRunner implements BodyOwner {
     }
     this.#ownershipChanged();
   }
+
 
   readonly claim = <Value>(
     name: string,

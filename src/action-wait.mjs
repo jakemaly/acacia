@@ -76,7 +76,7 @@ function handoff(result, actionId, reason, extra = {}) {
     structuredContent: { ...result.structuredContent, handoff: { actionId, reason, ...extra } } };
 }
 
-export async function followAction({ name, args, executionLimit, hostLimitMs = maxObjectiveMs, pollMs = 2000, call, onAccepted, onProgress, onSettled,
+export async function followAction({ name, args, executionLimit, hostLimitMs = maxObjectiveMs, pollMs = 2000, call, onAccepted, onProgress, onSettled, reviewForModel = true,
   isTransportFailure = () => false }) {
   const { wait_timeout_ms: _wait, execution_timeout_ms: _deadline, response_format, ...submission } = args;
   const nativeLimit = Number.isFinite(executionLimit) ? Math.min(executionLimit, maxObjectiveMs) : undefined;
@@ -135,6 +135,7 @@ export async function followAction({ name, args, executionLimit, hostLimitMs = m
       correct: checkpoint?.correct, requested: checkpoint?.requested, health: data.vitalsDuringWait?.healthAfter,
       ...(name === 'run_objective' && { step: checkpoint?.step, completed: checkpoint?.completed, childAction: checkpoint?.childAction }),
     });
+    if (!reviewForModel) continue;
     const vitals = data.vitalsDuringWait;
     const health = vitals?.healthAfter;
     const recentlyHurt = Number.isFinite(health) &&
@@ -184,7 +185,7 @@ export async function followAction({ name, args, executionLimit, hostLimitMs = m
 
   if (data?.state === 'settled') {
     await onSettled?.(data);
-    if (response_format === 'json') return result;
+    if (response_format === 'json' || !reviewForModel) return result;
     try {
       return await wait(0, 'markdown');
     } catch (error) {

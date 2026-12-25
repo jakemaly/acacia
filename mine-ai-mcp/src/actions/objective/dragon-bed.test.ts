@@ -177,18 +177,16 @@ for (const spent of [0, 1, 2]) test(`strict reload handles a server-confirmed em
   } finally { lifetime.abort(); }
 });
 
-test("strict one-cycle finishes an already injured dragon", async () => {
-  const { bot, releases } = arena("obsidian", "obsidian", [90, 0], 3);
+test("strict one-cycle refuses to spend a bed on an already injured dragon", async () => {
+  const { bot, releases } = arena("obsidian", "obsidian", [199, 160], 3);
   const lifetime = new AbortController();
   const skill = createDragonBedSkill(bot);
   try {
     const run = skill.begin(skill.parse({ ...request, one_cycle: true }), lifetime.signal, () => {});
     const output = await run({ signal: lifetime.signal });
-    assert.equal(output.status, "succeeded");
-    assert.equal(output.bed.cycle?.complete, true);
-    assert.equal(output.bed.cycle?.healthAtStart, 90);
-    assert.equal(output.bed.cycle?.damage, 90);
-    assert.equal(releases(), 1);
+    assert.equal(output.status, "failed");
+    assert.match("error" in output ? output.error : "", /needs a dragon with 200 HP/);
+    assert.equal(releases(), 0);
   } finally { lifetime.abort(); }
 });
 

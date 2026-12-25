@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import nbt from 'prismarine-nbt';
-import { readDragonFight, savedFightProof } from '../src/dragon-proof.mjs';
+import { dragonEvidenceFile, readDragonFight, recoverSavedFightProof, savedFightProof } from '../src/dragon-proof.mjs';
 
 const runId = '64cfe5ae9cb7';
 const seed = '-1';
@@ -26,7 +26,7 @@ test('saved fight evidence binds the live survivor, real exit location and times
   assert.equal(savedFightProof(runId, seed, { ...evidence, runId: '42' }, after), null);
 });
 
-test('the dragon fight is read from the current gzip-NBT world save', async t => {
+test('recovery corroborates archived evidence against the current gzip-NBT world save', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'acacia-dragon-proof-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const world = join(directory, 'server', 'world');
@@ -36,11 +36,16 @@ test('the dragon fight is read from the current gzip-NBT world save', async t =>
     DragonFight: nbt.comp({ DragonKilled: nbt.byte(killed), PreviouslyKilled: nbt.byte(killed),
       ...(portal && { ExitPortalLocation: nbt.intArray(portal) }) }),
   }) }, '')));
+  await writeFile(join(directory, dragonEvidenceFile), JSON.stringify(evidence));
+  const manifest = { id: runId, seed };
 
   await writeFile(join(world, 'level.dat'), level(0, after.exit));
-  assert.equal((await readDragonFight(directory)).killed, false);
+  assert.equal(await recoverSavedFightProof(directory, manifest), null);
+  await writeFile(join(world, 'level.dat'), level(1, undefined));
+  assert.equal(await recoverSavedFightProof(directory, manifest), null);
   await writeFile(join(world, 'level.dat'), level(1, after.exit, 4188));
-  assert.equal(await readDragonFight(directory), null);
+  assert.equal(await recoverSavedFightProof(directory, manifest), null);
   await writeFile(join(world, 'level.dat'), level(1, after.exit));
   assert.deepEqual(await readDragonFight(directory), { ...after, tick: '600' });
+  assert.match(await recoverSavedFightProof(directory, manifest), /Vanilla save confirmed/);
 });

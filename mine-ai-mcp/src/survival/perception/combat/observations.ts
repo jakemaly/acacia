@@ -48,6 +48,7 @@ export function isWindingUpAtBot(bot: Bot, entity: Entity): boolean {
   return isWindingUp(bot, entity);
 }
 
+
 export function isWindingUp(bot: Bot, entity: Entity): boolean {
   if (hasBow(entity)) {
     return isDrawingBow(bot, entity);

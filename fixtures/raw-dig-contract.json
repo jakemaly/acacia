@@ -1,0 +1,27 @@
+{
+  "id": "raw-dig-contract",
+  "name": "Emergency dig contract",
+  "description": "The model-facing emergency dig reaches the runtime and removes one reachable block.",
+  "version": 1,
+  "seed": "61005",
+  "worldType": "flat",
+  "difficulty": "normal",
+  "controller": {
+    "type": "tool",
+    "name": "raw_dig",
+    "arguments": { "x": 1, "y": -59, "z": 0, "rationale": "Clear one reachable block in the fixture." }
+  },
+  "timeLimitMs": 60000,
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/fill -3 -60 -3 3 -60 3 minecraft:stone",
+    "/fill -2 -59 -2 2 -56 2 minecraft:air",
+    "/setblock 1 -59 0 minecraft:stone",
+    "/item replace entity Acacia weapon.mainhand with minecraft:diamond_pickaxe",
+    "/tp Acacia 0.5 -59 0.5"
+  ],
+  "checks": [
+    { "kind": "healthAtLeast", "value": 1 },
+    { "kind": "blockAt", "pos": { "x": 1, "y": -59, "z": 0 }, "name": "air" }
+  ]
+}

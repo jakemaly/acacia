@@ -8,7 +8,7 @@ import type { Facts } from "../../../utils/facts.js";
 export type CombatPurpose =
   | { readonly kind: "automatic"; readonly quarry?: readonly string[] }
   | { readonly kind: "pursuit"; readonly targetId: number; readonly minimumHealth: number }
-  | { readonly kind: "contact_defence"; readonly targetId: number; readonly quarry?: readonly string[] }
+  | { readonly kind: "contact_defence"; readonly targetId: number }
   | { readonly kind: "recovery"; readonly targetId: number | null }
   | { readonly kind: "handoff" };
 
@@ -40,10 +40,6 @@ export interface CombatDecisionFacts {
   readonly answeredFights: ReadonlyMap<number, number>;
   readonly answered: ReadonlySet<string>;
 }
-
-export const LOSING_GROUP = 2;
-const LOSING_GROUP_SPECIES: ReadonlySet<string> = new Set(["piglin_brute", "enderman"]);
-export const outmatchesInGroups = (name: string): boolean => LOSING_GROUP_SPECIES.has(name);
 
 export function decideFightMovement(facts: {
   readonly policy: Readonly<CombatPolicy>;
@@ -153,21 +149,10 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
         ? defend()
         : blocked("Withdrawal is prohibited or answered for this scope.");
   const hideAvailable = facts.hideAllowed && !answered.has("hide");
-  const quarry = new Set("quarry" in purpose ? purpose.quarry : []);
-  const hunted = (threat: CombatContact) => quarry.has(threat.name);
-  const losing = contacts.filter((threat) =>
-    outmatchesInGroups(threat.name) && threat.relationship.defend && !hunted(threat));
-  const outmatched = losing.length >= LOSING_GROUP && losing.some((threat) => threat.inContact);
-  const shelterAvailable = hideAvailable && !answered.has("recovery");
 
   if (facts.fireball && policy.melee && !answered.has("deflect"))
     return { kind: "deflect", targetId: facts.fireball.id, reason: "incoming_fireball", threats: [facts.fireball] };
   if (purpose.kind === "contact_defence" && fightAnswered(purpose.targetId)) return evade("unreachable");
-  if (purpose.kind === "contact_defence" && shelterAvailable) {
-    if (outmatched) return { kind: "hide", threats, reason: "cornered" };
-    if (health < policy.engage_min_health && contacts.some((threat) => threat.name === "enderman" && threat.inContact))
-      return { kind: "hide", threats, reason: "hurt" };
-  }
   if (purpose.kind === "contact_defence")
     return policy.melee || policy.bow || (policy.shield && facts.shield)
       ? { kind: "fight", targetId: purpose.targetId, threats }
@@ -209,10 +194,8 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
   if (hurtBadly)
     return hideAvailable && !answered.has("recovery") ? { kind: "hide", threats, reason: "hurt" } : evade("hurt");
   if (!policy.melee && !policy.bow) return evade("withdraw");
-  if (outmatched) {
-    if (shelterAvailable) return { kind: "hide", threats, reason: "cornered" };
-    if (policy.retreat && !answered.has("evade")) return evade("withdraw");
-  }
+  const quarry = new Set(purpose.kind === "automatic" ? (purpose.quarry ?? []) : []);
+  const hunted = (threat: CombatContact) => quarry.has(threat.name);
   const needsRangedRecovery =
     (facts.burning || !policy.shield || !facts.shield) && contacts.every((threat) => threat.ranged && !threat.inReach);
   if (health < policy.engage_min_health && hideAvailable && !answered.has("recovery") && needsRangedRecovery)

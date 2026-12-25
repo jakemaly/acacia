@@ -10,7 +10,6 @@ import { extinguishFireAt } from "../positioning/fire-clearance.js";
 import {
   clearFireEscape,
   fireEscapeDeparture,
-  lavaShore,
   nearbyFireEscape,
 } from "../positioning/fire-escape.js";
 import type { FireEscapeReason } from "../policy/environment.js";
@@ -45,7 +44,6 @@ export async function escapeFire(
   world: WorldView,
   signal: AbortSignal,
   reason: FireEscapeReason = "contact",
-  crossingPortal = false,
 ): Promise<FireEscapeOutcome> {
   bot.stopDigging();
   bot.deactivateItem();
@@ -54,13 +52,6 @@ export async function escapeFire(
   let departure = fireEscapeDeparture(bot);
   let best = Infinity;
   let stalled = 0;
-  let stepAttemptedFrom = "";
-  const steer = (toward: Vec3 | null, jump: boolean) => {
-    const controls = toward && horizontalControlsToward(bot.entity, toward, 0.1);
-    for (const control of ["forward", "back", "left", "right"] as const)
-      bot.setControlState(control, controls?.[control] ?? false);
-    bot.setControlState("jump", jump);
-  };
   try {
     while (bot.health > 0) {
       signal.throwIfAborted();
@@ -80,22 +71,8 @@ export async function escapeFire(
         best = Infinity;
       }
       if (!target && inLava) {
-        steer(lavaShore(bot, world), true);
         departure = fireEscapeDeparture(bot);
-        const cell = bot.entity.position.floored().toString();
-        if (cell !== stepAttemptedFrom) {
-          stepAttemptedFrom = cell;
-          target = await buildLavaEscapeStep(bot, signal);
-        }
-        if (!target && crossingPortal) return "blocked";
-        if (!target) {
-          await waitForPhysicsTicks(bot, 1, signal);
-          target = nearbyFireEscape(bot, world, reason);
-          departure = fireEscapeDeparture(bot);
-          best = Infinity;
-          stalled = 0;
-          continue;
-        }
+        target = await buildLavaEscapeStep(bot, signal);
       }
       if (!target && inFire) {
         for (const cell of fireContactCells(bot)) await extinguishFireAt(bot, cell, signal, true);
@@ -115,15 +92,11 @@ export async function escapeFire(
         best = distance;
         stalled = 0;
       } else stalled++;
-      if (stalled >= 40) {
-        if (!inLava) return "blocked";
-        target = null;
-        best = Infinity;
-        stalled = 0;
-        stepAttemptedFrom = "";
-        continue;
-      }
-      steer(target, isInLava(bot) || target.y > bot.entity.position.y + 0.1);
+      if (stalled >= 40) return "blocked";
+      const controls = horizontalControlsToward(bot.entity, target, 0.1);
+      for (const control of ["forward", "back", "left", "right"] as const)
+        bot.setControlState(control, controls[control]);
+      bot.setControlState("jump", isInLava(bot) || target.y > bot.entity.position.y + 0.1);
       await waitForPhysicsTicks(bot, 1, signal);
       if (distance < 0.4 && bot.entity.onGround && !Reflect.get(bot.entity, "isInWater")) {
         target = nearbyFireEscape(bot, world, reason);

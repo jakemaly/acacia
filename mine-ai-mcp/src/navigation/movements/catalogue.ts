@@ -245,6 +245,7 @@ function settleClearance(
   cells.settleColumn(slot, x, y, z, block.stateId, excavation.digs);
 }
 
+
 class Approach {
   dx = 0;
   dz = 0;
@@ -320,24 +321,9 @@ function ascend(context: MovementGenerationContext, a: Approach, out: MovementCa
   }
 }
 
-const LONGEST_CLIMBABLE_COLUMN = 64;
-
-function climbableEndsOnSafeGround(context: MovementGenerationContext, x: number, topY: number, z: number): boolean {
-  let y = topY;
-  while (topY - y < LONGEST_CLIMBABLE_COLUMN && isClimbable(look(context, x, y, z))) y -= 1;
-  for (let drop = 0; drop <= context.policy.maximumDrop; drop += 1) {
-    const cell = look(context, x, y - drop, z);
-    if (isStandableTop(cell)) return isSafeSupport(cell);
-    if (cell.kind !== "loaded" || cell.traits.liquid === "lava" || cell.traits.damaging) return false;
-    if (isWater(cell)) return true;
-  }
-  return false;
-}
-
 function traverse(context: MovementGenerationContext, a: Approach, out: MovementCandidates): boolean {
   if (a.feet === NO_CELL || a.head === NO_CELL || !isSafeSupport(a.below)) return false;
   const hangingEntry = isClimbable(a.below);
-  if (hangingEntry && !climbableEndsOnSafeGround(context, a.x, a.y - 1, a.z)) return false;
   const kind = isWater(a.target)
     ? "swim"
     : canSprint(context) && !hangingEntry && sprintLookaheadClear(context, a.x, a.y, a.z, a.dx, a.dz)
@@ -451,6 +437,7 @@ function diagonalClear(context: MovementGenerationContext, dx: number, dz: numbe
   return true;
 }
 
+
 const GAP_SPANS = [
   { distance: 2, kind: "jump", sprinting: false, rise: 0 },
   { distance: 3, kind: "sprint_jump", sprinting: true, rise: 0 },
@@ -524,6 +511,7 @@ function gapJumps(context: MovementGenerationContext, dx: number, dz: number, ou
   }
 }
 
+
 function climb(context: MovementGenerationContext, out: MovementCandidates): void {
   const { x, y, z } = context.state.node.feet;
   const here = context.feetCell;
@@ -533,7 +521,7 @@ function climb(context: MovementGenerationContext, out: MovementCandidates): voi
   if (!insideClimbable && !overClimbable) return;
   if (overClimbable || insideClimbable) {
     const feet = prepareCell(x, y - 1, z, context);
-    if (feet !== NO_CELL && (insideClimbable || climbableEndsOnSafeGround(context, x, y - 1, z)))
+    if (feet !== NO_CELL)
       out
         .open("climb", x, y - 1, z)
         .cell(feet)
@@ -613,6 +601,7 @@ function directDownward(context: MovementGenerationContext, out: MovementCandida
   if (destination === NO_CELL || !context.cells.cellDug(destination)) return;
   out.open("downward", x, y, z).cell(destination).offer();
 }
+
 
 export function createMovementCatalogue(): MovementCatalogue {
   const cells = new ExpansionCells();

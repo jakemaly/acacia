@@ -42,7 +42,6 @@ export const WALL_IN_BLOCKS = 10;
 const SIDES = PROTECTION_SIDES;
 const DESCENT_TICKS = 20;
 const SHAFT_REACH = 2;
-const PARTIAL_SHELL_RETRIES = 60;
 
 interface HideEvidence {
   readonly recovery: CoveredRecovery | null;
@@ -276,7 +275,6 @@ export async function hideInPlace(bot: Bot, options: HideOptions): Promise<HideR
     shelterIntruder(bot, threatContext) !== null;
 
   let steppedOntoSupport = false;
-  let partialShellRetries = 0;
   construction: while (!enclosed) {
     signal.throwIfAborted();
     if (Date.now() >= constructionDeadline)
@@ -421,7 +419,7 @@ export async function hideInPlace(bot: Bot, options: HideOptions): Promise<HideR
           : "Nothing below the bot could be dug and no block could be placed around it",
       });
     }
-    if ((options.holdWhile || partialShellRetries++ < PARTIAL_SHELL_RETRIES) && (walled > 0 || capped) && !enclosedInPlace(bot, options.blockNames) &&
+    if (options.holdWhile && (walled > 0 || capped) && !enclosedInPlace(bot, options.blockNames) &&
       unsafe() === null && Date.now() < constructionDeadline) {
       await waitForTicks(1);
       continue construction;

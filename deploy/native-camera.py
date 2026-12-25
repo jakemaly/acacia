@@ -1,12 +1,10 @@
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -18,7 +16,6 @@ import time
 INSTALLATION = Path(__file__).resolve().parent
 ATTACHMENT_FILENAME = 'camera.attached'
 CAMERA_STARTUP_TIMEOUT_SECONDS = 180
-AUDIO_SINK_NAME = 'mc_audio'
 
 
 def stop_process(process, timeout=3):
@@ -44,10 +41,9 @@ def open_display(scratch, width, height):
             os.close(write)
         try:
             ready, _, _ = select.select([read], [], [], 8)
-            number = os.read(read, 32).decode().strip().splitlines()[0] if ready else ''
+            number = os.read(read, 32).decode().strip() if ready else ''
             if not number.isdecimal() or server.poll() is not None:
                 raise RuntimeError('Could not start the spectator display')
-            time.sleep(0.3)
             yield server, f':{number}.0'
         finally:
             stop_process(server)
@@ -55,101 +51,22 @@ def open_display(scratch, width, height):
         os.close(read)
 
 
-@contextmanager
-def open_audio(scratch):
-    if shutil.which('pulseaudio') is None:
-        yield None, None
-        return
-    runtime = scratch / 'pulse-runtime'
-    runtime.mkdir(mode=0o700, exist_ok=True)
-    pulse_dir = runtime / 'pulse'
-    pulse_dir.mkdir(mode=0o700, exist_ok=True)
-    socket_path = pulse_dir / 'native'
-    config_path = scratch / 'pulse.pa'
-    config_path.write_text(
-        f'load-module module-null-sink sink_name={AUDIO_SINK_NAME} '
-        f'sink_properties=device.description={AUDIO_SINK_NAME}\n'
-        f'load-module module-native-protocol-unix socket={socket_path} auth-anonymous=1\n'
-        f'set-default-sink {AUDIO_SINK_NAME}\n'
-    )
-    pulse_env = {
-        **os.environ,
-        'HOME': str(scratch),
-        'XDG_RUNTIME_DIR': str(runtime),
-        'PULSE_RUNTIME_PATH': str(pulse_dir),
-    }
-    daemon = subprocess.Popen([
-        'pulseaudio', '--daemonize=no', '--exit-idle-time=-1', '--disallow-exit',
-        '--disable-shm=yes', '--no-cpu-limit', '--log-level=error', '-n', '-F', str(config_path),
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=pulse_env)
-    try:
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if daemon.poll() is not None:
-                break
-            if socket_path.exists():
-                yield daemon, f'unix:{socket_path}'
-                return
-            time.sleep(0.1)
-        stop_process(daemon)
-        yield None, None
-    finally:
-        stop_process(daemon)
-
-
-def java_command(args, scratch, audio_enabled):
+def java_command(args, scratch):
     root = INSTALLATION / 'client'
     client = json.loads((root / 'client.json').read_text())
     game = scratch / 'game'
     game.mkdir()
-    mods = client.get('mods') or []
-    if mods:
-        mods_dir = game / 'mods'
-        mods_dir.mkdir(exist_ok=True)
-        for mod in mods:
-            source = root / mod
-            (mods_dir / source.name).symlink_to(source)
-        config_dir = game / 'config'
-        config_dir.mkdir(exist_ok=True)
-        (config_dir / 'sodium-options.json').write_text(json.dumps({
-            'quality': {
-                'weather_quality': 'FAST',
-                'leaves_quality': 'FAST',
-                'enable_vignette': False,
-            },
-            'performance': {
-                'chunk_builder_threads': 2,
-                'always_defer_chunk_updates_v2': True,
-                'animate_only_visible_textures': True,
-                'use_entity_culling': True,
-                'use_fog_occlusion': True,
-                'use_block_face_culling': True,
-            },
-            'notifications': {
-                'has_cleared_donation_button': True,
-                'has_seen_donation_prompt': True,
-            },
-        }, indent=2) + '\n')
-
-    sound_master = '1.0' if audio_enabled else '0.0'
     (game / 'options.txt').write_text(
-        f'renderDistance:8\nmaxFps:{args.fps}\nsimulationDistance:8\n'
-        f'soundCategory_master:{sound_master}\nsoundCategory_music:0.25\n'
-        'soundCategory_blocks:1.0\nsoundCategory_players:1.0\n'
-        'soundCategory_hostile:1.0\nsoundCategory_ambient:0.8\n'
-        'gamma:1.0\ngraphicsMode:0\nmipmapLevels:0\nbiomeBlendRadius:0\nentityDistanceScaling:0.75\n'
+        f'renderDistance:6\nmaxFps:{args.fps}\nsimulationDistance:5\nsoundCategory_master:0.0\n'
         'pauseOnLostFocus:false\nfullscreen:true\nhideGui:true\nchatVisibility:2\n'
-        'bobView:false\nrenderClouds:"false"\nparticles:0\nenableVsync:false\n'
-        'prioritizeChunkUpdates:2\nonboardAccessibility:false\nskipMultiplayerWarning:true\n'
-        'tutorialStep:none\n')
-    main_class = client.get('mainClass', 'net.minecraft.client.main.Main')
+        'bobView:false\nrenderClouds:false\nparticles:0\nenableVsync:false\ntutorialStep:none\n')
     return [
         'nice', '-n', '5', str(INSTALLATION / 'java' / 'bin' / 'java'),
-        '-Xmx1400m', '-XX:ActiveProcessorCount=4', '-XX:+ExitOnOutOfMemoryError',
+        '-Xmx850m', '-XX:ActiveProcessorCount=2', '-XX:+ExitOnOutOfMemoryError',
         f'-Djava.io.tmpdir={scratch}', f'-Duser.home={scratch}', f'-Djava.library.path={root / "natives"}',
         f'-Dorg.lwjgl.librarypath={root / "natives"}',
         '-cp', os.pathsep.join(str(root / path) for path in client['classpath'] if not path.endswith('-natives-linux.jar')),
-        main_class, '--username', args.username, '--version', client['version'],
+        'net.minecraft.client.main.Main', '--username', args.username, '--version', client['version'],
         '--versionType', 'release', '--gameDir', str(game), '--assetsDir', str(root / 'assets'),
         '--assetIndex', client['assetIndex'], '--userType', 'legacy', '--accessToken', '0',
         '--width', str(args.width), '--height', str(args.height),
@@ -172,28 +89,15 @@ def wait_for_camera(args, print_log, children, ended):
     raise RuntimeError('The run ended before the native camera attached')
 
 
-def start_encoder(args, display, environment, audio_enabled):
-    cmd = [
+def start_encoder(args, display, environment):
+    return subprocess.Popen([
         'nice', '-n', '5', 'ffmpeg', '-n', '-hide_banner', '-loglevel', 'warning',
         '-f', 'x11grab', '-framerate', str(args.fps), '-video_size', f'{args.width}x{args.height}',
-        '-i', display,
-    ]
-    if audio_enabled:
-        cmd += ['-f', 'pulse', '-i', f'{AUDIO_SINK_NAME}.monitor', '-map', '0:v:0', '-map', '1:a:0']
-    cmd += [
-        '-c:v', 'libvpx-vp9', '-threads', '4', '-deadline', 'realtime',
-        '-cpu-used', '8', '-row-mt', '1', '-lag-in-frames', '0', '-b:v', '0', '-crf', '28',
-        '-pix_fmt', 'yuv420p', '-g', str(4 * args.fps),
-    ]
-    if audio_enabled:
-        cmd += ['-c:a', 'libopus', '-b:a', '128k']
-    else:
-        cmd += ['-an']
-    cmd += [
-        '-cluster_time_limit', '1000', '-flush_packets', '1',
+        '-i', display, '-an', '-c:v', 'libvpx-vp9', '-threads', '2', '-deadline', 'realtime',
+        '-cpu-used', '6', '-row-mt', '1', '-lag-in-frames', '0', '-b:v', '0', '-crf', '38',
+        '-pix_fmt', 'yuv420p', '-g', str(8 * args.fps), '-cluster_time_limit', '1000', '-flush_packets', '1',
         *(['-t', '1'] if args.smoke_test else []), '-f', 'webm', str(args.output),
-    ]
-    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=environment)
+    ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=environment)
 
 
 def close_encoder(process):
@@ -223,7 +127,7 @@ def recover_video(args):
     try:
         result = subprocess.run([
             'ffmpeg', '-nostdin', '-y', '-hide_banner', '-loglevel', 'error',
-            '-err_detect', 'ignore_err', '-i', str(args.output), '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', str(recovered),
+            '-err_detect', 'ignore_err', '-i', str(args.output), '-map', '0:v:0', '-c', 'copy', str(recovered),
         ], timeout=15)
         if result.returncode != 0 or not valid_video(recovered, args):
             return False
@@ -237,37 +141,18 @@ def recover_video(args):
 
 def capture(args, scratch, ended):
     attachment = args.output.with_name(ATTACHMENT_FILENAME)
-    audio_enabled = False
     with open_display(scratch, args.width, args.height) as (server, display):
-        environment = {
-            **os.environ,
-            'DISPLAY': display,
-            'XDG_SESSION_TYPE': 'x11',
-            'LIBGL_ALWAYS_SOFTWARE': '1',
-            'LP_NUM_THREADS': '4',
-            'MESA_SHADER_CACHE_DISABLE': '1',
-            'ALSOFT_DRIVERS': 'null',
-        }
-        environment.pop('WAYLAND_DISPLAY', None)
-        environment.pop('XAUTHORITY', None)
+        environment = {**os.environ, 'DISPLAY': display, 'LIBGL_ALWAYS_SOFTWARE': '1',
+                       'LP_NUM_THREADS': '2', 'ALSOFT_DRIVERS': 'null', 'MESA_SHADER_CACHE_DISABLE': '1'}
         java_log = scratch / 'minecraft.log'
         with java_log.open('w') as log:
-            client = subprocess.Popen(java_command(args, scratch, audio_enabled), cwd=scratch, env=environment,
+            client = subprocess.Popen(java_command(args, scratch), cwd=scratch, env=environment,
                                       stdout=log, stderr=subprocess.STDOUT)
         encoder = None
         interruption = None
         try:
             wait_for_camera(args, java_log, [client, server], ended)
-            if not args.smoke_test:
-                sync_file = args.output.with_name('capture-sync.json')
-                sync_file.write_text(json.dumps({
-                    'captureStartedAt': datetime.now(timezone.utc).isoformat(),
-                    'width': args.width,
-                    'height': args.height,
-                    'fps': args.fps,
-                    'audio': audio_enabled,
-                }, indent=2) + '\n')
-            encoder = start_encoder(args, display, environment, audio_enabled)
+            encoder = start_encoder(args, display, environment)
             while encoder.poll() is None and not ended.wait(.15):
                 if any(child.poll() is not None for child in (client, server)):
                     interruption = 'The native Minecraft client or display exited during recording'
@@ -299,15 +184,15 @@ def capture(args, scratch, ended):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--width', type=int, default=960)
-    parser.add_argument('--height', type=int, default=540)
-    parser.add_argument('--fps', type=int, default=30)
+    parser.add_argument('--width', type=int, default=854)
+    parser.add_argument('--height', type=int, default=480)
+    parser.add_argument('--fps', type=int, default=18)
     parser.add_argument('--smoke-test', action='store_true')
     args = parser.parse_args()
     args.username = 'AcaciaSmoke' if args.smoke_test else os.environ.get('MINE_AI_CAMERA_NAME', '')
     if not args.smoke_test and (args.output is None or not re.fullmatch(r'Cam_[a-f0-9]{12}', args.username)):
         parser.error('A recording output and a reserved MINE_AI_CAMERA_NAME are required')
-    if not all(64 <= size <= 1920 and size % 2 == 0 for size in (args.width, args.height)) or not 1 <= args.fps <= 60:
+    if not all(64 <= size <= 1920 and size % 2 == 0 for size in (args.width, args.height)) or not 1 <= args.fps <= 30:
         parser.error('Unsupported recording dimensions or frame rate')
 
     ended = Event()

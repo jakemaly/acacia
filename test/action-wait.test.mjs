@@ -109,6 +109,15 @@ test('pacing without making further route progress returns the same live handle'
   assert.equal(calls.some(call => call.tool === 'cancel_foreground_action'), false);
 });
 
+test('a tool-only fixture continues observing its exact action through the model review interval', async t => {
+  const reports = Array(10).fill(sample({ remainingDistance: 20 }));
+  const { result, calls } = await follow(t, [...reports, settled], { reviewForModel: false });
+  assert.equal(result, settled);
+  assert.equal(calls.at(-1).action_id, actionId);
+  assert.equal(calls.at(-1).response_format, 'json');
+  assert.equal(calls.some(call => call.tool === 'cancel_foreground_action'), false);
+});
+
 test('steady progress and an observed hostile recovery keep the objective running', async t => {
   const reports = [50, 47, 40, 38, 31, 24, 22, 20].map(remainingDistance => sample({ remainingDistance }));
   reports.splice(5, 0, ...Array.from({ length: 4 }, () => sample({ remainingDistance: 35 }, 'suspended')));

@@ -1,6 +1,5 @@
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { offlinePlayerId, readWorldTag, worldDataVersion } from './world-save.mjs';
 
 const serverLine = /^\[((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)\] \[Server thread\/INFO\]: (.+)$/;
@@ -97,25 +96,4 @@ export async function savedJavaDeath(directory, username = 'Acacia', failureAt) 
     ...(Array.isArray(point) && point.length === 3 && point.every(Number.isInteger) && typeof dimension === 'string' &&
       { dimension: dimension.replace(/^minecraft:/, ''), x: point[0], y: point[1], z: point[2] }),
   };
-}
-
-async function gameData(directory, read) {
-  const data = join(directory, 'bot');
-  const paths = await readdir(data, { recursive: true }).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return [];
-  });
-  const file = paths.find(path => path.endsWith('/bot-data.sqlite'));
-  if (!file) return null;
-  const db = new DatabaseSync(join(data, file), { readOnly: true });
-  try {
-    return read(db);
-  } finally {
-    db.close();
-  }
-}
-export function recordedDeath(directory) {
-  return gameData(directory, db => db.prepare(
-    'SELECT dimension, x, y, z, observed_at AS observedAt, cause FROM bot_last_death LIMIT 1',
-  ).get() ?? null);
 }

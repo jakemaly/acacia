@@ -1,0 +1,27 @@
+{
+  "id": "agent-critical-health",
+  "name": "Agent responds to critical health",
+  "description": "Exercise the model, live action handoff, cancellation and independently observed body state after damage during a journey.",
+  "version": 1,
+  "seed": "61006",
+  "worldType": "flat",
+  "difficulty": "normal",
+  "controller": { "type": "agent" },
+  "activateOnFirstAction": true,
+  "instruction": "Start a navigate action to x=400, y=-59, z=0 with range 1. If the action reports critical health while still active, cancel that exact action, retrieve its final result, and stop traveling so the world can verify the response. Use the Minecraft tools.",
+  "timeLimitMs": 90000,
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/gamerule naturalRegeneration false",
+    "/fill -3 -60 -3 3 -60 3 minecraft:stone",
+    "/fill -2 -59 -2 2 -56 2 minecraft:air",
+    "/tp Acacia 0.5 -59 0.5"
+  ],
+  "activateCommands": ["/damage Acacia 12 minecraft:generic"],
+  "checks": [
+    { "kind": "healthAtLeast", "value": 1 },
+    { "kind": "healthAtMost", "value": 8 },
+    { "kind": "actionIdle" },
+    { "kind": "cancelledActionRetrieved" }
+  ]
+}

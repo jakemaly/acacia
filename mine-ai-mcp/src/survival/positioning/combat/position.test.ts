@@ -298,6 +298,7 @@ test("shield coverage depends on firing angles rather than the number of mobs", 
   assert.equal(shieldCoverage(origin, [new Vec3(-8, 0, 0), new Vec3(8, 0, 0)]).coversAll, false);
 });
 
+
 test("a sealed recovery box and a roof five blocks above quarry are not productive fighting positions", () => {
   const world = arena();
   const origin = new Vec3(0, 0, 0);

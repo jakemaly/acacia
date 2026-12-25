@@ -1942,6 +1942,7 @@ test("mining stops once the requested quantity arrives mid-route", async () => {
   assert.equal(result.status, "satisfied");
 });
 
+
 test("target observers see block removal and pickup during a route without an arrival callback", async () => {
   const clock = testClock();
   const first = new Vec3(5, 64, 0);

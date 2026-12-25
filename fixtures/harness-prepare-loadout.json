@@ -1,0 +1,67 @@
+{
+  "id": "harness-prepare-loadout",
+  "name": "One-action iron expedition and loadout",
+  "description": "Luna travels to a workstation, mines raw iron, smelts it in the supplied furnace, and crafts and equips an iron pickaxe and two shields as one objective.",
+  "version": 1,
+  "seed": "61011",
+  "worldType": "normal",
+  "difficulty": "hard",
+  "requiredBuild": "candidate",
+  "controller": {
+    "type": "agent"
+  },
+  "instruction": "Use one run_objective prepare objective. Its workstation is x=20, y=141, z=0 on the stone walkway. Gather six raw iron by mining iron_ore, smelt six raw_iron with coal and use temporary_workstation=true, then craft iron_pickaxe (count 1, equip_to hand) and shield (count 2, equip_to off-hand). Keep the spare. You already have the stone pickaxe, ingredients for the other recipes, and furnace. Rely on observed results.",
+  "timeLimitMs": 180000,
+  "prepareBefore": [
+    "/forceload add -8 -8 32 8"
+  ],
+  "prepare": [
+    "/gamerule doMobSpawning false",
+    "/fill -6 140 -4 28 140 4 minecraft:stone_bricks",
+    "/fill -6 141 -4 28 145 4 minecraft:air",
+    "/fill -6 141 -4 28 142 -4 minecraft:oak_planks",
+    "/fill -6 141 4 28 142 4 minecraft:oak_planks",
+    "/setblock 22 141 0 minecraft:crafting_table",
+    "/fill 24 141 -2 24 141 3 minecraft:iron_ore",
+    "/item replace entity Acacia weapon.mainhand with minecraft:stone_pickaxe",
+    "/give Acacia minecraft:oak_planks 16",
+    "/give Acacia minecraft:stick 8",
+    "/give Acacia minecraft:coal 2",
+    "/give Acacia minecraft:furnace",
+    "/tp Acacia 0.5 141 0.5 -90 10"
+  ],
+  "checks": [
+    {
+      "kind": "healthAtLeast",
+      "value": 1
+    },
+    {
+      "kind": "inventoryAtLeast",
+      "item": "shield",
+      "count": 2
+    },
+    {
+      "kind": "equippedItem",
+      "item": "shield",
+      "location": "off-hand",
+      "durabilityAtLeast": 336
+    },
+    {
+      "kind": "inventoryAtLeast",
+      "item": "iron_pickaxe",
+      "count": 1
+    },
+    {
+      "kind": "blockAt",
+      "pos": {
+        "x": 24,
+        "y": 141,
+        "z": 0
+      },
+      "name": "air"
+    },
+    {
+      "kind": "actionIdle"
+    }
+  ]
+}

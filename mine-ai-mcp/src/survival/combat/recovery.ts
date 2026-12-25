@@ -1,9 +1,8 @@
 import type { Bot } from "mineflayer";
 import type { NavigationRuntime } from "../../navigation/index.js";
-import { combatDecisionEvidence, decideCombatResponse, LOSING_GROUP } from "../policy/combat/decision.js";
+import { combatDecisionEvidence, decideCombatResponse } from "../policy/combat/decision.js";
 import { recoveryHealth } from "../policy/combat/health.js";
 import { contextPolicy, type ResponseContext } from "../perception/combat/context.js";
-import { losingGroupNearby } from "../perception/combat/losing-group.js";
 import { incomingFireball } from "../perception/combat/fireball.js";
 import { HOSTILE_OBSERVATION_RANGE } from "../perception/combat/threats.js";
 import { evade } from "../responses/evade.js";
@@ -86,7 +85,6 @@ export async function recoverCombatHealth(
         threatContext: observed,
         recoverTo: recoveryHealth(policy().combat),
         maximumMs: policy().combat.recovery_timeout_ms,
-        ...(losingGroupNearby(bot, observed, LOSING_GROUP) && { holdWhile: () => losingGroupNearby(bot, observed) }),
       }));
       if (!result) continue;
       if (result.kind === "recovered") return { kind: "recovered" };

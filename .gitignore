@@ -1,3 +1,8 @@
 node_modules/
 __pycache__/
+*.pyc
+.env
+runs/
+*.log
 /deploy/mine-ai-source/
+/deploy/mine-ai-source.commit

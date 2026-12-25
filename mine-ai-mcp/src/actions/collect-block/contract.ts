@@ -6,6 +6,7 @@ import { wholeCell } from "../cell.js";
 import { registryNameSchema } from "../registry-name.js";
 import { asVec3, type Position3 } from "../../utils/index.js";
 
+
 export const COLLECT_BLOCK = "collect_block" as const;
 export const COLLECT_BLOCK_DESCRIPTION =
   "Collect matching blocks by searching loaded columns, reaching, digging, and settling one target at a time. " +
@@ -23,13 +24,6 @@ export const COLLECT_BLOCK_DESCRIPTION =
 export const MAX_COLLECT_BLOCKS = 32;
 export const NON_MINEABLE_FLUIDS = new Set(["water", "lava", "bubble_column"]);
 export const MAX_EXTRA_BREAKS = 4;
-const FLINT_DROP_CHANCE = 0.1;
-const CHANCE_DROP_MARGIN = 2;
-
-export function breakBudget(requested: number, itemName?: string): number {
-  const expected = itemName === "flint" ? Math.ceil((requested + 1) * CHANCE_DROP_MARGIN / FLINT_DROP_CHANCE) : requested;
-  return expected + MAX_EXTRA_BREAKS;
-}
 
 export const HIGHLIGHT_COLOURS = {
   candidate: "#ffaa0d",
@@ -39,6 +33,7 @@ export const HIGHLIGHT_COLOURS = {
   dig: "#ff381a",
   drop: "#38ff59",
 } as const satisfies Record<string, BlockColour>;
+
 
 export function cellLabel(position: Position3): string {
   return `${position.x},${position.y},${position.z}`;
@@ -58,7 +53,6 @@ export const outcomes = {
   coordinatesTogether: "x, y, and z must be provided together.",
   exactTargetCount: "Exact coordinates select one block. Omit count or set it to 1. To collect multiple blocks, omit x, y, and z.",
   notMineable: (blockName: string) => `${blockName} is not a mineable block.`,
-  bridgeDeck: "The block hangs in open air as a bridge deck; breaking it removes footing.",
   invalidTarget: "block_name must identify a block after the optional minecraft: prefix.",
   invalidProduct: (item: string, block: string) => `[COLLECT_ITEM_NOT_DROPPED] ${item} is not a known possible drop of ${block}.`,
   targetMismatch: (position: Position3, observedName: string, selector: string) =>
@@ -76,6 +70,7 @@ export const outcomes = {
   progress: (reason: string, gained: number, requested: number, blocksBroken: number) =>
     `${reason} Broke ${blocksBroken} matching block${blocksBroken === 1 ? "" : "s"}; inventory gained ${gained}/${requested} requested items.`,
 } as const;
+
 
 const collectBlockSelectorSchema = z
   .string()

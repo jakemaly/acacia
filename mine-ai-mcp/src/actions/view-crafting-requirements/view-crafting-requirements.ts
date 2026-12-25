@@ -13,6 +13,7 @@ import {
   type ViewCraftingRequirementsRequest,
 } from "./contract.js";
 
+
 export async function viewCraftingRequirements(
   bot: Bot,
   request: ViewCraftingRequirementsRequest,

@@ -59,6 +59,7 @@ test("gameplay pages skip legacy chat and advance the cursor atomically", (t) =>
   assert.deepEqual(readNotificationSummary(data, "collector"), { unreadCount: 0 });
 });
 
+
 test("returns and formats a player death lifecycle event through the existing event page", (t) => {
   const data = temporaryBotData({ closeAfter: t });
   recordEvent(data, "MineAI", {

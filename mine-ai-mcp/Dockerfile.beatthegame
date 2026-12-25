@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+FROM eclipse-temurin:21-jre@sha256:a80c51f2d09a3e7e00d521f1c817bbceb6b3be94109b4a784d46078099882dda AS java
+FROM oven/bun:1.4.0@sha256:5ff609364c049b54eb0ff560ec96319729a972078ef2c755d758f0c6ef89c2d6
+USER root
+COPY --from=java /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH=/opt/java/openjdk/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl tini \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG MINE_AI_MCP_REPO=https://github.com/aibengineering/mine-ai-mcp.git
+ARG MINE_AI_MCP_REF=de4fef3260424d973bf81d0eaa15ff1a2f73ecff
+WORKDIR /opt/mine-ai-mcp
+RUN git clone "${MINE_AI_MCP_REPO}" . \
+    && git checkout --detach "${MINE_AI_MCP_REF}" \
+    && git rev-parse HEAD > /etc/mine-ai-mcp-commit \
+    && echo "built from $(cat /etc/mine-ai-mcp-commit)"
+RUN bun install --frozen-lockfile
+
+ARG CLAUDE_CODE_VERSION=2.1.268
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/install-claude.sh \
+    && bash /tmp/install-claude.sh ${CLAUDE_CODE_VERSION} \
+    && cp -L /root/.local/bin/claude /usr/local/bin/claude \
+    && claude --version
+ENV DISABLE_AUTOUPDATER=1
+ARG MINECRAFT_VERSION=1.21.4
+RUN bun docker/download-server.mjs ${MINECRAFT_VERSION}
+ENV MINECRAFT_VERSION=${MINECRAFT_VERSION}
+ENV CLAUDE_CONFIG_DIR=/private/claude
+ENV HOME=/private
+WORKDIR /play
+EXPOSE 25565
+ENTRYPOINT ["/usr/bin/tini", "--", "/bin/bash", "/opt/mine-ai-mcp/docker/entrypoint.sh"]

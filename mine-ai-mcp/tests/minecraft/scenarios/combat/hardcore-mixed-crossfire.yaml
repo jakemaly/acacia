@@ -1,0 +1,59 @@
+template: ../../templates/flat-single-action.yaml
+
+tags: [regression, hardcore]
+description: >-
+  A route like the enderman-hunt death has diamond armor, a shield, food,
+  and skeletons on both sides while a zombie closes from behind. A single
+  requested journey must reach its destination alive; hiding forever is not
+  progress. This is a controlled reconstruction, not the original terrain.
+
+world:
+  type: flat
+  time: midnight
+  difficulty: hard
+  gamerules:
+    doDaylightCycle: false
+    doMobSpawning: false
+    keepInventory: true
+    naturalRegeneration: true
+    randomTickSpeed: 0
+
+reset:
+  - "kill @e[type=!minecraft:player]"
+  - "fill -15 -60 -15 35 -52 15 air"
+
+entities:
+  - { type: zombie, pos: [-6.5, -60, 0.5], nbt: '{PersistenceRequired:1b}' }
+  - { type: skeleton, pos: [4.5, -60, 9.5], nbt: '{PersistenceRequired:1b,HandItems:[{id:"minecraft:bow",count:1},{}]}' }
+  - { type: skeleton, pos: [8.5, -60, -9.5], nbt: '{PersistenceRequired:1b,HandItems:[{id:"minecraft:bow",count:1},{}]}' }
+
+players:
+  - name: HardcoreFighter
+    pos: [0.5, -60, 0.5]
+    food: 20
+    equipment:
+      head: diamond_helmet
+      chest: diamond_chestplate
+      legs: diamond_leggings
+      feet: golden_boots
+      offhand: shield
+    inventory:
+      - { item: diamond_sword, count: 1 }
+      - { item: shield, count: 2 }
+      - { item: cooked_chicken, count: 11 }
+      - { item: cobblestone, count: 24 }
+
+params:
+  action: navigate
+  input: { x: 26, y: -60, z: 0, range: 1, dig: true, scaffold: true }
+
+tick:
+  - "gamemode spectator @a[name=!HardcoreFighter,gamemode=!spectator]"
+
+goal:
+  kind: all
+  timeout: 120
+  goals:
+    - { kind: reach, who: HardcoreFighter, pos: [26.5, -60, 0.5], radius: 2 }
+    - { kind: survive, who: HardcoreFighter, seconds: 1 }
+    - { kind: completion, who: HardcoreFighter }

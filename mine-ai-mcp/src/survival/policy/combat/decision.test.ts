@@ -221,31 +221,3 @@ test("a hostile interruption names the decision's reason so the caller can act o
   const fighting = decideHostileReflex({ facts, directive: fight, settling: false, combatOwnsBody: false, entries: [] });
   if (fighting.kind === "respond") assert.equal(fighting.reason, "[HOSTILE_CONTACT] fight response for skeleton#24617 at 6,64,0 (6 blocks).");
 });
-
-for (const name of ["piglin_brute", "enderman"])
-  test(`two attacking ${name}s are never fought from full health, while a lone one is`, () => {
-    const facts = scene();
-    const attacker = (id: number, inContact: boolean, defend = true) => ({ ...facts.contacts[0]!, id, name, inContact, inReach: false,
-      defendsOnContact: false, relationship: { avoid: true, defend, attention: "on_sight" as const } });
-    const policy = { ...facts.policy, engagement: DEFAULT_COMBAT_POLICY.engagement };
-    const decide = (contacts: CombatDecisionFacts["contacts"], hideAllowed: boolean) =>
-      decideCombatResponse({ ...facts, policy, hideAllowed, contacts }, { kind: "automatic" }).kind;
-    assert.equal(decide([attacker(1, true)], true), "fight");
-    assert.equal(decide([attacker(1, true), attacker(2, false, false)], true), "fight");
-    assert.equal(decide([attacker(1, true), attacker(2, false)], true), "hide");
-    assert.equal(decide([attacker(1, true), attacker(2, false)], false), "evade");
-  });
-
-test("defending against an Enderman gives way to shelter when hurt or outnumbered", () => {
-  const facts = scene();
-  const enderman = (id: number) => ({ ...facts.contacts[0]!, id, name: "enderman", inContact: true, inReach: true,
-    defendsOnContact: false, relationship: { avoid: true, defend: true, attention: "observed_attack" as const } });
-  const decide = (health: number, count: number, hideAllowed = true, quarry: readonly string[] = []) =>
-    decideCombatResponse({ ...facts, health, hideAllowed, contacts: [enderman(1), enderman(2)].slice(0, count) },
-      { kind: "contact_defence", targetId: 1, quarry }).kind;
-  assert.equal(decide(20, 1), "fight");
-  assert.equal(decide(facts.policy.engage_min_health - 1, 1), "hide");
-  assert.equal(decide(20, 2), "hide");
-  assert.equal(decide(20, 2, true, ["enderman"]), "fight");
-  assert.equal(decide(5, 2, false), "fight");
-});

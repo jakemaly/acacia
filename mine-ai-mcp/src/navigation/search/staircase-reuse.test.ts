@@ -68,6 +68,7 @@ for (const [pockets, label] of [
   });
 }
 
+
 import { DEFAULT_SEARCH_LIMITS } from "../navigate.js";
 import { STAIRCASE_REGION } from "./fixtures/staircase-region.js";
 import { createMovementCatalogue } from "../movements/catalogue.js";

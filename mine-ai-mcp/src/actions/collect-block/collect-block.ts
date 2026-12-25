@@ -4,7 +4,6 @@ import { getAmbientHighlighterContext, type HighlightFrame } from "@aibengineeri
 import type { Bot } from "mineflayer";
 import type { Vec3 } from "vec3";
 import type { NavigationRuntime } from "../../navigation/index.js";
-import { DEFAULT_SCAFFOLD_BLOCKS } from "../../navigation/policy.js";
 import { LOADED_SEARCH_RADIUS } from "../../navigation/processes/mining/block-exploration.js";
 import {
   mine,
@@ -27,7 +26,7 @@ import {
   cellLabel,
   decimal,
   HIGHLIGHT_COLOURS,
-  breakBudget,
+  MAX_EXTRA_BREAKS,
   outcomes,
   parseCollectBlockRequest,
   COLLECT_BLOCK,
@@ -41,6 +40,7 @@ import {
 import { droppedItemName } from "../../world/dropped-items.js";
 
 const sumValues = (record: Record<string, number>): number => Object.values(record).reduce((total, n) => total + n, 0);
+
 
 interface CollectionTarget {
   readonly itemNames: ReadonlySet<string>;
@@ -64,15 +64,6 @@ function collectionTarget(bot: Bot, request: CollectBlockRequest): CollectionTar
     }
   }
   return { itemNames, blockStateIds };
-}
-
-export function isBridgeDeck(bot: Pick<Bot, "blockAt">, block: Pick<MinecraftBlock, "name" | "position">): boolean {
-  if (!DEFAULT_SCAFFOLD_BLOCKS.includes(block.name)) return false;
-  const open = (dy: number) => {
-    const neighbour = bot.blockAt(block.position.offset(0, dy, 0));
-    return neighbour?.boundingBox === "empty";
-  };
-  return open(1) && open(-1);
 }
 
 function collectionMovements(bot: Bot, request: CollectBlockRequest, target: CollectionTarget) {
@@ -126,6 +117,7 @@ function exactTargetStop(
   const decision = canMine(block);
   return decision.kind === "mineable" ? null : outcomes.unmineable(block.name, block.position, decision.reason);
 }
+
 
 export async function collectBlock(
   bot: Bot,
@@ -181,7 +173,6 @@ function beginCollectBlock(
     const movements = collectionMovements(bot, request, target);
     const buildingBlocks = () => carriedSolidBlocks(bot).filter((item) => !collectable.has(item.name));
     const canMine = (block: MinecraftBlock): MineTargetDecision => {
-      if (!request.exactTarget && isBridgeDeck(bot, block)) return { kind: "prohibited", reason: outcomes.bridgeDeck };
       const decision = evaluateMineTarget(
         bot,
         movements,
@@ -240,7 +231,7 @@ function beginCollectBlock(
         movements,
         castSearchRadius: LOADED_SEARCH_RADIUS,
         explore: exactCell === null,
-        maximumBreaks: Math.max(0, breakBudget(request.requested, request.itemName) - broken.length),
+        maximumBreaks: Math.max(0, request.requested + MAX_EXTRA_BREAKS - broken.length),
         signal: AbortSignal.any([...(context.signal ? [context.signal] : []), capacity.signal]),
         ...(request.onToolLoss === "stop" && { stopSignal: toolLoss.signal }),
         onTargets: (targets) => {
@@ -277,6 +268,7 @@ function targetHighlights(targets: readonly MineTarget[]): HighlightFrame {
   else if (frame.blocks.length > 0) frame.label = `Mining: ${frame.blocks.length} work targets`;
   return frame;
 }
+
 
 function stopReason(request: CollectBlockRequest, result: MineResult, gained: number): string | null {
   switch (result.status) {
@@ -331,6 +323,7 @@ export function settle(
     collected,
   };
 }
+
 
 export function formatCollectBlockResult(result: CollectBlockResult): string {
   const { collected } = result;

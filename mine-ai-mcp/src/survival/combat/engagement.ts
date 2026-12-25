@@ -2,7 +2,7 @@ import { type CombatDecisionFacts, type CombatPurpose, decideCombatResponse } fr
 import type { HostileDirective } from "../policy/combat/response.js";
 import type { CombatOutcome, CombatResult } from "./contract.js";
 
-export type FightOutcome = CombatOutcome | (CombatResult<"response_required"> & { readonly observation: string; readonly response: HostileDirective | null });
+export type FightOutcome = CombatOutcome | (CombatResult<"response_required"> & { readonly observation: string });
 export type EngagementRecovery =
   { readonly kind: "recovered" } | { readonly kind: "blocked"; readonly observation: string };
 
@@ -26,7 +26,6 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
     weaponsUsed: [] as string[],
   };
   let defending = false;
-  let committed: HostileDirective | null = null;
   const purpose = (): EngagementOperations["purpose"] | { kind: "contact_defence"; targetId: number } =>
     defending ? { kind: "contact_defence", targetId: operations.purpose.targetId } : operations.purpose;
   try {
@@ -34,8 +33,7 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
       signal.throwIfAborted();
       const facts = operations.observe();
       if (facts.health <= 0) return { ...evidence, kind: "bot_died" };
-      const response: HostileDirective = committed ?? decideCombatResponse(facts, purpose());
-      committed = null;
+      const response = decideCombatResponse(facts, purpose());
       operations.record(facts, response);
       switch (response.kind) {
         case "deflect":
@@ -68,7 +66,6 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
           evidence.stylesUsed = [...new Set([...evidence.stylesUsed, ...result.stylesUsed])];
           evidence.weaponsUsed = [...new Set([...evidence.weaponsUsed, ...result.weaponsUsed])];
           if (result.kind !== "response_required") return { ...result, ...evidence };
-          if (result.response?.kind === "hide") committed = result.response;
           break;
         }
         case "constrained":

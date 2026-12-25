@@ -825,8 +825,7 @@ test("the report rounds leftover drop positions and counts quarry beyond the nea
   assert.doesNotMatch(text, /#116 at/);
 });
 
-for (const campSpawner of [new Vec3(0, 64, 0), true] as const)
-test(`spawner camping ${campSpawner === true ? "at the closest spawner" : "at exact coordinates"} excludes distant quarry and preserves the anchor for pickup`, async () => {
+test("exact spawner camping admits local quarry but excludes distant quarry and preserves the anchor for pickup", async () => {
   const inventory = { count: 0 };
   const registry = minecraftData("1.21.4");
   const near = mob(7, registry.entitiesByName.blaze.id, "blaze", 5, "Hostile mobs");
@@ -834,13 +833,8 @@ test(`spawner camping ${campSpawner === true ? "at the closest spawner" : "at ex
   const bot = huntBot([near, far], inventory);
   const anchor = new Vec3(0, 64, 0);
   bot.blockAt = (() => ({ name: "spawner" })) as unknown as typeof bot.blockAt;
-  const spawner = registry.blocksByName.spawner.minStateId!;
-  bot.world.getColumns = () => [{ chunkX: 0, chunkZ: 0, column: { minY: 64, sections: [{
-    solidBlockCount: 1, data: {}, palette: [spawner],
-    get: ({ x, y, z }: Vec3) => x + y + z === 0 ? spawner : 0,
-  }] } as never }];
   let selected = false;
-  const result = await huntMob(bot, { ...huntRequest("blaze"), observeForMs: 10, campSpawner }, {}, {
+  const result = await huntMob(bot, { ...huntRequest("blaze"), observeForMs: 10, campSpawner: anchor }, {}, {
     ...dependencies(bot, inventory, []),
     createCamp: (wait, position) => {
       assert.deepEqual(position, anchor);

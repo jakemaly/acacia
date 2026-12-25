@@ -45,7 +45,6 @@ export interface NavigateOptions {
   readonly stopSignal?: AbortSignal;
   readonly onToolSelected?: (itemType: number | null) => void;
   readonly searchLimits?: SearchLimits;
-  readonly allowBreathEscape?: boolean;
   readonly stepField?: null;
 }
 

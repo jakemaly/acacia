@@ -165,6 +165,7 @@ export class ExpansionCells {
     return (this.#looked[slot] ??= this.#world.blockAt(x, y, z));
   }
 
+
   prepared(slot: number, role: CellRole): number | undefined {
     const handle = 2 * slot + role;
     const verdict = this.#verdict[handle];
@@ -229,6 +230,7 @@ export class ExpansionCells {
     this.#cellZ[slot] = z;
     this.#stateId[slot] = stateId;
   }
+
 
   cellX(handle: number): number {
     return this.#cellX[handle >> 1]!;

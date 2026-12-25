@@ -22,6 +22,7 @@ import { createMovementCatalogue, type MovementCatalogue } from "../movements/ca
 const walking = () => createMovementPolicy({ allowSprinting: false });
 const EARLY_COMMIT = { primaryTimeoutMs: 0, failureTimeoutMs: 1_000 } as const;
 
+
 test("the service admits one run and settles from observed final state", async () => {
   const world = flatWorld();
   const actuator = new FakeNavigationBot();
@@ -317,6 +318,7 @@ test("a plan-ahead search that throws while its segment is walked settles the ru
   assert.equal(navigator.running, false);
 });
 
+
 test("a non-terminal arrival continues under the same navigation run", async () => {
   const actuator = new FakeNavigationBot();
   let destination = 1;
@@ -539,6 +541,7 @@ test("a failed plan-ahead search recalculates inline from the reached endpoint",
   assert.ok(counts.replans >= 1);
 });
 
+
 function movingEntityObservation(playerX: number, targetX: number): NavigationObservation {
   return {
     ...observation(playerX),
@@ -719,6 +722,7 @@ test("a discovered target replaces a partial exploration route that now leads aw
   assert.equal(counts.replans, 1);
   assert.equal(actuator.current.position.x, -2.5);
 });
+
 
 test("a movement failure that reaches a new checkpoint stabilizes through a replacement search", async () => {
   class RecoveringBot extends FakeNavigationBot {
@@ -928,6 +932,7 @@ test("a timed-out calculation carries its actual search statistics to the caller
   assert.ok(result.failure.search.computeMs >= 0);
 });
 
+
 test("each search freezes one step field snapshot, and a request may opt out of the field altogether", async () => {
   const buckets: Array<Set<string>> = [];
   let snapshots = 0;
@@ -984,6 +989,7 @@ test("the step field's fingerprint is part of a search's identity", async () => 
   assert.equal(outcome.failure.reason, "repeated_search");
   assert.match(outcome.failure.observation, /\|field:zombie@2,63,0$/);
 });
+
 
 for (const displacement of ["airborne", "different_cell", "within_cell"] as const) {
   test(`stationary search revalidates its start after ${displacement} motion`, async () => {

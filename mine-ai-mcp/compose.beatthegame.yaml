@@ -1,0 +1,12 @@
+services:
+  play:
+    build:
+      dockerfile: Dockerfile.beatthegame
+      args:
+        MINE_AI_MCP_REPO: ${MINE_AI_MCP_REPO:-https://github.com/aibengineering/mine-ai-mcp.git}
+        MINE_AI_MCP_REF: ${MINE_AI_MCP_REF:-de4fef3260424d973bf81d0eaa15ff1a2f73ecff}
+    environment:
+      SEED: ${SEED:-97996358}
+      BOT_NAME: ${BOT_NAME:-Bystander}
+      CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-opus-5[1m]}"
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-high}

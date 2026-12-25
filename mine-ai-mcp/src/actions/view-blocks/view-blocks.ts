@@ -109,6 +109,7 @@ export async function viewBlocks(bot: Bot, request: ViewBlocksRequest, signal?: 
   return { status: "succeeded", blocks: report };
 }
 
+
 const FIXED_SYMBOLS: Record<string, string> = {
   air: ".",
   cave_air: ".",

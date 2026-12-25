@@ -1,0 +1,33 @@
+template: ../../templates/single-action.yaml
+tags: [slow]
+description: Adapt the pearl route to the generated warped forest slope and obtain a real pearl.
+world:
+  type: default
+  dimension: the_nether
+  seed: 20260906
+  structures: true
+  difficulty: hard
+  gamerules: { doDaylightCycle: false, doMobSpawning: false, keepInventory: false, randomTickSpeed: 0 }
+players:
+  - name: Actor
+    pos: [100.5, 64, 18.5]
+    equipment: { head: diamond_helmet, chest: diamond_chestplate, legs: diamond_leggings, feet: golden_boots, offhand: shield }
+    inventory:
+      - { item: diamond_sword, count: 1 }
+      - { item: netherrack, count: 64 }
+      - { item: cooked_beef, count: 12 }
+entities:
+  - { type: enderman, pos: [112.5, 56, 10.5], nbt: "{PersistenceRequired:1b}" }
+  - { type: enderman, pos: [110.5, 57, 12.5], nbt: "{PersistenceRequired:1b}" }
+  - { type: enderman, pos: [114.5, 58, 16.5], nbt: "{PersistenceRequired:1b}" }
+params:
+  action: run_objective
+  input:
+    objective: { kind: pearls, terrain_aware: true, pearls: 1, attempts: 2, shelter_block: netherrack }
+goal:
+  kind: all
+  timeout: 120
+  goals:
+    - { kind: hasItem, who: Actor, item: ender_pearl, count: 1 }
+    - { kind: health, who: Actor, health: 12 }
+    - { kind: completion, who: Actor }

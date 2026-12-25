@@ -1,0 +1,58 @@
+template: ../../templates/flat-single-action-no-regen.yaml
+
+tags: [acceptance]
+description: Excavate through a solid rock partition into an open cavern space, then navigate down cascading ledges to reach the cavern floor.
+
+reset:
+  - "fill -6 -62 -10 24 -40 12 air"
+
+geometry:
+  - fill: { block: stone, from: [-6, -61, -10], to: [24, -60, 10] }
+
+  - fill: { block: stone, from: [-4, -49, -3], to: [5, -45, 3] }
+  - fill: { block: air, from: [-3, -48, -2], to: [2, -46, 2] }
+
+  - fill: { block: stone, from: [3, -48, -2], to: [5, -46, 2] }
+
+  - fill: { block: stone, from: [5, -50, -2], to: [6, -50, 2] }
+
+  - fill: { block: stone, from: [7, -52, -2], to: [9, -52, 2] }
+
+  - fill: { block: stone, from: [10, -55, 0], to: [12, -55, 3] }
+
+  - fill: { block: stone, from: [13, -58, 2], to: [15, -58, 5] }
+
+  - fill: { block: stone, from: [16, -60, 2], to: [20, -60, 6] }
+  - setblock: { block: diamond_block, at: [18, -60, 4] }
+
+players:
+  - name: CavernMiner
+    pos: [0.5, -48, 0.5]
+    inventory:
+      - item: diamond_pickaxe
+        count: 1
+
+tick:
+  - "gamemode spectator @a[name=!CavernMiner,gamemode=!spectator]"
+
+params:
+  action: navigate
+  input:
+    x: 18
+    y: -59
+    z: 4
+    range: 1.5
+
+goal:
+  kind: all
+  timeout: 60
+  goals:
+    - kind: reach
+      who: CavernMiner
+      pos: [18.5, -59, 4.5]
+      radius: 2.25
+    - kind: health
+      who: CavernMiner
+      health: 18
+    - kind: completion
+      who: CavernMiner

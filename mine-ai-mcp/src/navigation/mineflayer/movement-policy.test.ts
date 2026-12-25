@@ -252,6 +252,7 @@ test("routes preserve what a player built or uses, while terrain stays diggable"
   );
 });
 
+
 test("scaffold admission follows other mobs moving into and out of a placement cell", () => {
   const bot = botFixture();
   const target = { x: 1, y: 64, z: 0 };
