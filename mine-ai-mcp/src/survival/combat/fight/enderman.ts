@@ -19,8 +19,13 @@ import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 import { meleeDistance, MELEE_RANGE } from "../../perception/combat/reach.js";
 import { positionThreat } from "../../perception/combat/observations.js";
+import { isBystander } from "../../perception/combat/threats.js";
 
 const ROOF_EXIT_WAIT_TICKS = 40;
+const STARE_TOLERANCE = 0.05;
+const CROWD_RANGE = 8;
+const CROWD_SIZE = 2;
+const CROWDED_LURE_CELLS = 2;
 export type TacticalStep =
   { readonly kind: "ready" | "continue" } | { readonly kind: "outcome"; readonly outcome: CombatOutcome };
 export class EndermanFight implements Disposable {
@@ -123,7 +128,7 @@ export class EndermanFight implements Disposable {
       observe: () => ({ position: this.scene.bot.entity.position, yaw: this.scene.bot.entity.yaw }),
       setControl: (control, state) => this.scene.bot.setControlState(control, state),
       waitForTick: async () => {
-        if (provoke && !this.scene.roofTargetHostile()) await this.weapons.face(this.scene.requestedTarget);
+        if (provoke && !this.scene.roofTargetHostile() && !this.stareProvokesAnother()) await this.weapons.face(this.scene.requestedTarget);
         else {
           await this.weapons.maintainGuard();
           await this.weapons.faceGuard();
@@ -150,13 +155,32 @@ export class EndermanFight implements Disposable {
       this.returnPath.pop();
     }
   }
+  private stareProvokesAnother(): boolean {
+    const { bot, targetId, dead, requestedTarget } = this.scene;
+    const eye = bot.entity.position.offset(0, observedEyeHeight(bot.entity), 0);
+    const gaze = aimPoint(bot, requestedTarget).minus(eye).normalize();
+    return Object.values(bot.entities).some((entity) => {
+      if (entity?.name !== "enderman" || entity.id === targetId || dead.has(entity.id) || !isBystander(bot, entity)) return false;
+      const toward = aimPoint(bot, entity).minus(eye);
+      const distance = toward.norm();
+      return gaze.dot(toward) / distance > 1 - STARE_TOLERANCE / distance &&
+        clearCombatRay(bot.world, eye, aimPoint(bot, entity));
+    });
+  }
+  private crowded(): boolean {
+    const { bot, targetId, dead } = this.scene;
+    return Object.values(bot.entities).filter((entity) =>
+      entity?.isValid && entity.name === "enderman" && entity.id !== targetId && !dead.has(entity.id) &&
+      entity.position.distanceTo(bot.entity.position) < CROWD_RANGE).length >= CROWD_SIZE;
+  }
   private async lureRoof(cell: Vec3, provoke: boolean): Promise<void> {
     this.nextBaitTick = this.scene.elapsedTicks + 20;
     if (!this.scene.position.hasHeightProtection() || !this.scene.bot.entity.onGround) return;
     const toward = roofLurePath(this.scene.navigation.world, cell, this.scene.requestedTarget.position);
     const around = !provoke && toward.length < 2 &&
       meleeDistance(this.scene.bot, this.scene.requestedTarget) <= MELEE_RANGE;
-    const path = around ? roofExitPath(this.scene.navigation.world, cell) : toward;
+    const reach = around ? roofExitPath(this.scene.navigation.world, cell) : toward;
+    const path = this.crowded() ? reach.slice(0, CROWDED_LURE_CELLS) : reach;
     if (path.length < 2) return;
     const initial = this.scene.requestedTarget.position.clone();
     const responded = () => provoke ? this.scene.roofTargetHostile()
@@ -390,7 +414,8 @@ export class EndermanFight implements Disposable {
         }
         if (guarded) await this.weapons.raiseGuard();
         await this.scene.execution.run("lure", async () => {
-          await this.weapons.face(this.scene.requestedTarget);
+          if (this.stareProvokesAnother()) await this.weapons.faceGuard();
+          else await this.weapons.face(this.scene.requestedTarget);
           await waitForPhysicsTicks(this.scene.bot, 1, this.scene.signal);
         });
         return { kind: "continue" };

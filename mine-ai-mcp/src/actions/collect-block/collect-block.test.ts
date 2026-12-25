@@ -7,7 +7,7 @@ import type { Navigate, NavigationRuntime } from "../../navigation/index.js";
 import { blockReader } from "../../navigation/mineflayer/world.js";
 import { botFixture, type FakeStack } from "../../test-support/bot.js";
 import { blockNamed } from "../../test-support/world.js";
-import { collectBlock, inventoryStop, pursuedInventoryStop, settle } from "./collect-block.js";
+import { collectBlock, inventoryStop, isBridgeDeck, pursuedInventoryStop, settle } from "./collect-block.js";
 import { blockClass } from "../../world/block-class.js";
 
 test("capacity admission allows a clearing break with free space or a compatible partial stack", () => {
@@ -278,4 +278,13 @@ test("collection stops on the selected pickaxe's tier loss unless on_tool_loss c
       assert.match("error" in result ? result.error : "", new RegExp(`TOOL_TIER_LOST.*${remains.source}`), label);
     }
   }
+});
+
+test("bridge blocks over open air or lava are footing, not a source of netherrack", () => {
+  const bot = botFixture({ blocks: { "0,64,0": "netherrack", "5,64,0": "netherrack", "5,63,0": "lava", "9,64,0": "netherrack", "9,65,0": "netherrack" }, groundY: 0 });
+  const at = (x: number, y: number) => bot.blockAt(new Vec3(x, y, 0))!;
+  assert.equal(isBridgeDeck(bot, at(0, 64)), true);
+  assert.equal(isBridgeDeck(bot, at(5, 64)), true);
+  assert.equal(isBridgeDeck(bot, at(9, 64)), false, "a ceiling has rock above it");
+  assert.equal(isBridgeDeck(bot, at(3, -1)), false, "terrain has rock below it");
 });

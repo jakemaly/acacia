@@ -7,7 +7,7 @@ import { defineAction, type Action, type ActionContext, type ActionResult, type 
 import { equipInputSchema } from "../equip/contract.js";
 import { objectiveCheckpointSchema, objectiveResultSchema, RUN_OBJECTIVE, RUN_OBJECTIVE_DESCRIPTION, runObjectiveInputSchema,
   type Objective, type ObjectiveResult, type StepEvidence } from "./contract.js";
-import { childActions, objectiveRoute, type Step } from "./routes.js";
+import { childActions, objectiveRoute, observeBroadGround, type Step, stockedRoute } from "./routes.js";
 import { createDragonBedSkill } from "./dragon-bed.js";
 import { createStrongholdStairSkill } from "./stronghold-stairs.js";
 import { createWaitForFountainSkill } from "./wait-for-fountain.js";
@@ -72,7 +72,7 @@ export function createRunObjectiveAction(bot: Bot, definitions: () => readonly A
     begin: (objective: Objective, lifetime, observe) => {
       const registry = new Map([...definitions(), ...privateSkills].map(action => [action.name, action]));
       const steps: StepEvidence[] = [];
-      const route = objectiveRoute(bot, objective);
+      const route = stockedRoute(bot, objectiveRoute(bot, objective), observeBroadGround(bot, lifetime));
       const position = () => {
         const foot = bot.entity?.position;
         return foot ? { dimension: bot.game.dimension, x: foot.x, y: foot.y, z: foot.z } : null;

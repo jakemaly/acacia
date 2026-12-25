@@ -1,6 +1,7 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { dragonPhase, entityHealth, isDragonLanding, isDragonPerched } from "../../world/end-fight.js";
+import { MAX_COLLECT_BLOCKS } from "../collect-block/contract.js";
 import { carriedAutoEdibleFood, carriedDragonBeds, oneCycleBedMinimum } from "../dragon-loadout.js";
 import { carriedCount } from "../../world/watchers/inventory-count.js";
 import type { Facts } from "../../utils/facts.js";
@@ -14,6 +15,7 @@ import { locateStrongholdResultSchema } from "../locate-stronghold/contract.js";
 import { isInLava, isInWater } from "../../survival/perception/body.js";
 import { dropGround } from "../hunt-mob/target-selection.js";
 import { pearlApproach } from "../hunt-endermen-under-umbrella/index.js";
+import { isSafeScaffoldBlock, scaffoldBlockNames } from "../../navigation/mineflayer/movement-policy.js";
 import { observedStandingCell } from "../navigate/navigate.js";
 import type { Objective } from "./contract.js";
 import { DRAGON_BED, dragonBedResultSchema } from "./dragon-bed.js";
@@ -416,6 +418,62 @@ function* dragonFight(bot: Bot, objective: DragonObjective): Route {
     blocker = failure(result);
   }
   return blocked(blocker ?? "The bounded fight ended without an observed dragon death.", { crystalsDestroyed: crystalCount, bedDamage, dragonHealth: health });
+}
+
+const NETHER_TRAVEL: ReadonlySet<ChildAction> = new Set(["navigate", "explore_frontier", "hunt_endermen_under_umbrella"]);
+export const NETHER_SCAFFOLD_FLOOR = 48;
+export const NETHER_SCAFFOLD_STOCK = 128;
+const RESTOCK_ATTEMPTS = 4;
+
+export function isBroadGround(bot: Pick<Bot, "blockAt">, feet: Vec3): boolean {
+  const solid = (x: number, y: number, z: number) => bot.blockAt(feet.offset(x, y, z))?.boundingBox === "block";
+  return solid(0, -1, 0) && solid(0, -2, 0) && solid(0, -3, 0) &&
+    solid(1, -1, 0) && solid(-1, -1, 0) && solid(0, -1, 1) && solid(0, -1, -1);
+}
+
+export function observeBroadGround(bot: Bot, lifetime: AbortSignal): () => Position3 | null {
+  let last: { dimension: string | undefined; feet: Vec3 } | null = null;
+  const observe = () => {
+    if (!bot.entity?.onGround) return;
+    const feet = bot.entity.position.floored();
+    if (last?.feet.equals(feet) || !isBroadGround(bot, feet)) return;
+    last = { dimension: dimension(bot), feet };
+  };
+  observe();
+  bot.on("physicsTick", observe);
+  lifetime.addEventListener("abort", () => bot.off("physicsTick", observe), { once: true });
+  return () => last && last.dimension === dimension(bot) ? { x: last.feet.x, y: last.feet.y, z: last.feet.z } : null;
+}
+
+export function* stockedRoute(bot: Bot, route: Route, broadGround: () => Position3 | null = () => null): Route {
+  let restocks = 0;
+  const scaffolds = () => scaffoldBlockNames(bot).filter(name => isSafeScaffoldBlock(bot, name))
+    .reduce((total, name) => total + carriedCount(bot, name), 0);
+  function* restock(): Generator<Step, boolean, ActionResult> {
+    if (dimension(bot) !== "the_nether" || scaffolds() >= NETHER_SCAFFOLD_FLOOR || restocks >= RESTOCK_ATTEMPTS) return false;
+    restocks++;
+    const before = scaffolds();
+    const ground = broadGround();
+    if (ground && !isBroadGround(bot, bot.entity.position.floored())) {
+      const returned = yield command("navigate", "Return to solid ground for bridge blocks", { ...ground, range: 1 });
+      if (returned.status !== "succeeded") return false;
+    }
+    while (scaffolds() < NETHER_SCAFFOLD_STOCK) {
+      const count = Math.min(MAX_COLLECT_BLOCKS, NETHER_SCAFFOLD_STOCK - scaffolds());
+      const mined = yield { ...command("collect_block", "Restock bridge blocks", { block_name: "netherrack", count }), maximumMs: 120_000 };
+      if (mined.status !== "succeeded") break;
+    }
+    return scaffolds() > before;
+  }
+  let cursor = route.next();
+  while (!cursor.done) {
+    const step = cursor.value;
+    if (NETHER_TRAVEL.has(step.action)) yield* restock();
+    let result = yield step;
+    while (step.action === "navigate" && result.status !== "succeeded" && (yield* restock())) result = yield step;
+    cursor = route.next(result);
+  }
+  return cursor.value;
 }
 
 export function* objectiveRoute(bot: Bot, objective: Objective): Route {

@@ -587,3 +587,21 @@ test("a shelter shaft that would take seconds per block is not dug under fire", 
   assert.equal(digs, 0);
   assert.equal(result.kind, "failed");
 });
+
+test("a shelter whose cell is refused while a mob stands in it is finished once the cell clears", async () => {
+  const { bot } = botBesideDrop(32);
+  bot.health = 20;
+  const place = bot.placeBlock.bind(bot);
+  const occupied = new Vec3(-1, 65, 0);
+  let refusals = 0;
+  bot.placeBlock = async (support, face) => {
+    if (support.position.plus(face).equals(occupied) && refusals < 3) {
+      refusals += 1;
+      throw new Error("the cell is occupied");
+    }
+    await place(support, face);
+  };
+  const result = await hide(bot);
+  assert.equal(refusals, 3);
+  assert.equal(result.kind, "recovered");
+});

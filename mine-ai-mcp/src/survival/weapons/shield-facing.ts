@@ -4,7 +4,7 @@ import { observedEyeHeight, STANDING_EYE_HEIGHT } from "../../world/block-visibi
 import { clearCombatRay } from "../../world/entity-geometry.js";
 import { hasExposedBody } from "../../world/entity-visibility.js";
 import { arrowImpact, incomingShieldProjectiles } from "../perception/combat/shield-projectiles.js";
-import { canBeBystander, isHostile } from "../perception/combat/threats.js";
+import { canBeBystander, isBystander, isHostile } from "../perception/combat/threats.js";
 import { arrowFlight } from "../perception/combat/arrow-flight.js";
 import { bowReleaseInTicks } from "../perception/combat/bow-timing.js";
 import { projectileContact } from "../perception/combat/exposure.js";
@@ -32,7 +32,7 @@ export function shieldFacing(bot: Bot, target: Entity, dead: ReadonlySet<number>
         entity.id === target.id ||
         (!dead.has(entity.id) &&
           isHostile(entity) &&
-          !canBeBystander(bot, entity) &&
+          !isBystander(bot, entity) &&
           meleeDistance(bot, entity) <= MELEE_RANGE + 1 &&
           hasExposedBody(bot, entity)),
     )

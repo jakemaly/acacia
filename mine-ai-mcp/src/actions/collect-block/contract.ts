@@ -60,6 +60,7 @@ export const outcomes = {
   coordinatesTogether: "x, y, and z must be provided together.",
   exactTargetCount: "Exact coordinates select one block. Omit count or set it to 1. To collect multiple blocks, omit x, y, and z.",
   notMineable: (blockName: string) => `${blockName} is not a mineable block.`,
+  bridgeDeck: "The block hangs in open air as a bridge deck; breaking it removes footing.",
   invalidTarget: "block_name must identify a block after the optional minecraft: prefix.",
   invalidProduct: (item: string, block: string) => `[COLLECT_ITEM_NOT_DROPPED] ${item} is not a known possible drop of ${block}.`,
   targetMismatch: (position: Position3, observedName: string, selector: string) =>

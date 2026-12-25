@@ -160,7 +160,7 @@ export class FightScene implements Disposable {
     });
     const purpose =
       this.movement === "hold"
-        ? ({ kind: "contact_defence", targetId: this.targetId } as const)
+        ? ({ kind: "contact_defence", targetId: this.targetId, quarry: this.policy.quarry } as const)
         : ({
             kind: "pursuit",
             targetId: this.targetId,

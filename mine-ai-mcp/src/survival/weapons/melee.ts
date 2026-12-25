@@ -8,7 +8,7 @@ import { STANDING_EYE_HEIGHT, observedEyeHeight } from "../../world/block-visibi
 import { entityDimensions } from "../../world/entity-dimensions.js";
 import { exposedBodyFrom } from "../../world/entity-geometry.js";
 import { hasExposedBody } from "../../world/entity-visibility.js";
-import { canBeBystander, isHostile } from "../perception/combat/threats.js";
+import { isBystander, isHostile } from "../perception/combat/threats.js";
 import { readCombatItems } from "./equipment.js";
 import { MELEE_RANGE, airborneCube, distanceToBody, meleeDistance } from "../perception/combat/reach.js";
 
@@ -94,7 +94,7 @@ export function combatItemsForTarget(bot: Bot, target: Entity) {
 export function hasSweepBystander(bot: Bot, target: Entity): boolean {
   const feet = bot.entity.position;
   return Object.values(bot.entities).some((entity) => {
-    if (entity.id === target.id || entity.id === bot.entity.id || !canBeBystander(bot, entity)) return false;
+    if (entity.id === target.id || entity.id === bot.entity.id || !isBystander(bot, entity)) return false;
     const halfWidth = entity.width / 2;
     const dx = Math.max(0, Math.abs(entity.position.x - feet.x) - halfWidth);
     const dz = Math.max(0, Math.abs(entity.position.z - feet.z) - halfWidth);

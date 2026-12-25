@@ -36,6 +36,7 @@ test("a health stop recovers and continues the same target with accumulated evid
           ...result("cancelled", 2),
           kind: "response_required",
           observation: "Health boundary selected recovery.",
+          response: null,
         };
       }
       return result("died", 3);
@@ -50,6 +51,26 @@ test("a health stop recovers and continues the same target with accumulated evid
   assert.equal(outcome.kind, "died");
   assert.equal(outcome.attacks, 5);
   assert.equal(bot.listenerCount("health"), 0);
+});
+
+test("a hide chosen during a fight is carried out even when the attacker is unseen for a tick", async () => {
+  const bot = Object.assign(new EventEmitter(), { health: 20 }) as unknown as Bot;
+  const transitions: string[] = [];
+  await runEngagement(new AbortController().signal, {
+    ...operations(bot),
+    fight: async () => {
+      transitions.push("fight");
+      return transitions.length === 1
+        ? { ...result("cancelled", 0), kind: "response_required", observation: "Outnumbered.",
+            response: { kind: "hide", threats: [], reason: "cornered" } }
+        : result("died", 1);
+    },
+    recover: async () => {
+      transitions.push("recover");
+      return { kind: "recovered" };
+    },
+  });
+  assert.deepEqual(transitions, ["fight", "recover", "fight"]);
 });
 
 test("blocked recovery reports its capability rather than retrying a wounded fight", async () => {

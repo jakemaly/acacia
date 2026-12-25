@@ -62,13 +62,19 @@ test("burning with no reachable water does not lock a Nether fight out of the bo
   await claim.outcome;
 });
 
-test("a failed airborne fire escape does not suppress a fresh attempt after landing", async () => {
+test("a body in lava with no reachable bank keeps swimming until it is out", async () => {
+  const controls: Record<string, boolean> = {};
   const bot = botFixture(
     {},
     {
       stopDigging() {},
       deactivateItem() {},
-      clearControlStates() {},
+      clearControlStates() {
+        for (const control of Object.keys(controls)) controls[control] = false;
+      },
+      setControlState(control: string, state: boolean) {
+        controls[control] = state;
+      },
     },
   );
   Object.assign(bot.entity, { isInLava: true, onGround: false });
@@ -76,19 +82,18 @@ test("a failed airborne fire escape does not suppress a fresh attempt after land
   await using resources = new AsyncDisposableStack();
   const driver = resources.use(new ReflexDriver(bot, runner));
   resources.use(attachFireReflex(bot, driver, new MemoryWorld()));
-  const observe = async () => {
-    for (let tick = 0; tick < 5; tick++) bot.emit("physicsTick");
+  const tick = async () => {
+    bot.emit("physicsTick");
     await new Promise<void>((resolve) => setImmediate(resolve));
   };
-  await observe();
-  const first = driver.answered.snapshot()[0];
-  assert.equal(first?.failure.kind, "no_escape");
-  await observe();
-  assert.equal(driver.answered.snapshot()[0]?.id, first.id, "unchanged failure facts prevent repeated claims");
-  bot.entity.onGround = true;
-  await observe();
-  assert.notEqual(driver.answered.snapshot()[0]?.id, first.id, "landing changes the escape's physical premises");
-  assert.equal(driver.answered.snapshot()[0]?.failure.kind, "no_escape");
+  for (let ticks = 0; ticks < 100; ticks++) await tick();
+  assert.equal(runner.status().activeAction?.action, "fire_reflex");
+  assert.equal(controls.jump, true);
+  assert.equal(driver.answered.snapshot().length, 0);
+  Object.assign(bot.entity, { isInLava: false, onGround: true });
+  for (let ticks = 0; ticks < 5; ticks++) await tick();
+  assert.equal(runner.status().activeAction, null);
+  assert.equal(controls.jump, false);
 });
 
 for (const crosses of [true, false]) test(`blocked fire escape at an active End portal ${crosses ? "allows an in-flight crossing to resume" : "still returns without an observed crossing"}`, async () => {

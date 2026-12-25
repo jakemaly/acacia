@@ -8,9 +8,10 @@ import { botFixture } from "../../test-support/bot.js";
 import { deferred } from "../../test-support/async.js";
 import { actionResultSchema, defineAction, type ActionContext, type ActionResult, type RequestExecution } from "../action.js";
 import type { ExploreFrontierResult, FortressEvidence } from "../explore-frontier/contract.js";
+import { collectBlockInputSchema } from "../collect-block/contract.js";
 import { objectiveSchema } from "./contract.js";
 import { createRunObjectiveAction } from "./index.js";
-import { objectiveRoute } from "./routes.js";
+import { NETHER_SCAFFOLD_STOCK, objectiveRoute, stockedRoute } from "./routes.js";
 
 const inputSchema = z.looseObject({});
 const resultSchema = actionResultSchema({});
@@ -666,4 +667,42 @@ test("an empty but safely finished hunt can use a fresh target without retrying 
   const end = route.next({ status: "failed", error: "Shelter blocked" });
   assert.equal(end.done, true);
   assert.equal(end.value.blocked, "Shelter blocked");
+});
+
+test("Nether travel restocks bridge blocks before departing and again when a crossing uses them up", () => {
+  const items = [{ name: "netherrack", count: 17 }];
+  const bot = botFixture({ items });
+  bot.game.dimension = "the_nether";
+  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })));
+  const first = route.next();
+  assert.equal(first.done, false);
+  assert.equal(first.value.action, "collect_block");
+  assert.equal(collectBlockInputSchema.parse(first.value.args).block_name, "netherrack");
+  items[0]!.count = NETHER_SCAFFOLD_STOCK - 1;
+  assert.deepEqual((route.next({ status: "succeeded" }).value as { args: unknown }).args, { block_name: "netherrack", count: 1 });
+  items[0]!.count = NETHER_SCAFFOLD_STOCK;
+  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "navigate");
+  items[0]!.count = 0;
+  assert.equal((route.next({ status: "failed", error: "stranded" }).value as { action: string }).action, "collect_block");
+  items[0]!.count = NETHER_SCAFFOLD_STOCK;
+  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "navigate");
+  assert.equal(route.next({ status: "succeeded" }).done, true);
+});
+
+test("travel outside the Nether never mines for bridge blocks", () => {
+  const bot = botFixture({ items: [] });
+  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })));
+  assert.equal((route.next().value as { action: string }).action, "navigate");
+  assert.equal(route.next({ status: "failed", error: "blocked" }).done, true);
+});
+
+test("a body stranded on a bridge walks back to solid ground before mining bridge blocks", () => {
+  const bot = botFixture({ blocks: { "0,63,0": "netherrack" }, position: { x: 0.5, y: 64, z: 0.5 }, groundY: 0, items: [] });
+  bot.game.dimension = "the_nether";
+  const route = stockedRoute(bot, objectiveRoute(bot, objectiveSchema.parse({ kind: "journey", waypoints: [{ x: 100, z: 0 }] })),
+    () => ({ x: -30, y: 64, z: 0 }));
+  const back = route.next().value as { action: string; args: unknown };
+  assert.equal(back.action, "navigate");
+  assert.deepEqual(back.args, { x: -30, y: 64, z: 0, range: 1 });
+  assert.equal((route.next({ status: "succeeded" }).value as { action: string }).action, "collect_block");
 });

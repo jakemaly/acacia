@@ -4,6 +4,7 @@ import { getAmbientHighlighterContext, type HighlightFrame } from "@aibengineeri
 import type { Bot } from "mineflayer";
 import type { Vec3 } from "vec3";
 import type { NavigationRuntime } from "../../navigation/index.js";
+import { DEFAULT_SCAFFOLD_BLOCKS } from "../../navigation/policy.js";
 import { LOADED_SEARCH_RADIUS } from "../../navigation/processes/mining/block-exploration.js";
 import {
   mine,
@@ -64,6 +65,15 @@ function collectionTarget(bot: Bot, request: CollectBlockRequest): CollectionTar
     }
   }
   return { itemNames, blockStateIds };
+}
+
+export function isBridgeDeck(bot: Pick<Bot, "blockAt">, block: Pick<MinecraftBlock, "name" | "position">): boolean {
+  if (!DEFAULT_SCAFFOLD_BLOCKS.includes(block.name)) return false;
+  const open = (dy: number) => {
+    const neighbour = bot.blockAt(block.position.offset(0, dy, 0));
+    return neighbour?.boundingBox === "empty";
+  };
+  return open(1) && open(-1);
 }
 
 function collectionMovements(bot: Bot, request: CollectBlockRequest, target: CollectionTarget) {
@@ -173,6 +183,7 @@ function beginCollectBlock(
     const movements = collectionMovements(bot, request, target);
     const buildingBlocks = () => carriedSolidBlocks(bot).filter((item) => !collectable.has(item.name));
     const canMine = (block: MinecraftBlock): MineTargetDecision => {
+      if (!request.exactTarget && isBridgeDeck(bot, block)) return { kind: "prohibited", reason: outcomes.bridgeDeck };
       const decision = evaluateMineTarget(
         bot,
         movements,

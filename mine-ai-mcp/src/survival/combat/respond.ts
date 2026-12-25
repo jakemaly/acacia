@@ -2,7 +2,7 @@ import type { Bot } from "mineflayer";
 import { type NavigationRuntime } from "../../navigation/index.js";
 import { bowDrawAimedAtBot } from "../perception/combat/attention.js";
 import { defendsOnContact, inDefensiveContact } from "../perception/combat/contact.js";
-import { decideFightMovement } from "../policy/combat/decision.js";
+import { decideFightMovement, outmatchesInGroups } from "../policy/combat/decision.js";
 import { recoveryHealth, needsCombatRecovery } from "../policy/combat/health.js";
 import type { HostileDirective, HostileResponse } from "../policy/combat/response.js";
 import { deflectFireball } from "../responses/deflect.js";
@@ -16,6 +16,7 @@ import {
 } from "./response-result.js";
 import { responseScope } from "../responses/scopes/response.js";
 import { creeperEscape } from "../policy/combat/tactics.js";
+import { losingGroupNearby } from "../perception/combat/losing-group.js";
 import { HOSTILE_CONTACT_RANGE, isThreat } from "../perception/combat/threats.js";
 import { encounterBaseline, type DeflectResponseResult, type HideResponseResult } from "../responses/encounter.js";
 import { isRangedAttacker } from "../perception/combat/observations.js";
@@ -154,6 +155,7 @@ async function hide(
     threatContext: context,
     recoverTo: recoveryHealth(context.policy),
     maximumMs: context.policy.recovery_timeout_ms,
+    ...(request.threats.some(({ name }) => outmatchesInGroups(name)) && { holdWhile: () => losingGroupNearby(bot, context) }),
   });
   return {
     ...encounterBaseline(bot, request, healthBefore),

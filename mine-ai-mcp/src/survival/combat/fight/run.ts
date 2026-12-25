@@ -86,7 +86,8 @@ export async function runMobFight(
       scene.dragonDefense.signal.aborted && !scene.parentSignal.aborted
         ? { ...scene.result("defence_required"), observation: String(scene.dragonDefense.signal.reason) }
         : scene.responseRequired.signal.aborted && !scene.parentSignal.aborted
-          ? { ...scene.result("response_required"), observation: String(scene.responseRequired.signal.reason) }
+          ? { ...scene.result("response_required"), observation: String(scene.responseRequired.signal.reason),
+              response: scene.boundaryDecision?.kind === "respond" ? scene.boundaryDecision.response : null }
           : scene.signal.aborted
             ? scene.result("cancelled")
             : scene.failure(message(cause));
