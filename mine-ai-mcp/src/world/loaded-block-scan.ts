@@ -7,7 +7,6 @@ interface LocalBlockPosition {
   z: number;
 }
 
-/** The narrow 1.21.4 Prismarine chunk surface used by the scanner. */
 interface LoadedChunkSection {
   readonly solidBlockCount: number;
   readonly palette?: readonly number[];
@@ -28,7 +27,6 @@ interface LoadedColumn {
 
 export interface LoadedBlockScan {
   readonly center: { readonly x: number; readonly y: number; readonly z: number };
-  /** Horizontal radius from the centre; omitted, every loaded column is searched. */
   readonly radius?: number;
   readonly stateIds: ReadonlySet<number>;
   readonly limit: number;
@@ -38,7 +36,6 @@ interface SearchSection {
   readonly section: LoadedChunkSection;
   readonly origin: LocalBlockPosition;
   readonly distanceSquared: number;
-  /** Original column/section order preserves the old stable sort's distance ties. */
   readonly order: number;
 }
 
@@ -51,7 +48,6 @@ function compareCandidates(left: Candidate, right: Candidate): number {
   return left.distanceSquared - right.distanceSquared || left.order - right.order;
 }
 
-/** Minimum distance along one axis to any integer block coordinate in a section. */
 function sectionAxisDistance(center: number, origin: number): number {
   return Math.max(origin - center, center - (origin + 15), 0);
 }
@@ -74,8 +70,6 @@ function matchingSections(
       const sectionOrder = order++;
       const section = loaded.column.sections[index];
       if (!section || section.solidBlockCount === 0 || horizontalDistanceSquared > radiusSquared) continue;
-      // SingleValueContainer has a value, but no palette. Direct containers
-      // have neither, so only packed reads can establish whether they match.
       if (section.data.value !== undefined && !stateIds.has(section.data.value)) continue;
       if (section.palette && !section.palette.some((stateId) => stateIds.has(stateId))) continue;
       const y = loaded.column.minY + index * 16;
@@ -91,10 +85,7 @@ function matchingSections(
   return sections.sort((left, right) => left.distanceSquared - right.distanceSquared || left.order - right.order);
 }
 
-/** Insert an admitted candidate into the small nearest-first set. */
 function retainCandidate(candidates: Candidate[], candidate: Candidate, limit: number): void {
-  // Unlimited callers need every match: append and sort once, avoiding
-  // quadratic insertion work while preserving their exact-count contract.
   if (limit === Number.POSITIVE_INFINITY) {
     candidates.push(candidate);
     return;
@@ -110,21 +101,8 @@ function retainCandidate(candidates: Candidate[], candidate: Candidate, limit: n
   if (candidates.length > limit) candidates.pop();
 }
 
-/**
- * Find matching blocks through the full height of Mineflayer's loaded columns,
- * inside one horizontal radius or across everything loaded, nearest first.
- *
- * `bot.blockAt` reconstructs a rich Prismarine Block with biome, light, block
- * entity, and collision data. Mineflayer's `findBlocks` does that for every
- * coordinate in a section that might contain a match. Mining needs none of
- * those facts until it has found a matching state, so this scan reads the
- * section's packed state IDs and leaves rich block construction to its caller.
- */
 export function findLoadedBlockPositions(bot: Bot, scan: LoadedBlockScan): readonly Vec3[] {
   if (scan.limit === 0 || scan.stateIds.size === 0) return [];
-  // prismarine-world's public type omits the 1.18+ column `minY`, while its
-  // runtime column and serialized form both carry it. Parse that library gap
-  // once here instead of spreading assertions through mining.
   const columns = bot.world.getColumns() as unknown as readonly LoadedColumn[];
   const center = new Vec3(scan.center.x, scan.center.y, scan.center.z).floored();
   const radiusSquared = scan.radius === undefined ? Number.POSITIVE_INFINITY : scan.radius * scan.radius;
@@ -132,7 +110,6 @@ export function findLoadedBlockPositions(bot: Bot, scan: LoadedBlockScan): reado
   const local = { x: 0, y: 0, z: 0 };
   const sections = matchingSections(columns, center, radiusSquared, scan.stateIds);
   for (const { section, origin, distanceSquared: sectionDistance, order: sectionOrder } of sections) {
-    // Equal-distance sections can still win the original traversal-order tie.
     if (candidates.length === scan.limit && sectionDistance > candidates[candidates.length - 1]!.distanceSquared) break;
     const singleValue = section.data.value;
     for (local.y = 0; local.y < 16; local.y += 1) {
@@ -161,7 +138,6 @@ export function findLoadedBlockPositions(bot: Bot, scan: LoadedBlockScan): reado
   return candidates.map(({ x, y, z }) => new Vec3(x, y, z));
 }
 
-/** Count all loaded matches while retaining only the requested nearest positions. */
 export async function summarizeLoadedBlocks(
   bot: Bot,
   scan: Pick<LoadedBlockScan, "center" | "stateIds" | "limit">,
@@ -176,8 +152,6 @@ export async function summarizeLoadedBlocks(
   let count = 0;
   const local = { x: 0, y: 0, z: 0 };
   for (let index = 0; index < sections.length; index++) {
-    // Yield between small batches so Minecraft physics and the host heartbeat
-    // continue even when common blocks fill millions of loaded cells.
     if (index % 4 === 0) {
       await new Promise<void>(resolve => setImmediate(resolve));
       signal?.throwIfAborted();

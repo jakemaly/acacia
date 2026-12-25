@@ -20,7 +20,6 @@ interface GenerateOptions {
   readonly stepField?: StepField | null;
 }
 
-/** Everything the catalogue offers from `feet`, under the default policy unless the test says otherwise. */
 function generateFrom(world: MemoryWorld, feet: Cell, options: GenerateOptions = {}): GeneratedMovement[] {
   return createMovementCatalogue()
     .generate(
@@ -54,18 +53,15 @@ const water = (liquidSource: boolean) => ({
   traits: { empty: true, liquid: "water" as const, liquidSource, safeToBreak: false },
 });
 const LAVA = { stateId: 10, collisionShapes: [], traits: { empty: true, liquid: "lava" as const, safeToBreak: false } };
-/** A carpet: full-width collision one sixteenth of a block tall. */
 const CARPET = { stateId: 9, collisionShapes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 0.0625, maxZ: 1 }] };
 const FENCE = { stateId: 2, collisionShapes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1.5, maxZ: 1 }] };
 
-/** The flat world with the named cells changed. */
 function flat(...edits: Array<[Cell, Parameters<MemoryWorld["load"]>[1]]>): MemoryWorld {
   const world = flatWorld();
   for (const [cell, block] of edits) world.load(cell, block);
   return world;
 }
 
-/** A slab of rock from y 62 down, open from y 63 to 66, with the columns `gap` accepts cut out of the floor. */
 function runway(
   xRange: [number, number],
   gap: (x: number) => boolean,
@@ -80,13 +76,6 @@ function runway(
   return world;
 }
 
-// ── What is offered, by shape ────────────────────────────────────────────────
-
-/**
- * One row per shape: the movements the catalogue must offer from the bot's
- * cell and the ones it must withhold, as `kind@x,y,z` with `*` for any. Each
- * row is a bug that was observed once; the note says which.
- */
 interface OfferRow {
   readonly shape: string;
   readonly world: () => MemoryWorld;
@@ -109,13 +98,11 @@ function offers(movement: GeneratedMovement, pattern: string): boolean {
 }
 
 const parkourRunway = (span: number) => runway([-6, 12], (x) => x >= 1 && x <= span);
-/** A gap whose takeoff block carries the given parkour trait. */
 function takeoff(landingX: number, trait: "normal" | "short" | "prohibited"): MemoryWorld {
   const world = runway([-2, landingX + 2], (x) => x > 0 && x < landingX, [-1, 1]);
   world.load({ x: 0, y: 62, z: 0 }, { stateId: 1, traits: { parkourTakeoff: trait } });
   return world;
 }
-/** A one-block-wide shelf at y 62 with a three-block drop east of x 0, optionally with sand hanging over the landing. */
 function cliff(falling: boolean): MemoryWorld {
   const world = new MemoryWorld();
   for (let x = -2; x <= 3; x += 1)
@@ -127,7 +114,6 @@ function cliff(falling: boolean): MemoryWorld {
   if (falling) world.load({ x: 1, y: 62, z: 0 }, { stateId: 12, traits: { falling: true } });
   return world;
 }
-/** Solid rock at y 62 and 63 with the bot's own cell open; the east cell holds lava beside the route when asked. */
 function lavaShelf(lavaBeside: boolean): MemoryWorld {
   const world = new MemoryWorld();
   for (let x = -3; x <= 3; x += 1)
@@ -140,7 +126,6 @@ function lavaShelf(lavaBeside: boolean): MemoryWorld {
   if (lavaBeside) world.load({ x: 2, y: 63, z: 1 }, { stateId: 90, traits: { empty: false, liquid: "lava" } });
   return world;
 }
-/** A one-block current across the east cell, deepened, or submerged to the given height. */
 function ford(liquidSource: boolean, ...more: Array<[Cell, Parameters<MemoryWorld["load"]>[1]]>): MemoryWorld {
   return flat([{ x: 1, y: 63, z: 0 }, water(liquidSource)], ...more);
 }
@@ -269,8 +254,6 @@ const OFFERS: readonly OfferRow[] = [
     has: ["drop@1,62,0"],
   },
   { shape: "flat ground, well fed", world: () => flatWorld(), has: ["sprint@*,*,*"] },
-  // Minecraft refuses to sprint at or below six food. Offering the edge anyway
-  // prices walking at sprint speed and makes a three-block sprint_jump a fall.
   {
     shape: "flat ground, hungry",
     world: () => flatWorld(),
@@ -279,13 +262,7 @@ const OFFERS: readonly OfferRow[] = [
     lacks: ["sprint@*,*,*"],
   },
   { shape: "a three-block drop off a shelf", world: () => cliff(false), has: ["drop@1,*,*"] },
-  // Sand over the landing falls in behind the bot and buries the cell the
-  // route just claimed, failing the next step's preconditions.
   { shape: "a three-block drop under a falling column", world: () => cliff(true), lacks: ["drop@1,*,*"] },
-  // A fence is a full-collision block one and a half blocks tall. Judged only
-  // by "does it have collision", the planner offers a step onto its top and the
-  // bot jumps at the fence for as long as its patience lasts. Baritone keeps
-  // fences, walls, and gates out of `canWalkOn` for the same reason.
   { shape: "a fence east", world: () => flat([{ x: 1, y: 63, z: 0 }, FENCE]), lacks: ["step_up@1,*,*"] },
   {
     shape: "a carpet east",
@@ -325,8 +302,6 @@ const OFFERS: readonly OfferRow[] = [
     world: () => ford(false, [{ x: 1, y: 64, z: 0 }, water(false)], [{ x: 1, y: 65, z: 0 }, water(false)]),
     lacks: ["*@1,63,0"],
   },
-  // Source water must obey the same air boundary; raw passability used to
-  // admit this fully submerged journey while rejecting an identical current.
   {
     shape: "a source three blocks deep",
     world: () => ford(true, [{ x: 1, y: 64, z: 0 }, water(true)], [{ x: 1, y: 65, z: 0 }, water(true)]),
@@ -337,8 +312,6 @@ const OFFERS: readonly OfferRow[] = [
     world: () => vineShaft({ stateId: 1, traits: { safeToBreak: false } }),
     lacks: ["climb@0,64,0"],
   },
-  // Whatever the price, the step is still offered. A prohibition would make a
-  // doorway with a zombie in it unreachable; a price lets the search decide.
   {
     shape: "flat ground with a ruinously priced cell east",
     world: () => flatWorld(),
@@ -409,8 +382,6 @@ test("walking and downward excavation reject suspended gravel but retain support
     true,
   );
 });
-
-// ── The shape of one movement ────────────────────────────────────────────────
 
 test("a descent retains its landing floor as an execution precondition", () => {
   const world = flat([{ x: 0, y: 63, z: 0 }, SOLID], [{ x: 1, y: 64, z: 0 }, SOLID]);
@@ -547,12 +518,6 @@ test("a step up clears the takeoff headroom needed to jump", () => {
   assert.ok(ascending && breaksAt(ascending, 0, 65));
 });
 
-// progression-to-diamond@2 (proof-shaft 2026-10-25T10-48-24-379Z-t00005): the
-// bot was arranged at -808,105,800 with a leaf block in its head cell and a log
-// beside it at head height. The eye inside the leaves could see no other block,
-// so every movement that dug was refused and the first search expanded only its
-// start: "visited 1 nodes, generated 1". A player's pick lands on the block
-// around the eye, so that block comes out first.
 test("a stance whose head is inside a block clears that block before any other dig", () => {
   const world = flat([{ x: 0, y: 64, z: 0 }, SOLID]);
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const)
@@ -565,7 +530,6 @@ test("a stance whose head is inside a block clears that block before any other d
   assert.deepEqual(breaks, [{ x: 0, y: 64, z: 0 }, { x: 1, y: 64, z: 0 }]);
   assert.ok(east.step.effects.some((effect) => effect.kind === "break" && effect.position.y === 64 && effect.position.x === 0));
 
-  // A walk that digs nothing does not pay for the head.
   world.load({ x: -1, y: 64, z: 0 }, AIR);
   const west = generateFrom(world, ORIGIN).find(to(-1, 63, 0));
   assert.ok(west && !breaksAt(west, 0, 64));
@@ -603,7 +567,6 @@ test("an axis block is placed in the state its support face produces", () => {
   assert.ok(bridge);
   const placement = bridge.step.operations.find((operation) => operation.kind === "place");
   assert.ok(placement && placement.kind === "place");
-  // Set against the block the bot stands on, so the server aligns it along x.
   assert.deepEqual(placement.placement.support, { x: 0, y: 62, z: 0 });
   assert.equal(placement.placement.stateId, 11);
   assert.deepEqual(bridge.step.effects, [{ kind: "place", position: { x: 1, y: 62, z: 0 }, stateId: 11 }]);
@@ -626,22 +589,12 @@ test("a diagonal is charged for the distance it actually covers", () => {
   const cardinal = moves.find((move) => move.step.to.x === 1 && move.step.to.z === 0);
   const diagonal = moves.find((move) => move.step.to.x === 1 && move.step.to.z === 1);
   assert.ok(cardinal && diagonal);
-  // Equal cost per block is the property that matters: an unscaled diagonal was
-  // cheaper per block than a straight sprint and biased routes into zigzags.
   assert.equal(cardinal.step.cost.total, 4);
   assert.ok(Math.abs(diagonal.step.cost.total - 4 * Math.SQRT2) < 1e-9);
   assert.equal(diagonal.step.kind, "sprint");
 });
 
 test("no level movement is cheaper per block than the horizontal estimate", () => {
-  // Horizontal travel is charged at the cheapest movement that can deliver it,
-  // a four-tick sprint, so the estimate never over-promises on level ground.
-  //
-  // The whole estimate is still not admissible, and is not claimed to be: it
-  // sums its axis components the way Baritone's `GoalBlock` sums `GoalXZ` and
-  // `GoalYLevel`, while one movement can cover both at once — a drop travels a
-  // block sideways as it falls three. This asserts the horizontal term alone,
-  // which is the part that is a genuine floor.
   const world = flatWorld();
   for (let x = -5; x <= 5; x += 1) world.load({ x, y: 62, z: 3 }, AIR);
   for (const feet of [ORIGIN, { x: 0, y: 63, z: 2 }])
@@ -692,8 +645,6 @@ test("a block that answers a right-click is not used as a placement support", ()
   const places = (moves: GeneratedMovement[]) =>
     moves.some((move) => move.step.operations.some((operation) => operation.kind === "place"));
   assert.ok(places(generateFrom(world, ORIGIN, options)));
-  // A chest face opens the chest instead of accepting the block, so the
-  // placement never lands and the route replans onto the same support.
   world.load({ x: 0, y: 62, z: 0 }, { stateId: 54, traits: { interactive: true } });
   assert.equal(places(generateFrom(world, ORIGIN, options)), false);
 });
@@ -712,19 +663,8 @@ test("a bot just below the ocean surface can rise without a floor beneath it", (
   assert.equal(generateFrom(world, ORIGIN).length, 0, "A solid roof must still prevent surfacing.");
 });
 
-/**
- * A vine the bot is standing in, climbing upward, with the cell its head would
- * enter carved to order.
- *
- * Observed live on 2026-09-04: the bot had earlier placed a cobblestone in the
- * middle of a vine shaft it later wanted to climb. Pathfinder offered the climb
- * anyway, the bot jammed against the block, and nothing ever broke it, because
- * the climb had never looked at the cell above its destination at all.
- */
 function vineShaft(head: { stateId: number; traits?: Record<string, unknown> } | null): MemoryWorld {
   const world = flatWorld();
-  // The flat world stops at y 65; a dig reads the column above its target, so
-  // the shaft needs open air over it to be judged at all.
   for (let x = -1; x <= 1; x += 1)
     for (let z = -1; z <= 1; z += 1) for (const y of [66, 67]) world.load({ x, y, z }, AIR);
   const vine = { stateId: 7, collisionShapes: [], traits: { empty: true, climbable: true } };
@@ -734,7 +674,6 @@ function vineShaft(head: { stateId: number; traits?: Record<string, unknown> } |
   return world;
 }
 
-/** The upward climb out of the bot's cell, if the catalogue offers one. */
 function climbUpFrom(world: MemoryWorld) {
   return generateFrom(world, ORIGIN).find((movement) => movement.step.kind === "climb" && movement.step.to.y === 64);
 }
@@ -755,12 +694,6 @@ test("a climb up a vine breaks only what blocks its headroom", () => {
   );
 });
 
-/**
- * A column is entered from above by walking over its top climbable and
- * stepping down into it. Requiring the bot to be inside already made every
- * ladder and vine a dead end from the top: on the vine-ladder-column fixture
- * the search dug through the stone beside a ladder rather than descend it.
- */
 test("the cell over a vine is walkable and offers a climb down into the vine", () => {
   const world = vineShaft(null);
   world.load({ x: 1, y: 64, z: 0 }, SOLID);
@@ -788,27 +721,7 @@ test("the cell over a vine is walkable and offers a climb down into the vine", (
 
 const VINE = { stateId: 7, collisionShapes: [], traits: { empty: true, climbable: true } } as const;
 
-/**
- * A climbable is support to hang in, never a pad to land on.
- *
- * It has no collision and clamps only the descent, so a body that arrives with
- * horizontal speed crosses the column's one block of width and leaves by the
- * far side still falling. Two live incidents on 2026-09-13 within two hours of
- * each other: bd95619b planned `69,94,76>73,94,76:parkour` onto a free-hanging
- * vine over a chasm, held forward and sprint through seven ticks of contact,
- * and fell nineteen blocks; 97c795ac sprinted off a ledge into a vine-supported
- * cell at -6,102,29, drifted a block sideways out of the column, and fell five.
- * A third, the same rule in the fall family, was caught by the
- * vine-ledge-entry fixture: a drop onto the top of a column settles at the
- * column's foot, not at the cell the route planned.
- *
- * Entering a column belongs to `climb`, from directly overhead at no
- * horizontal speed, and to a walking traverse from the side — which a ladder
- * shaft entered at mid-height depends on, so that one is downgraded rather
- * than refused.
- */
 test("a column is never a landing: no jump onto it, no drop onto it, and a walked entry rather than a sprint", () => {
-  // A four-block gap whose only landing is a free-hanging column.
   const chasm = runway([-6, 12], (x) => x >= 1);
   for (let y = 62; y <= 66; y += 1) chasm.load({ x: 4, y, z: 0 }, VINE);
   chasm.load({ x: 4, y: 67, z: 0 }, SOLID);
@@ -818,18 +731,16 @@ test("a column is never a landing: no jump onto it, no drop onto it, and a walke
     "a gap jump cannot stop inside a column, whatever the span",
   );
 
-  // The same column reached from the lip beside it: entry stays available.
   const lip = runway([-6, 12], (x) => x >= 1);
   for (let y = 58; y <= 66; y += 1) lip.load({ x: 1, y, z: 0 }, VINE);
   lip.load({ x: 1, y: 67, z: 0 }, SOLID);
+  lip.load({ x: 1, y: 57, z: 0 }, SOLID);
   assert.deepEqual(
     generateFrom(lip, ORIGIN).filter(to(1, 63, 0)).map((movement) => movement.step.kind),
     ["walk"],
     "a lateral entry is kept for ladder shafts, at walking speed rather than sprinting",
   );
 
-  // A drop whose landing is held up by the top of a column. The shaft below
-  // the runway has to be loaded air for the fall family to judge it at all.
   const overColumn = runway([-6, 12], (x) => x >= 1);
   for (let x = 0; x <= 2; x += 1)
     for (let z = -2; z <= 2; z += 1) for (let y = 54; y <= 61; y += 1) overColumn.load({ x, y, z }, AIR);
@@ -841,16 +752,26 @@ test("a column is never a landing: no jump onto it, no drop onto it, and a walke
   );
 });
 
-/**
- * Thin collision is walked over at floor level, which is why it counts as
- * passable. One cell up it is not the floor, it is chest height: a 1.8-block
- * body occupies feet+1.0 to feet+1.8, and a carpet resting on the carpet below
- * it sits exactly there.
- *
- * Observed live on 2026-09-04: a moss carpet stacked on another blocked the bot
- * outright, while the catalogue judged the cell passable on thinness alone and
- * routed into it with a clear lane standing beside it.
- */
+test("a hanging column is entered only when its foot is above safe ground", () => {
+  const LAVA = { stateId: 9, collisionShapes: [], traits: { empty: true, liquid: "lava", damaging: true } } as const;
+  const enters = (foot: (world: MemoryWorld) => void) => {
+    const world = runway([-6, 12], (x) => x >= 1);
+    for (let y = 40; y <= 57; y += 1) world.load({ x: 1, y, z: 0 }, AIR);
+    for (let y = 58; y <= 62; y += 1) world.load({ x: 1, y, z: 0 }, VINE);
+    foot(world);
+    return generateFrom(world, ORIGIN).filter(to(1, 63, 0)).some((movement) => movement.step.kind === "walk");
+  };
+  assert.equal(enters((world) => world.load({ x: 1, y: 56, z: 0 }, SOLID)), true);
+  assert.equal(enters((world) => world.load({ x: 1, y: 54, z: 0 }, LAVA as never)), false);
+  assert.equal(enters((world) => world.load({ x: 1, y: 57, z: 0 }, LAVA as never)), false);
+  assert.equal(enters(() => {}), false);
+
+  const above = flatWorld();
+  for (let y = 58; y <= 62; y += 1) above.load({ x: 0, y, z: 0 }, VINE);
+  above.load({ x: 0, y: 57, z: 0 }, LAVA as never);
+  assert.equal(generateFrom(above, ORIGIN).some((movement) => movement.step.kind === "climb" && movement.step.to.y === 62), false);
+});
+
 test("a thin block is walked over underfoot and broken at head height", () => {
   const underfoot = generateFrom(flat([{ x: 1, y: 63, z: 0 }, CARPET]), ORIGIN).find(to(1, 63, 0));
   assert.ok(underfoot, "a step east is offered");
@@ -869,7 +790,6 @@ test("a thin block is walked over underfoot and broken at head height", () => {
   );
 });
 
-/** A field that prices one column and nothing else. */
 function fieldAt(cell: { x: number; z: number }, cost: number): StepField {
   return {
     costAt: (x, _y, z) => (x === cell.x && z === cell.z ? cost : 0),
@@ -902,10 +822,33 @@ test("a supplied step field is charged on the cell it prices", () => {
 
   assert.equal(priced?.cost, (plain?.cost ?? 0) + 17);
   assert.equal(priced?.step.cost.hazardPenalty, (plain?.step.cost.hazardPenalty ?? 0) + 17);
-  // The cell the bot is leaving is not the cell it is entering: a field on the
-  // source would tax standing still and every step out of it equally.
   const north = generateFrom(world, ORIGIN, { stepField: fieldAt({ x: 1, z: 0 }, 17) }).find(
     (movement) => movement.step.to.z === 1 && movement.step.to.x === 0,
   );
   assert.equal(north?.step.cost.hazardPenalty, 0);
+});
+
+test("westward parkour refuses a damaging takeoff-side corridor but permits dry and deep-lava gaps", () => {
+  const source = { x: 171, y: 60, z: -37 };
+  const target = { x: 167, y: 60, z: -37 };
+  const world = new MemoryWorld();
+  for (let x = 166; x <= 173; x++) for (let z = -39; z <= -35; z++) {
+    world.load({ x, y: 59, z }, x >= 168 && x <= 170 ? AIR : SOLID);
+    for (let y = 60; y <= 63; y++) world.load({ x, y, z }, AIR);
+  }
+  const crosses = (move: GeneratedMovement) => move.step.kind === "parkour" &&
+    move.step.to.x === target.x && move.step.to.y === target.y && move.step.to.z === target.z;
+  const dry = generateFrom(world, source).find(crosses);
+  assert.ok(dry, "ordinary clear four-block jump remains available");
+  assert.ok(dry.step.preconditions.some(({ position }) => position.x === 170 && position.y === 60 && position.z === -38),
+    "side clearance is a watched route precondition");
+  world.load({ x: 170, y: 58, z: -38 }, LAVA);
+  assert.ok(generateFrom(world, source).some(crosses), "lava below the swept takeoff does not ban the jump");
+  for (const y of [60, 61, 62]) {
+    world.load({ x: 170, y, z: -38 }, LAVA);
+    assert.equal(generateFrom(world, source).some(crosses), false, `lava at takeoff height ${y}`);
+    world.load({ x: 170, y, z: -38 }, AIR);
+  }
+  world.load({ x: 170, y: 60, z: -36 }, LAVA);
+  assert.equal(generateFrom(world, source).some(crosses), false, "both lateral sides are guarded");
 });

@@ -1,23 +1,3 @@
-/**
- * Route execution: make one immutable plan physically true, or report what
- * stopped it.
- *
- * A plan is steps; a step is operations, always the world effects first
- * (break, place, activate) and the move last. Each effect is registered with
- * the mutation ledger, started through the bot, and waited on until the
- * world confirms it, the effect fails, its expectation conflicts or expires,
- * or the run cancels or invalidates the route. Each move is handed to a
- * movement controller and then driven from the physics tick: every tick the
- * controller is given a fresh snapshot and answers with the controls to hold,
- * until it reports arrival or failure.
- *
- * The executor is a small state machine — starting a step, awaiting an
- * effect, moving, settled — and one physics-tick subscription, which is also
- * the ledger's clock. Between movement steps the bot keeps its momentum
- * ("continuous"); before an interaction or at the end of the plan it stops
- * ("settled"). After every step the run is asked whether the goal is still the
- * same, so a revised goal ends the route early rather than walking it out.
- */
 import type { NavigationBot } from "./bot.js";
 import {
   type PlannedOperation,
@@ -49,17 +29,11 @@ export type RouteExecutionResult =
   | { readonly kind: "failed"; readonly step: PlannedStep; readonly failure: MovementFailure }
   | { readonly kind: "cancelled" };
 
-/**
- * What is true for the whole of one committed route: the run it belongs to
- * and the ports it acts through. Facts only; the callbacks stay arguments.
- */
 export interface RouteContext {
   readonly runId: string;
   readonly world: WorldView;
   readonly bot: NavigationBot;
-  /** Shared across runs, so an acknowledgement arriving after a run settles still finds its receipt. */
   readonly ledger: ExpectedMutationLedger;
-  /** Aborting it stops the run; the reason becomes the stopped outcome's reason. */
   readonly signal: AbortSignal;
 }
 
@@ -171,8 +145,6 @@ export class RouteExecutor {
         if (restoration) return restoration;
       }
       const next = this.request.plan.steps[stepIndex + 1];
-      // The movement stays continuous until its checkpoint. An interaction
-      // handoff takes ownership there and receives a neutral control state.
       if (canHandoffToInteraction(step, next)) this.request.context.bot.clearOwnedControls();
       const decision = this.request.stepCompleted(step, arrival);
       if (decision === "goal_satisfied") return { kind: "goal_satisfied", arrival };
@@ -261,8 +233,6 @@ export class RouteExecutor {
     remainingIndex: number,
   ): Promise<RouteExecutionResult | null> {
     const { bot, signal } = this.request.context;
-    // A replan can still need a door opened by the previous route. Closing it
-    // here would invalidate this committed plan's observed-state preconditions.
     const requiredCells = this.request.plan.steps
       .slice(remainingIndex)
       .flatMap((remaining) => remaining.preconditions.map((condition) => condition.position));
@@ -309,14 +279,6 @@ export class RouteExecutor {
   ): Promise<StepResult | null> {
     const phase = operation.kind === "break" ? "breaking" : operation.kind === "place" ? "placing" : "activating";
     this.request.phase(step, phase);
-    // Stop moving before interacting. A completed `continuous` step keeps its
-    // controls held on purpose so momentum carries into the next movement, but
-    // an interaction is not a movement: still sprinting into the block being
-    // mined makes Mineflayer reject the dig with "Digging aborted", the step
-    // fails, and the route replans. Observed as 44 step starts for 15
-    // completions on a tunnel of continuous sprints that each carried a break,
-    // while the deep-vertical fixture was unaffected because its digs follow
-    // `downward` and `drop` steps that end settled and release controls anyway.
     this.request.context.bot.clearOwnedControls();
     const position = operation.kind === "place" ? operation.placement.position : operation.position;
     const before =
@@ -352,13 +314,10 @@ export class RouteExecutor {
               position,
               before,
               after,
-              // A break that brings a falling column down owns the column's
-              // cells until it is done; see `Expectation.owned`.
               ...(operation.kind === "break" &&
                 operation.brings.length > 0 && { owned: [position, ...operation.brings] }),
             },
           ];
-    // Each brought block takes a fall and a second swing beyond the dig time.
     const settling = operation.kind === "break" ? operation.brings.length * 3_000 : 0;
     const opened = operation.kind === "activate" ? this.request.passages.closedAt(position) : null;
     this.#state = { kind: "awaiting_effect", stepIndex, operationIndex, token };
@@ -368,7 +327,6 @@ export class RouteExecutor {
       token,
       operation,
       targets,
-      // Scale confirmation to the work, including the falling column.
       deadlineMs: Date.now() + Math.max(5_000, step.cost.expectedTicks * 50 * 2) + settling,
       invalidated: this.#invalidatedResult,
     });
@@ -416,17 +374,10 @@ export class RouteExecutor {
   async #executeMovement(stepIndex: number, step: PlannedStep, token: AttemptToken): Promise<MovementResult> {
     this.request.phase(step, "moving");
     const next = this.request.plan.steps[stepIndex + 1];
-    // Every non-terminal checkpoint is a handoff, not a request to erase the
-    // bot's physical state. The next movement receives the position, stance,
-    // and velocity observed on this tick and immediately owns a complete input
-    // intent. Interaction steps still clear controls at their boundary.
     const turnsAfterDrop =
       step.kind === "drop" &&
       next !== undefined &&
       (step.to.x - step.from.x) * (next.to.z - next.from.z) !== (step.to.z - step.from.z) * (next.to.x - next.from.x);
-    // A midair turn retains the previous direction's momentum even after the
-    // next controller faces its target. The obsidian shore drop crossed into
-    // lava during that handoff. Land and brake before changing direction.
     const turnsInWater = step.kind === "swim" && next !== undefined &&
       (step.to.x - step.from.x !== next.to.x - next.from.x ||
        step.to.y - step.from.y !== next.to.y - next.from.y ||
@@ -448,8 +399,6 @@ export class RouteExecutor {
       return { kind: "invalidated" };
     }
     if (preparation.kind !== "ready") {
-      // No new controller took ownership of the inputs inherited from the
-      // preceding continuous step. Stop them before returning the handoff.
       this.request.context.bot.clearOwnedControls();
       return preparation;
     }
@@ -468,12 +417,6 @@ export class RouteExecutor {
   }
 
   #onPhysicsTick(): void {
-    // A deadline needs a clock, not traffic. `expire` is otherwise only
-    // reachable through `classify`, which requires a world change, so a lost
-    // server acknowledgement over a quiet world left the run waiting in
-    // `confirming` until something outside cancelled it. This tick is the
-    // clock, and it has to run in every state — the wait we are guarding is
-    // precisely the one where nothing is moving.
     this.request.context.ledger.expire(Date.now());
     const snapshot = this.request.context.bot.movementSnapshot();
     this.#latestMovementSnapshot = snapshot;
@@ -484,8 +427,6 @@ export class RouteExecutor {
       return;
     }
     try {
-      // Resolve cancellation against this tick's position and momentum, not
-      // the previous phase seen by an earlier combat/contact listener.
       if (
         this.request.context.signal.aborted &&
         (canReleaseOnObservedGround(this.request.context.world, snapshot) ||
@@ -497,11 +438,6 @@ export class RouteExecutor {
       if (this.request.context.signal.aborted && snapshot.onGround && this.#state.airborneObserved) {
         const landing = safeSupportingCell(this.request.context.world, snapshot.position);
         if (landing) {
-          // The coast check rejected release, but this landing is safe now.
-          // Crouch toward its centre instead of driving the old step. At the
-          // edge, crouching can clamp displacement while physics still holds
-          // outward velocity: releasing there starts the fall again. Before
-          // the first airborne tick, a committed takeoff belongs to its controller.
           if (!(this.#state.controller instanceof SupportedPositionController))
             this.#state = {
               ...this.#state,

@@ -3,9 +3,8 @@ import { registryNameSchema } from "../registry-name.js";
 
 export const BUILD_STRUCTURE = "build_structure" as const;
 export const BUILD_STRUCTURE_DESCRIPTION =
-  "Build a structure given as cells, each an absolute x, y, z and a carried block name, or air for a cell to dig clear, or as a nether portal frame using 10 obsidian and 4 cobblestone corner supports at an interior corner with its interior kept clear. Places every cell it can reach from where the bot stands, walks within reach of the rest lowest first, never builds itself in, and reports what was placed, dug, and short, and why each cell still wrong was left: holding another block, nothing to place against, its block not carried, would seal the bot in, or refused. Required tool-tier loss stops with partial progress by default; on_tool_loss=continue keeps the same build running. Sending the same structure again resumes or audits it.";
+  "Build a structure given as cells, each an absolute x, y, z and a carried block name, or air for a cell to dig clear, or as a nether portal frame using 10 obsidian and up to 4 carried scaffold blocks of one type for corner supports. Places every cell it can reach from where the bot stands, walks within reach of the rest lowest first, never builds itself in, and reports what was placed, dug, and short, and why each cell still wrong was left: holding another block, nothing to place against, its block not carried, would seal the bot in, or refused. Required tool-tier loss stops with partial progress by default; on_tool_loss=continue keeps the same build running. Sending the same structure again resumes or audits it.";
 
-/** How many cells one build may describe; a portal preset is twenty and a small shelter under a hundred. */
 export const MAX_STRUCTURE_CELLS = 256;
 
 const coordinate = (axis: string) => z.number().int().safe().describe(`Absolute ${axis} coordinate.`);
@@ -35,7 +34,7 @@ export const buildStructureInputSchema = z.strictObject({
   portal_frame: portalFrameRequestSchema
     .optional()
     .describe(
-      "A nether portal frame using 10 obsidian and 4 cobblestone corner supports, with its six interior cells kept clear. Supports remain in place. Use explicit blocks for a custom design.",
+      "A nether portal frame using 10 obsidian and up to 4 safe carried scaffold blocks of one type (for example, netherrack) for missing corner supports. Existing safe scaffold corners stay in place and the six interior cells are kept clear. Use explicit blocks for a custom design.",
     ),
   remove_wrong_blocks: z
     .boolean()
@@ -50,6 +49,7 @@ export interface StructureCell {
   readonly y: number;
   readonly z: number;
   readonly blockName: string;
+  readonly portalSupport?: true;
 }
 
 export interface BuildStructureRequest {
@@ -58,27 +58,22 @@ export interface BuildStructureRequest {
   readonly onToolLoss?: "stop" | "continue";
 }
 
-/**
- * Ten obsidian form the portal edges. Four ordinary corner blocks provide
- * placement support, including for the top row, and can remain after lighting.
- * The six interior cells must be air: a live run left cobblestone scaffold
- * through the opening and produced a frame that could not be lit.
- */
 export function portalFrameCells(frame: z.output<typeof portalFrameRequestSchema>): StructureCell[] {
   const cells: StructureCell[] = [];
   const along = (offset: number, y: number, blockName = "obsidian"): StructureCell =>
     frame.axis === "x"
       ? { x: frame.x + offset, y, z: frame.z, blockName }
       : { x: frame.x, y, z: frame.z + offset, blockName };
-  const rowBlock = (offset: number) => (offset === -1 || offset === 2 ? "cobblestone" : "obsidian");
-  for (let offset = -1; offset <= 2; offset += 1) cells.push(along(offset, frame.y - 1, rowBlock(offset)));
+  const rowCell = (offset: number, y: number): StructureCell =>
+    offset === -1 || offset === 2 ? { ...along(offset, y, "cobblestone"), portalSupport: true } : along(offset, y);
+  for (let offset = -1; offset <= 2; offset += 1) cells.push(rowCell(offset, frame.y - 1));
   for (let up = 0; up < 3; up += 1) {
     cells.push(along(-1, frame.y + up));
     cells.push(along(0, frame.y + up, "air"));
     cells.push(along(1, frame.y + up, "air"));
     cells.push(along(2, frame.y + up));
   }
-  for (let offset = -1; offset <= 2; offset += 1) cells.push(along(offset, frame.y + 3, rowBlock(offset)));
+  for (let offset = -1; offset <= 2; offset += 1) cells.push(rowCell(offset, frame.y + 3));
   return cells;
 }
 
@@ -99,12 +94,11 @@ export function parseBuildStructureRequest(input: unknown): BuildStructureReques
     if (existing && existing.blockName !== cell.blockName) {
       throw new Error(`Cell ${key} is asked to be both ${existing.blockName} and ${cell.blockName}.`);
     }
-    byCell.set(key, cell);
+    if (!existing) byCell.set(key, cell);
   }
   return { cells: [...byCell.values()], removeWrongBlocks: value.remove_wrong_blocks, onToolLoss: value.on_tool_loss };
 }
 
-/** Why a wrong cell was left, in the words of what was observed there. */
 export const LEFT_REASONS = [
   "holds_another_block",
   "nothing_to_place_against",
@@ -117,33 +111,23 @@ export const LEFT_REASONS = [
 ] as const;
 export type LeftReason = (typeof LEFT_REASONS)[number];
 
-/**
- * How many cells are named per reason. A structure may be 256 cells, and a
- * response that lists every one of them buries the count that matters; a few
- * positions are enough to send the next request at the right cells.
- */
 export const NAMED_CELLS_PER_REASON = 4;
 
 export const leftCellSchema = z.strictObject({
   x: z.number().int(),
   y: z.number().int(),
   z: z.number().int(),
-  /** The block observed in the cell, when the reason is about it. */
   holds: z.string().optional(),
-  /** What refused the cell, when something did. */
   detail: z.string().optional(),
 });
 
 export const structureAuditSchema = z.strictObject({
   dimension: z.string(),
   cells: z.number().int().nonnegative(),
-  /** Cells matching the structure when the action finished. */
   correct: z.number().int().nonnegative(),
   placed: z.number().int().nonnegative(),
   dug: z.number().int().nonnegative(),
-  /** Cells still holding something other than the requested block. */
   wrong: z.number().int().nonnegative(),
-  /** The wrong cells grouped by why they were left, with up to a few of each named. */
   left: z.array(
     z.strictObject({
       reason: z.enum(LEFT_REASONS),
@@ -167,6 +151,8 @@ export type BuildStructureResult = z.output<typeof buildStructureResultSchema>;
 
 export const buildStructureOutcomes = {
   unknownBlock: (blockName: string) => `[BUILD_UNKNOWN_BLOCK] Minecraft has no block named ${blockName}.`,
+  portalSupports: (count: number, available: string) =>
+    `[BUILD_PORTAL_SUPPORT_SHORTAGE] Need ${count} safe full scaffold block${count === 1 ? "" : "s"} of one type for the remaining portal corners. ${available}`,
   incomplete: (wrong: number, left: string, missing: string) =>
     `[BUILD_INCOMPLETE] ${wrong} cell${wrong === 1 ? "" : "s"} still wrong: ${left}` +
     (missing ? `; short of ${missing}` : "") +

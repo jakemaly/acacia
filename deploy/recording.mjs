@@ -1,15 +1,15 @@
-import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const filename = 'recording.webm';
 const temporaryFilename = 'recording.part.webm';
 const stopRequestFilename = 'stop.request';
 
-export function attachRecording(bot, { directory, createRecorder }) {
+export function startRecording({ directory, createRecorder, width, height, framesPerSecond }) {
   const output = join(directory, temporaryFilename);
   const destination = join(directory, filename);
   let recorder;
-  let state = 'waiting';
+  let state = 'starting';
   let stopping = false;
   let terminal = false;
   let recorderError;
@@ -25,9 +25,9 @@ export function attachRecording(bot, { directory, createRecorder }) {
   let status = {
     state,
     filename,
-    width: 512,
-    height: 512,
-    framesPerSecond: 15,
+    width,
+    height,
+    framesPerSecond,
   };
 
   function persist(changes) {
@@ -53,18 +53,17 @@ export function attachRecording(bot, { directory, createRecorder }) {
     } catch (writeError) {
       console.error(`Could not record video failure: ${writeError.message}`);
     }
-    await rm(output, { force: true }).catch(() => {});
     resolveStarted(status);
     resolveDone(status);
   }
 
-  async function finishSuccess() {
+  async function finishSuccess(interrupted) {
     if (terminal) return;
     try {
       await rename(output, destination);
       state = 'complete';
       try {
-        await persist({ state, finishedAt: new Date().toISOString() });
+        await persist({ state, finishedAt: new Date().toISOString(), ...(interrupted && { interrupted: true }) });
       } catch (error) {
         console.error(`Could not record completed video status: ${error.message}`);
       }
@@ -77,26 +76,26 @@ export function attachRecording(bot, { directory, createRecorder }) {
   }
 
   async function onRecorderClose(code, signal) {
-    if (!stopping) {
-      await finishFailure(recorderError ?? new Error('The video recorder exited before the bot run ended.'));
+    if (!recorderError && code === 0) {
+      if (!stopping && encoderLog) console.error(`[recording] ${encoderLog.trim()}`);
+      await finishSuccess(!stopping);
       return;
     }
-    if (recorderError || code !== 0) {
-      const detail = recorderError?.message ?? `Recorder exited with code ${code ?? signal ?? 'unknown'}`;
+    if (!stopping) {
+      const detail = recorderError?.message ?? 'The video recorder exited before the bot run ended.';
       await finishFailure(encoderLog ? `${detail}: ${encoderLog.trim()}` : detail);
       return;
     }
-    await finishSuccess();
+    const detail = recorderError?.message ?? `Recorder exited with code ${code ?? signal ?? 'unknown'}`;
+    await finishFailure(encoderLog ? `${detail}: ${encoderLog.trim()}` : detail);
   }
 
   async function start() {
-    if (state !== 'waiting') return;
-    state = 'starting';
     try {
       await persist({ state, startedAt: new Date().toISOString() });
-      recorder = await createRecorder({ output, frames: -1, width: 512, height: 512 });
+      recorder = await createRecorder({ output, width, height, framesPerSecond });
       if (!recorder?.once || typeof recorder.stopCapture !== 'function') {
-        throw new Error('The headless renderer did not return a stoppable encoder.');
+        throw new Error('The recorder did not return a stoppable encoder.');
       }
       recorder.once('error', error => { recorderError = error; });
       recorder.once('close', (code, signal) => { void onRecorderClose(code, signal); });
@@ -117,10 +116,6 @@ export function attachRecording(bot, { directory, createRecorder }) {
     if (terminal) return done;
     clearInterval(stopPoll);
     stopping = true;
-    if (state === 'waiting') {
-      await finishFailure(new Error('The bot ended before it spawned.'));
-      return done;
-    }
     if (state === 'starting') await started;
     if (terminal) return done;
     if (state === 'recording' && !stopRequested) {
@@ -140,10 +135,7 @@ export function attachRecording(bot, { directory, createRecorder }) {
     return done;
   }
 
-  // The host installs the viewer after Mineflayer's initial spawn has settled.
-  if (bot.entity) void start();
-  else bot.once('spawn', () => { void start(); });
-  bot.once('end', () => { void stop(); });
+  void start();
   let checkingStopRequest = false;
   stopPoll = setInterval(() => {
     if (checkingStopRequest || terminal) return;

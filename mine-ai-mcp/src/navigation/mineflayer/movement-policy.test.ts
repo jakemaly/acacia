@@ -13,7 +13,6 @@ import { botFixture, type FakeBot, type FakeStack } from "../../test-support/bot
 import { flatWorld } from "../../test-support/navigation.js";
 import { blockClass } from "../../world/block-class.js";
 
-/** Air around the origin: no liquid beside any cell these tests break. */
 const world = flatWorld();
 
 function loadedBlock(stateId: number): LoadedBlock {
@@ -37,7 +36,6 @@ function loadedBlock(stateId: number): LoadedBlock {
   });
 }
 
-/** A bot carrying `items`, whose every world block digs in half a second, as `name` does. */
 function diggingBot(name: string, items: FakeStack[] = []): FakeBot {
   const bot = botFixture({ items });
   const block = bot.registry.blocksByName[name]!;
@@ -48,7 +46,6 @@ function diggingBot(name: string, items: FakeStack[] = []): FakeBot {
   return bot;
 }
 
-/** One block as Prismarine reports it at its default state. */
 function observed(bot: FakeBot, name: string) {
   return observeMineflayerBlock(blockClass(bot).fromStateId(bot.registry.blocksByName[name]!.defaultState, 0));
 }
@@ -95,7 +92,6 @@ test("the scaffold is whatever the inventory holds when it is read, and names th
   assert.equal(createMovements(nether, { protectedScaffoldNames: ["netherrack"] }).scaffold, null);
   assert.equal(createMovements(nether, { scaffolding: false }).scaffold, null);
 
-  // An axis block such as basalt is a different state per placement face.
   const basalt = registry.blocksByName.basalt;
   const axis = createMovements(
     botFixture({ items: [{ type: registry.itemsByName.basalt.id, name: "basalt", count: 9 }] }),
@@ -125,11 +121,6 @@ test("the scaffold is whatever the inventory holds when it is read, and names th
 });
 
 test("prices a walking route's terrain damage well above a tie-break", () => {
-  // Baritone's `blockBreakAdditionalPenalty` is two, about half a block of
-  // sprinting, which only settles ties between equally fast routes. A bot told
-  // to walk somewhere took that as licence to open a hole in a house wall
-  // rather than use the door beside it, so the walking default is the price of
-  // several blocks of travel instead.
   const bot = diggingBot("stone");
   const breaking = createMovements(bot).evaluateBreak(
     loadedBlock(bot.registry.blocksByName.stone.defaultState),
@@ -143,12 +134,6 @@ test("prices a walking route's terrain damage well above a tie-break", () => {
   assert.ok(breaking.cost > HORIZONTAL_TICKS_PER_BLOCK * 4);
 });
 
-/**
- * The refusal is named, and it comes with the tool the break would have used.
- * A route break stays refused; a caller that owns a *target* break tells this
- * prohibition apart from an unbreakable block and seals the cell first, which
- * is what makes obsidian beside lava obtainable at all.
- */
 test("a break is refused exactly when it would open a path into liquid", () => {
   const bot = botFixture();
   const policy = createMovements(bot);
@@ -163,15 +148,12 @@ test("a break is refused exactly when it would open a path into liquid", () => {
   assert.deepEqual(evaluation.decision, opensIntoLiquid);
   assert.ok(evaluation.tool.expectedTicks > 1);
 
-  // Stable downward-flowing water is not a source, and Baritone mines beside it.
   const flowing = { stateId: water.minStateId + 1, traits: { liquid: "water" as const, liquidSource: false } };
   const falling = new MemoryWorld();
   falling.load({ x: 3, y: 40, z: 3 }, flowing);
   falling.load({ x: 3, y: 39, z: 3 }, flowing);
   assert.equal(policy.evaluateBreak(stone, position, falling).decision.kind, "penalized");
 
-  // The new downward path is refused for any liquid, at any level, on any side
-  // of the cell above it, whether or not that cell is walkable.
   const nylium = loadedBlock(bot.registry.blocksByName.warped_nylium.defaultState);
   for (const aboveName of ["air", "nether_sprouts"])
     for (const liquidName of ["water", "lava"])
@@ -197,7 +179,6 @@ test("a break is refused exactly when it would open a path into liquid", () => {
           );
         }
 
-  // A solid cell above still separates the upper liquid, so nothing opens.
   const separated = new MemoryWorld();
   separated.load({ x: 2, y: 41, z: 3 }, observed(bot, "stone"));
   separated.load(
@@ -216,13 +197,6 @@ test("uses the production world policy to reject lava steps", () => {
   assert.equal(createMovements(bot).decideStep(1, 64, 1, lavaWorld).kind, "prohibited");
 });
 
-/**
- * Lava beside a cell enters it on its next update when it can still spread
- * sideways: a source, a falling column where it lands, or a flow with levels
- * to lose (two a step in the overworld, one in the Nether). A falling stream
- * in mid-air, and a flow running down a drop or onto lava, go down instead,
- * which is how pathfinder/flowing-lava-course's slalom and stair are walked.
- */
 test("a step is refused where lava beside it can flow in on its next update", () => {
   const bot = botFixture();
   const policy = createMovements(bot);
@@ -230,7 +204,6 @@ test("a step is refused where lava beside it can flow in on its next update", ()
     observeMineflayerBlock(blockClass(bot).fromStateId(bot.registry.blocksByName.lava.minStateId + level, 0));
   const stone = observed(bot, "stone");
   const air = observed(bot, "air");
-  /** A cell at 0,64,0 on a stone floor; the column east of it holds `east` from y 63 up. */
   const verdict = (east: readonly LoadedBlock[], dimension: Bot["game"]["dimension"] = "overworld") => {
     const world = new MemoryWorld();
     for (let x = -1; x <= 1; x++)
@@ -271,7 +244,6 @@ test("routes preserve what a player built or uses, while terrain stays diggable"
   }
   assert.equal(policy.evaluateBreak(observed(bot, "stone"), position, world).decision.kind, "penalized");
 
-  // A spawner is preserved too, until removing it is what was asked for.
   const spawner = observed(bot, "spawner");
   assert.equal(policy.evaluateBreak(spawner, position, world).decision.kind, "prohibited");
   assert.equal(
@@ -279,7 +251,6 @@ test("routes preserve what a player built or uses, while terrain stays diggable"
     "penalized",
   );
 });
-
 
 test("scaffold admission follows other mobs moving into and out of a placement cell", () => {
   const bot = botFixture();

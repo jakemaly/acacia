@@ -5,10 +5,6 @@ import { isDryPlacementSite, supportsFlatPlacement } from "./block-classificatio
 
 const SEARCH_HEIGHTS = [0, -1, 1] as const;
 
-/**
- * Find nearby origins where every footprint cell is clear, supported, and
- * outside the player's body. The footprint is expressed relative to its origin.
- */
 export function findFlatPlacementCandidates(bot: Bot, footprint: readonly Position3[], maxRadius = 4): Vec3[] {
   const center = bot.entity.position.floored();
   const candidates: Vec3[] = [];

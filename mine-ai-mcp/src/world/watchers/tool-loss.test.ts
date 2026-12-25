@@ -21,11 +21,11 @@ test("stops only when a relevant best harvest capability drops", async () => {
   const bot = botFixture({ items });
   const guard = observeToolTierLoss(bot);
   select(bot, guard, "diamond_pickaxe");
-  items.splice(2, 1); // unrelated axe loss
+  items.splice(2, 1);
   bot.inventory.emit("updateSlot", 10, null);
   await Promise.resolve();
   assert.equal(guard.loss(), null);
-  items.splice(0, 1); // packet can skip the final one-durability observation
+  items.splice(0, 1);
   bot.inventory.emit("updateSlot", 36, null);
   await Promise.resolve();
   assert.equal(guard.signal.aborted, true);
@@ -79,7 +79,6 @@ test("a tool considered only by speculative search is not relevant", async () =>
   assert.equal(candidates.some((candidate) => candidate.step.operations.some(
     (operation) => operation.kind === "break" && operation.toolType === axe,
   )), true, "candidate generation must really consider the unused axe dig");
-  // Only the route executor callback for its selected physical effect reaches the guard.
   guard.select(bot.registry.itemsByName.diamond_pickaxe!.id);
   items.splice(1, 1);
   bot.inventory.emit("updateSlot", 9, null);
@@ -101,8 +100,6 @@ test("a selected tool moving through Mineflayer's inventory cursor is not lost",
   const guard = observeToolTierLoss(bot);
   guard.select(registry.itemsByName.diamond_pickaxe!.id);
 
-  // Exercise the pinned prismarine-windows implementation: swapSelectedItem
-  // emits updateSlot before it assigns selectedItem.
   const swapSelectedItem = Reflect.get(window, "swapSelectedItem") as (...args: unknown[]) => void;
   Reflect.apply(swapSelectedItem, window, [9, diamond]);
   await Promise.resolve();

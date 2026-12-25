@@ -8,17 +8,10 @@ import {
 } from "../../navigation/processes/item-pickup.js";
 import { DROPPED_ITEM_OBSERVATION_EVENTS, droppedItemName } from "../../world/dropped-items.js";
 
-/** How long a vanished eye's drop gets to become identifiable before recovery gives up on it. */
 const EYE_DROP_SETTLE_MS = 1_500;
 
-/**
- * Recovery's settle windows: `drop` for the eye's item to appear, the rest for
- * the pickup that follows. Production omits them; a test shortens them so a
- * missing drop or an unreachable one lapses for real without a long wait.
- */
 export type EyeRecoverySettleMs = { readonly drop?: number } & NonNullable<ObservedItemPickupOptions["settleMs"]>;
 
-/** Recover a nearby surviving eye without turning a saved bearing into a long detour. */
 export async function recoverEyeDrop(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -28,8 +21,6 @@ export async function recoverEyeDrop(
 ) {
   signal?.throwIfAborted();
   if (bot.entity.position.distanceTo(asVec3(endpoint)) > 32) return;
-  // The flying eye disappears before its item metadata may arrive. A missing
-  // drop is normal (eyes can shatter); never require recovery for a bearing.
   const drop = armSignal(bot, [...DROPPED_ITEM_OBSERVATION_EVENTS], () =>
     Object.values(bot.entities).find((entity) =>
       droppedItemName(entity) === "ender_eye" &&

@@ -16,7 +16,6 @@ interface BudgetScope {
   readonly unit: BudgetSnapshot["unit"];
   readonly limit: number;
   readonly measure: () => number;
-  /** A resumed attempt retains its original starting measurement. */
   readonly startedAt?: number;
   readonly exhaustion: string;
 }
@@ -27,11 +26,9 @@ export interface AttemptBudget extends Disposable {
 }
 
 export interface ProgressBudget extends AttemptBudget {
-  /** Only the declared objective observation renews this window. */
   observe(evidence: string): void;
 }
 
-/** Active spending belongs to its owner. A new route cannot renew an attempt. */
 export class Budgets {
   readonly #active = new Set<() => BudgetSnapshot>();
 

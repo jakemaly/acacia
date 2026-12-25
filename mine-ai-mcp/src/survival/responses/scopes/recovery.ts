@@ -6,7 +6,6 @@ import type { SurvivalPolicy } from "../../policy/contract.js";
 import { rawFoodPermitted } from "../../policy/food.js";
 import type { AnsweredScope } from "../../state/answered.js";
 
-/** Enclosure and damage are not recovery premises. One exhausted hold survives both. */
 export function recoveryScope(
   bot: Bot,
   policy: () => Readonly<Pick<SurvivalPolicy, "combat" | "food">>,
@@ -26,7 +25,6 @@ export function recoveryScope(
         hungerEligible: bot.food >= REGENERATION_HUNGER,
         regeneration: hasRegeneration(bot),
         recovered: bot.health >= recoverTo,
-        // A hold answered while raw meat was withheld reopens once a floor releases it.
         rawFoodPermitted: rawFoodPermitted(policy().food.raw, { health: bot.health, hunger: bot.food }).permitted,
       };
     },

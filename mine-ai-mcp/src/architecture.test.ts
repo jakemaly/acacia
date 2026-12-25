@@ -3,8 +3,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { layerViolations, type Layers } from "./test-support/imports.js";
 
-// Each module's folders, top layer first. Shared vocabulary lives at the bottom
-// of whatever imports it, so every import reads down the page.
 const src = fileURLToPath(new URL(".", import.meta.url));
 const module = (name: string) => fileURLToPath(new URL(`./${name}/`, import.meta.url));
 
@@ -23,7 +21,6 @@ const SRC: Layers = [
   ["utils"],
 ];
 
-// Read top down: report, register, arbitrate, fight, respond, use weapons, stand, see, store, decide.
 const SURVIVAL: Layers = [
   ["index.ts"],
   ["evidence"],
@@ -38,8 +35,6 @@ const SURVIVAL: Layers = [
   ["policy"],
 ];
 
-// The run, top down: processes built on routes, the adapter, the run and its
-// events, how it ended, then walking, searching, goals, movements and the world model.
 const NAVIGATION: Layers = [
   ["index.ts"],
   ["runtime.ts"],
@@ -60,7 +55,6 @@ const NAVIGATION: Layers = [
   ["world"],
 ];
 
-// Procedures act on the world, watchers follow it over time, and the files left at the top level are facts.
 const WORLD: Layers = [["index.ts"], ["procedures"], ["watchers"], ["*"]];
 
 for (const [name, root, layers] of [

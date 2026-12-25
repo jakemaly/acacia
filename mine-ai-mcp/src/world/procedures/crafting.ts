@@ -10,7 +10,6 @@ export type CraftExecution =
 type ItemLoader = (registry: Bot["registry"]) => typeof Item;
 const loadItem = createRequire(import.meta.url)("prismarine-item") as ItemLoader;
 
-/** Native craft stores each application's output before starting the next one. */
 function requireApplicationRoom(bot: Bot, recipe: CraftApplication["recipe"]): void {
   const Item = loadItem(bot.registry);
   const stacks = bot.inventory.items().map((item) => ({ item, count: item.count }));
@@ -44,8 +43,6 @@ function requireApplicationRoom(bot: Bot, recipe: CraftApplication["recipe"]): v
     }
     const neededSlots = Math.ceil(remaining / item.stackSize);
     if (neededSlots > emptySlots) {
-      // Minecraft may permit a different click sequence; this executor stores
-      // every native application separately and must not let putAway toss it.
       throw new Error(
         `This crafting execution needs inventory room to store ${output.count} ${item.name} before the next recipe application.`,
       );
@@ -54,7 +51,6 @@ function requireApplicationRoom(bot: Bot, recipe: CraftApplication["recipe"]): v
   }
 }
 
-/** Execute one native recipe application at a time and close the inventory afterward. */
 export async function executeCraftPlan(
   bot: Bot,
   applications: readonly CraftApplication[],

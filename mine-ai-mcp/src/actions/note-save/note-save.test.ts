@@ -15,7 +15,7 @@ test("agent note reads hide older potentially private notes while keeping new no
   const data = temporaryBotData({ botId: "NoteBot", closeAfter: t });
   const bot = noteBot();
   const save = createNoteSaveAction(bot, data);
-  await save.execute({ note: "aycelol was watching", context: "old player information" }, {});
+  await save.execute({ note: "Visitor was watching", context: "old player information" }, {});
   const read = createNoteReadAction(data, bot.username, { hideExisting: true });
   assert.deepEqual((await read.execute({ n: 10 }, {})).notes, []);
   await save.execute(request, {});
@@ -54,7 +54,6 @@ test("notes persist across reopen, snapshot location and time, and read newest f
       bot.entity.position.x = 100;
       bot.game.dimension = "the_nether";
       bot.time.age = 24040;
-      // Identical text appends; it does not silently overwrite the original context/location.
       await save.execute(request, {});
       await createNoteSaveAction(noteBot("OtherBot"), data).execute(request, {});
       return saved.note;

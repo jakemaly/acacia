@@ -6,12 +6,6 @@ import { selectMeleeLoadout } from "./equipment.js";
 import { hasSweepBystander } from "./melee.js";
 import { meleeDistance, MELEE_RANGE } from "../perception/combat/reach.js";
 
-/**
- * Strike reachable threats with the current hand while navigation owns movement.
- * No aiming, equipping, or movement controls run from this observer: a dig or
- * placement must keep its hand, and turning toward a pursuer would steer the
- * escape back into it. Mineflayer's attack targets the observed entity directly.
- */
 export function defendWhileRetreating(bot: Bot, context: HostileContext, signal: AbortSignal) {
   let ticks = 0;
   let nextSwing = 0;

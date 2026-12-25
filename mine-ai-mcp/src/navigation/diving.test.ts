@@ -76,7 +76,7 @@ test("planned breathing returns to the original goal after observing full air", 
 
 test("floating work with dry eyes keeps the existing surface-mining contract", () => {
   const { world, bot } = fixture();
-  bot.entity.position.y = 62.5; // The floored head cell is water, but the actual eyes are above it.
+  bot.entity.position.y = 62.5;
   Reflect.set(bot.entity, "metadata", []);
   assert.equal(new Diving(bot, world).beforeWork(400), null);
 });
@@ -115,14 +115,12 @@ test("quantity completion still returns a mining process to air, while takeover 
 test("a route knocked under water, outside any dive, plans once more with the air it has", async () => {
   const { world, bot } = fixture();
   const diving = new Diving(bot, world);
-  // On land, where the server has sent no air yet.
   bot.entity.position.y = 64;
   Reflect.set(bot.entity, "metadata", []);
   const dives: unknown[] = [];
   const result = await diving.run({ movements: createMovementPolicy(), goal: exactBlockGoal({ x: 0, y: 64, z: 0 }) }, async (request) => {
     dives.push(request.movements.dive);
     if (dives.length === 1) {
-      // Pushed to the bottom; the replan in the same tick finds nothing it may swim through.
       bot.entity.position.y = 60.2;
       Reflect.set(bot.entity, "metadata", [285]);
       return { status: "stopped", reason: "no path found after expanding 1 node", elapsedMs: 0 };

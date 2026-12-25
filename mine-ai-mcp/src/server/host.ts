@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/** The public host always owns a supervised bot process. */
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +7,6 @@ import type { SourceIdentity } from "../diagnostics/incident-recorder.js";
 import { parseHostOptions, type HostOptions } from "./config.js";
 import { startMcpSupervisor } from "./runtime-supervisor.js";
 
-/** Private parent-to-child bootstrap, written only by this package's host. */
 export interface RuntimeBootstrap {
   readonly source: SourceIdentity;
   readonly configuration: HostOptions;
@@ -24,7 +22,6 @@ export async function startHost(
   configuration = parseHostOptions(),
 ): Promise<Host> {
   const bootstrap: RuntimeBootstrap = { source, configuration };
-  // Use the sibling in this installation, both from TypeScript and built JS.
   const runtimeFile = new URL(
     import.meta.url.endsWith(".ts") ? "./runtime-process.ts" : "./runtime-process.js",
     import.meta.url,

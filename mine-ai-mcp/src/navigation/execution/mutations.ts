@@ -1,21 +1,3 @@
-/**
- * The expected-mutation ledger: how a route tells its own effects from the
- * world's.
- *
- * Before the bot breaks, places, or activates a block, the executor
- * registers what it expects to see: the block, its state before, its state
- * after, and a deadline. When the world publishes a change, `classify`
- * settles the matching expectation and names the change for the run:
- * - expected: the change the route was waiting for; the effect is confirmed;
- * - conflicting: the block changed, but not into what was planned;
- * - invalidating: an unrelated change to a block the walked route depends on;
- * - irrelevant: everything else, including no-op updates.
- *
- * Receipts keep an issued expectation alive after the executor has moved on,
- * so a late acknowledgement of the bot's own dig is still recognised as
- * expected rather than mistaken for an invalidating change. The physics tick
- * drives `expire`, so a lost acknowledgement cannot be waited on forever.
- */
 import type { BlockMatcher } from "../movements/movement.js";
 import { type BlockPosition, type WorldChange, blockKey, blockLabel, samePosition } from "../world/world.js";
 
@@ -32,12 +14,6 @@ interface Expectation {
   readonly after: BlockMatcher;
   readonly operation: "break" | "place" | "activate";
   readonly deadlineMs: number;
-  /**
-   * Cells whose every change belongs to this operation while it is remembered:
-   * a break that brings a falling column down watches the blocks above turn
-   * to entities, land in the cleared cell, and be broken again there, and none
-   * of that is the world contradicting the route.
-   */
   readonly owned?: readonly BlockPosition[];
   issued: boolean;
   settle(result: MutationResult): void;
@@ -107,16 +83,6 @@ export class ExpectedMutationLedger {
     for (const collection of [this.#active, this.#receipts])
       for (const item of collection.values())
         if (item.owned?.some((cell) => samePosition(cell, change.position))) return "expected";
-    // A block whose state did not change cannot invalidate anything. Mineflayer
-    // reports neighbour updates as `blockUpdate` with identical before and
-    // after states, and breaking one cell of a one-wide tunnel updates every
-    // neighbour — all of which are route dependencies. Without this the bot's
-    // own excavation replanned the route several times per block: 44 step
-    // starts for 15 completions, 110 seconds to advance seven blocks.
-    //
-    // It sits after the receipt check on purpose. A duplicate acknowledgement
-    // of a break is also a no-op, but it has to settle its receipt rather than
-    // be dropped here.
     if (
       change.before.kind === "loaded" &&
       change.after.kind === "loaded" &&

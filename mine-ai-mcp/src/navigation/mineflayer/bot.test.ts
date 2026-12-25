@@ -6,7 +6,6 @@ import { MemoryWorld } from "../world/memory-world.js";
 import type { Position3 } from "../world/world.js";
 import { executeBotMovement, movementStep } from "../../test-support/navigation.js";
 
-/** A Mineflayer surface that does nothing, standing on the origin, with the given parts replaced. */
 function surface(overrides: Partial<MineflayerBotSurface>): MineflayerBotSurface {
   return {
     entity: { position: { x: 0.5, y: 63, z: 0.5 }, onGround: true, isInWater: false },
@@ -119,8 +118,6 @@ test("the Mineflayer actuator passes Vec3 positions to the runtime", async () =>
 });
 
 test("a step whose centre the body has already passed keeps the current heading", async () => {
-  // Handed over 0.1 past the target centre, the old aim looked back at it and
-  // the bot turned around; the heading now stays where the last step left it.
   const position = { x: 1.6, y: 63, z: 0.5 };
   let lookedAt = 0;
   const bot = surface({
@@ -179,18 +176,13 @@ test("digging straight down keeps the current yaw and owns its own aim", async (
     new AbortController().signal,
   );
   assert.deepEqual(await effect.completion, { kind: "accepted" });
-  // Yaw is meaningless for a block directly below, so it must be carried
-  // through rather than recomputed; recomputing it spins the bot every dig.
   assert.deepEqual(looks, [{ yaw: 1.23, pitch: -Math.PI / 2 }]);
   assert.equal(entity.yaw, 1.23);
-  // And Mineflayer must not re-aim afterwards, or the fix is undone.
   assert.equal(digForceLook, "ignore");
   assert.equal(lookedAtCalls, 0);
 });
 
 test("a dig at the edge of reach centres on the stance search judged it from before giving up", async () => {
-  // Search prices reach and sight from the centre of the stance cell; the body
-  // can stop at its corner, which puts the same face out of reach.
   const entity = { position: { x: 0.1, y: 63, z: 0.9 }, onGround: true, isInWater: false, yaw: 0 };
   const centred = () => Math.hypot(entity.position.x - 0.5, entity.position.z - 0.5) <= 0.17;
   let dug = 0;
@@ -216,12 +208,6 @@ test("a dig at the edge of reach centres on the stance search judged it from bef
 });
 
 test("a body afloat just above its stance's floor lands on it before swinging", async () => {
-  // collect/waterfall-oak, LiveCollector: the step into the trunk cell broke the last log
-  // from a stance whose floor is grass, as search priced it, but the waterfall
-  // had reached the stance and the body floated 0.27 above that floor. Vanilla
-  // digs five times slower with no ground underfoot and Mineflayer fixes the
-  // dig's duration as the swing starts, so a 3-second hand dig took 15 and
-  // outlived its confirmation deadline four times; the log was given up.
   const entity = { position: { x: -0.7369, y: -58.733, z: 1.548 }, velocity: { x: 0, y: 0, z: 0 }, onGround: false, isInWater: true, yaw: 0 };
   const controls = new Map<string, boolean>();
   let groundedAtSwing: boolean | null = null;
@@ -232,8 +218,6 @@ test("a body afloat just above its stance's floor lands on it before swinging", 
     },
     blockAt: (position) =>
       position.y <= -60 ? { name: "grass_block", boundingBox: "block" } : position.x === 0 ? { name: "oak_log", boundingBox: "block" } : { name: "water", boundingBox: "empty" },
-    // In still or flowing water without a jump the body sinks: recorded
-    // descents of 0.08 to 0.1 blocks a tick onto the trunk's grass floor.
     waitForTicks: async () => {
       assert.notEqual(controls.get("jump"), true, "settling must not swim up");
       entity.position = { ...entity.position, y: Math.max(-59, entity.position.y - 0.09) };
@@ -299,8 +283,6 @@ test("stationary water controls release after a failed dig and when the search r
 });
 
 test("a break that brings sand down waits for it to land and breaks it again before completing", async () => {
-  // The cell holds sand; the first dig clears it; two ticks later the sand
-  // from above lands in it; the second dig clears it for good.
   let cell = "sand";
   let ticksSinceDig = 0;
   let digs = 0;
@@ -334,13 +316,6 @@ test("a break that brings sand down waits for it to land and breaks it again bef
   assert.equal(cell, "air");
 });
 
-// ── Drops ────────────────────────────────────────────────────────────────────
-
-/**
- * A ledge one block east: pressing forward carries the body 0.2 blocks a tick
- * while it is not sneaking, one tick of coast follows a release, and once the
- * feet pass x 1.2 the body falls a block and lands.
- */
 function ledge() {
   const entity = {
     position: { x: 0.5, y: 63, z: 0.5 },
@@ -416,7 +391,6 @@ test("a drop keeps moving until the bot is over its lower landing, whether or no
     assert.equal(after.lookedAt.z, 0.5, which);
   }
 
-  // Already standing on the overshoot cell: that is a valid arrival, and it is reported as the one reached.
   const overshot = surface({ entity: { position: { x: 2.5, y: 62, z: 0.5 }, onGround: true, isInWater: false } });
   const result = await executeBotMovement(
     new MineflayerBot(overshot, { revision: 1 }),
@@ -458,16 +432,6 @@ test("a descent remains in flight beyond its optimistic route cost", async () =>
   assert.equal(ticks, 25);
 });
 
-// ── Digging straight down ────────────────────────────────────────────────────
-
-/**
- * Move a fake bot the way prismarine-physics would: `forward` accelerates
- * along `(-sin(yaw), -cos(yaw))` and `right` along `(cos(yaw), -sin(yaw))`.
- *
- * Centring has to work through those four controls without rotating, so a
- * double that only understands `forward` cannot tell a working approach from
- * a stalled one.
- */
 function applyHeading(position: { x: number; z: number }, held: ReadonlySet<string>, yaw: number): void {
   const ahead = (held.has("forward") ? 1 : 0) - (held.has("back") ? 1 : 0);
   const strafe = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
@@ -475,7 +439,6 @@ function applyHeading(position: { x: number; z: number }, held: ReadonlySet<stri
   position.z += (-ahead * Math.cos(yaw) - strafe * Math.sin(yaw)) * 0.1;
 }
 
-/** Controls as a set of the ones currently held, kept up to date by `setControlState`. */
 function heldControls() {
   const held = new Set<string>();
   const setControlState = (control: string, state: boolean) => {
@@ -507,8 +470,6 @@ test("a settled direct-down dig completes without a second movement", async () =
 });
 
 test("digging directly beneath the bot centres by strafing, without turning", async () => {
-  // Facing -x, so the offset toward the cell centre resolves onto the bot's
-  // own back-to-front axis rather than lining up with the world axes.
   const yaw = Math.PI / 2;
   const position = { x: 0.25, y: 63, z: 0.5 };
   const { held, setControlState } = heldControls();
@@ -533,9 +494,6 @@ test("digging directly beneath the bot centres by strafing, without turning", as
 
   assert.deepEqual(await effect.completion, { kind: "accepted" });
   assert.equal(dug, true);
-  // The whole point: a sub-block approach never derives a heading. Turning to
-  // face a point a fifth of a block away picks an arbitrary yaw, and a shaft
-  // does it once per block.
   assert.equal(looks, 0);
   assert.equal(held.size, 0);
 });
@@ -559,8 +517,6 @@ test("direct-down digging proceeds after the centring window and leaves arrival 
   assert.equal(centringTicks, 21);
   assert.equal(dug, true);
 });
-
-// ── Placing ──────────────────────────────────────────────────────────────────
 
 const placeAt = (actuator: MineflayerBot, position: Position3, support: Position3, stepId: string) =>
   actuator.startEffect(
@@ -608,7 +564,6 @@ test("placing at the bot's feet jumps before issuing the pillar placement", asyn
   assert.equal(placed, true);
   assert.equal(jumping, false);
   assert.equal(sneaking, false);
-  // The head keeps its heading and pitches straight down, as a straight-down dig does.
   assert.deepEqual(looks, [{ yaw: 2.1, pitch: -Math.PI / 2 }]);
 });
 
@@ -655,8 +610,6 @@ test("placing an adjacent stair tread first moves the bot clear of its cell", as
   assert.equal(held.size, 0);
 });
 
-// ── Handing off ──────────────────────────────────────────────────────────────
-
 test("movement steering turns toward the landing and preserves pitch", () => {
   const rotations: { yaw: number; pitch: number; force: boolean | undefined }[] = [];
   const bot = surface({
@@ -701,7 +654,6 @@ test("a vertical step-up applies no horizontal input, and a continuous walk hand
   );
 });
 
-
 test("a mob entering the scaffold cell while aiming prevents the placement packet", async () => {
   let occupied = false;
   let packets = 0;
@@ -720,11 +672,6 @@ test("a mob entering the scaffold cell while aiming prevents the placement packe
 });
 
 test("a step-up handed sideways momentum cancels it on the tread before jumping toward a lava stream", async () => {
-  // Request 205, run 17, 04:04:17.229Z, translated to y=63: the bot landed on
-  // the tread at 0.4934,63,0.6615 carrying 0.118 blocks a tick south, toward a
-  // falling lava stream in the cell at z=1, and the next step rose west. A
-  // jump removes ground friction, and the uncorrected body brushed the stream
-  // on its first airborne tick.
   const recorded = { x: 0.012719493221936773, y: -0.024424088213685025, z: 0.11810073899198414 };
   const position = { x: 0.4934031949601, y: 63, z: 0.6615179657788 };
   const velocity = { x: 0.011574738831951432, y: 0, z: 0.10747167248269794 };
@@ -733,9 +680,6 @@ test("a step-up handed sideways momentum cancels it on the tread before jumping 
   const pressed: { control: string; atZ: number }[] = [];
   let reachedZ = position.z + 0.3;
   const listeners = new Set<() => void>();
-  // Vanilla ground walking, enough for the correction: the input adds 0.1 a
-  // tick along the body's axes (normalised when two are held), the body moves,
-  // and ground friction keeps 0.546 of the speed for the next tick.
   const physicsTick = () => {
     const forward = (held.has("forward") ? 1 : 0) - (held.has("back") ? 1 : 0);
     const right = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
@@ -761,7 +705,6 @@ test("a step-up handed sideways momentum cancels it on the tread before jumping 
       queueMicrotask(() => {
         if (!listeners.has(listener)) return;
         physicsTick();
-        // The route samples the body once per physics tick, as it does live.
         current = actuator.movementSnapshot();
         listener();
       });
@@ -772,7 +715,6 @@ test("a step-up handed sideways momentum cancels it on the tread before jumping 
   });
   const actuator = new MineflayerBot(bot, { revision: 1 });
   const step = movementStep("step_up", { x: 0, y: 63, z: 0 }, { x: -1, y: 64, z: 0 }, { id: "recorded-west-step" });
-  // The handoff's sample is the recorded displacement, not a fresh zero.
   let current = { ...actuator.movementSnapshot(), velocity: recorded };
   const snapshot = () => current;
   const preparation = await actuator.prepareMovement(

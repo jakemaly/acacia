@@ -6,7 +6,6 @@ export interface BotDataIdentity {
   readonly scope: BotDataScope;
 }
 
-/** Parse storage-independent world and ownership identity without touching storage. */
 export function resolveBotDataIdentity(identity: BotDataIdentity): BotDataIdentity {
   return Object.freeze({
     worldId: requireIdentity(identity.worldId, "worldId"),

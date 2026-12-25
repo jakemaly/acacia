@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** The wait and cancel tools' contracts, and the submission fields every task accepts. */
 export const submissionMetadataSchema = z.object({
   submission_id: z.string().trim().min(1).max(200),
   wait_timeout_ms: z.number().int().min(0).max(120000).optional().describe("Optionally wait after admission until completion or this timeout. Returns the full result or pending progress. Omit for an immediate accepted handle; zero polls immediately. Timeout or caller cancellation never cancels admitted work."),

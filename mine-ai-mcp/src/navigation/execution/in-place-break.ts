@@ -1,10 +1,3 @@
-/**
- * Execute a prepared excavation from the current stance. Explicit target
- * callers own any preceding liquid sealing; ordinary collection is planned
- * through excavateGoal. Both use the same preparation as traversal.
- *
- * Arrival callbacks may call this while their navigation run is paused.
- */
 import { type MovementPolicy } from "../movements/policy.js";
 import { type BlockPosition, type WorldView, blockLabel, loadedObservation } from "../world/world.js";
 import { waterMiningStance } from "../world/water.js";
@@ -15,7 +8,6 @@ export interface BreakBlockInPlaceOptions {
   readonly movements: MovementPolicy;
   readonly position: BlockPosition;
   readonly signal?: AbortSignal;
-  /** Observe the tool of a committed dig immediately before its physical effect starts. */
   readonly onToolSelected?: (itemType: number | null) => void;
 }
 
@@ -39,8 +31,6 @@ export async function breakBlockInPlace(
     subscribe: (listener) => dependencies.world.subscribe(listener),
     blockAt(x, y, z) {
       const block = dependencies.world.blockAt(x, y, z);
-      // Water is the only admitted difference. Lava and all other policy
-      // restrictions must still be checked against the observed world.
       return block.kind === "loaded" && block.traits.liquid === "water"
         ? loadedObservation(0, [], {
             ...block.traits, liquid: null, liquidSource: false, waterlogged: false, waterloggable: false,
@@ -100,8 +90,6 @@ export async function breakBlockInPlace(
         { runId: "in-place", planId: "in-place", stepId: `break:${blockLabel(dig.position)}`, attempt: 0 },
         controller.signal,
       );
-      // The signal stops positioning, but the physical dig is owned by its
-      // effect handle. Stop both before waiting for the body to be released.
       const cancel = () => handle.cancel();
       controller.signal.addEventListener("abort", cancel, { once: true });
       if (controller.signal.aborted) cancel();

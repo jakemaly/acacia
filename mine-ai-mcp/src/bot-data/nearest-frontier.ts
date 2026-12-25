@@ -30,7 +30,6 @@ export const nearestFrontierQuery = defineSqlQuery({
   }),
 });
 
-/** Refresh the real bot status, then read its nearest boundary from the canonical navigation view. */
 export function refreshNearestFrontier(data: SqlBotData, status: BotStatusSnapshot): NearestFrontierTarget | null {
   updateBotStatus(data, status);
   const row = readSqlQuery(

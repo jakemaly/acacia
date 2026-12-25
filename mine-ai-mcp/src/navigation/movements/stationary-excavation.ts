@@ -3,7 +3,6 @@ import { stateMatcher, type PlannedStep } from "./movement.js";
 import { blockLabel } from "../world/world.js";
 import type { GeneratedMovement, PlanningState } from "./catalogue.js";
 
-/** Execute priced excavation from one supported stance without travelling away. */
 export function stationaryExcavation(
   state: PlanningState,
   excavation: Extract<Excavation, { kind: "prepared" }>,
@@ -21,8 +20,6 @@ export function stationaryExcavation(
     get step(): PlannedStep {
       return {
         id: `excavate:${blockLabel(feet)}`,
-        // A zero-distance walk uses the existing executor's interaction
-        // and settled-arrival lifecycle; it adds no travel cost.
         kind: "walk",
         from: feet,
         to: feet,

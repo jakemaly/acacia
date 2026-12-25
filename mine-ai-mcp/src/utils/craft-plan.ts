@@ -1,4 +1,6 @@
 import type { Bot } from "mineflayer";
+import { createRequire } from "node:module";
+import { mixedRecipes, mixedTags } from "./vanilla-mixed-recipes.js";
 
 export interface CraftTarget {
   readonly id: number;
@@ -22,9 +24,7 @@ export interface CraftStep {
 export interface CraftPlanEvidence {
   readonly status: "ready" | "missing_materials" | "uncraftable" | "planner_failed";
   readonly steps: CraftStep[];
-  /** Every raw leaf material the selected recipe paths require, whether carried or missing. */
   readonly requiredMaterials: CraftMaterial[];
-  /** Carried leaf materials the simulated batch reserves before any crafting begins. */
   readonly carriedMaterials: CraftMaterial[];
   readonly missingMaterials: CraftMaterial[];
   readonly requiresCraftingTable: boolean;
@@ -97,9 +97,14 @@ function recipeInputs(recipe: MineflayerRecipe): readonly { id: number; count: n
   return recipe.delta.filter((item) => item.count < 0);
 }
 
-function missingScore(state: PlanningState): readonly [number, number, number] {
-  const missingUnits = [...state.missing.values()].reduce((total, count) => total + count, 0);
-  return [missingUnits, state.missing.size, state.applications.length];
+function missingScore(state: PlanningState): readonly [number, number, number, number] {
+  let missingUnits = 0;
+  let missingUncarriedUnits = 0;
+  for (const [item, count] of state.missing) {
+    missingUnits += count;
+    if (!state.carried.has(item)) missingUncarriedUnits += count;
+  }
+  return [missingUnits, state.missing.size, state.applications.length, missingUncarriedUnits];
 }
 
 function isBetterCandidate(candidate: PlannedCandidate, current: PlannedCandidate | null): boolean {
@@ -112,7 +117,86 @@ function isBetterCandidate(candidate: PlannedCandidate, current: PlannedCandidat
   return false;
 }
 
-/** Plan one requirement against a simulated inventory and retain its selected recipe tree. */
+function mixedCandidate(
+  bot: Bot, initial: PlanningState, itemId: number, count: number,
+  ancestors: ReadonlySet<number>, sources: readonly ItemSource[], totalCount: number,
+): PlannedCandidate | null {
+  if (bot.version !== "1.21.4") return null;
+  const recipes = mixedRecipes[itemName(bot, itemId)] ?? [];
+  for (const template of recipes) {
+    const applications = Math.ceil(count / template.count);
+    const requiredTags = new Map<string, number>();
+    for (const row of template.pattern) for (const symbol of row) {
+      const ingredient = template.key[symbol];
+      if (ingredient?.startsWith("#")) requiredTags.set(ingredient, (requiredTags.get(ingredient) ?? 0) + 1);
+    }
+    const choices = new Map([...requiredTags.keys()].map(tag => [tag,
+      (mixedTags[tag.slice(1)] ?? []).flatMap(name => {
+        const id = bot.registry.itemsByName[name]?.id;
+        return id === undefined ? [] : [id];
+      }),
+    ]));
+    if ([...requiredTags].some(([tag, perCraft]) =>
+      (choices.get(tag) ?? []).reduce((sum, id) => sum + (initial.available.get(id) ?? 0), 0) < perCraft * applications)) continue;
+    const budget = new Map(initial.available);
+    const shapes: (number | null)[][][] = [];
+    let valid = true;
+    for (let app = 0; app < applications && valid; app++) {
+      const shape: (number | null)[][] = [];
+      for (const row of template.pattern) {
+        const cells: (number | null)[] = [];
+        for (const symbol of row) {
+          if (symbol === " ") { cells.push(null); continue; }
+          const key = template.key[symbol];
+          if (!key) { valid = false; break; }
+          if (key.startsWith("#")) {
+            const chosen = choices.get(key)?.find(id => (budget.get(id) ?? 0) > 0);
+            if (chosen === undefined) { valid = false; break; }
+            budget.set(chosen, (budget.get(chosen) ?? 0) - 1);
+            cells.push(chosen);
+          } else {
+            const id = bot.registry.itemsByName[key]?.id;
+            if (id === undefined) { valid = false; break; }
+            cells.push(id);
+          }
+        }
+        if (!valid) break;
+        shape.push(cells);
+      }
+      if (valid) shapes.push(shape);
+    }
+    if (!valid) continue;
+    let state = copyState(initial);
+    const ingredients: PlannedItem[] = [];
+    const loadRecipe = createRequire(import.meta.url)("prismarine-recipe") as (registry: Bot["registry"]) => {
+      Recipe: new (raw: unknown) => MineflayerRecipe;
+    };
+    const Recipe = loadRecipe(bot.registry).Recipe;
+    for (const shape of shapes) {
+      const recipe = new Recipe({ inShape: shape, result: { id: itemId, count: template.count } });
+      for (const ingredient of recipeInputs(recipe)) {
+        const planned = planNeededItem(bot, state, ingredient.id, -ingredient.count, ancestors, true);
+        if (!planned || [...planned.state.missing].some(([id, n]) => n > (initial.missing.get(id) ?? 0))) {
+          valid = false;
+          break;
+        }
+        state = planned.state;
+        ingredients.push(planned.item);
+      }
+      if (!valid) break;
+      state.applications.push({ recipe, applications: 1 });
+    }
+    if (!valid) continue;
+    const surplus = applications * template.count - count;
+    if (surplus > 0) {
+      addCount(state.available, itemId, surplus);
+      addCount(state.craftedSurplus, itemId, surplus);
+    }
+    return { state, item: { id: itemId, count: totalCount, sources: [...sources, { kind: "recipe", ingredients }] } };
+  }
+  return null;
+}
+
 function planNeededItem(
   bot: Bot,
   initial: PlanningState,
@@ -195,6 +279,10 @@ function planNeededItem(
     if (isBetterCandidate(candidate, best)) best = candidate;
   }
 
+  if (best && [...best.state.missing].some(([id, n]) => n > (state.missing.get(id) ?? 0))) {
+    const mixed = mixedCandidate(bot, state, itemId, remaining, nextAncestors, sources, count);
+    if (mixed && isBetterCandidate(mixed, best)) best = mixed;
+  }
   return best;
 }
 
@@ -260,14 +348,12 @@ function evidence(
   };
 }
 
-/**
- * Plan an all-or-nothing crafting batch without mutating the bot.
- * Earlier targets reserve their requested output while intermediate surplus
- * remains available to later targets.
- */
 export function planCraftingFromInventory(bot: Bot, targets: readonly CraftTarget[]): CraftPreparation {
+  const targetIds = new Set(targets.map(({ id }) => id));
   const available = new Map<number, number>();
-  for (const item of bot.inventory.items()) addCount(available, item.type, item.count);
+  for (const item of bot.inventory.items()) {
+    if (!targetIds.has(item.type)) addCount(available, item.type, item.count);
+  }
   let state: PlanningState = {
     available,
     craftedSurplus: new Map(),

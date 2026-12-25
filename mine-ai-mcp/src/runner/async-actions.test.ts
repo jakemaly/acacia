@@ -191,6 +191,11 @@ test("retained storage recovers unread results and interrupts unfinished work wi
   const service = new AsyncActions(f.runner, f.runner.run, store);
   const accepted = service.submit(f.action, {}, { submission_id: "durable" }, 1);
   assert.equal(accepted.state, "accepted"); if (accepted.state !== "accepted") return;
+  await pause(0);
+  const checkpoint = service.status().active;
+  const stored = store.load()[0];
+  assert.ok(checkpoint && stored);
+  store.write([{ ...stored, checkpoint }]);
   const recovered = new AsyncActions(new ActionRunner(), f.runner.run, store);
   assert.equal(recovered.status().awaitingResult?.actionId, accepted.actionId);
   const result = await recovered.wait(accepted.actionId, 0);
@@ -198,6 +203,8 @@ test("retained storage recovers unread results and interrupts unfinished work wi
   if (result.state === "settled") {
     assert.equal(result.output.result.status, "failed");
     assert.match("error" in result.output.result ? result.output.result.error : "", /RUNTIME_INTERRUPTED/);
+    assert.equal(result.output.request?.state.kind, "returned");
+    assert.deepEqual(result.output.request?.evidence?.checkpoint, { gained: 1 });
     assert.equal(recovered.status().awaitingResult, null);
   }
   f.finish();

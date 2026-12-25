@@ -17,7 +17,6 @@ import { botFixture } from "../test-support/bot.js";
 import { fakeCombat } from "../test-support/hunt-mob.js";
 import { createMinecraftRuntime } from "./minecraft-runtime.js";
 
-/** Runtime options for a store that lives only as long as the test. */
 function temporaryStorage(worldId: string, botId = "runtime-bot") {
   return { storage: { kind: "temporary" as const }, identity: { worldId, scope: { kind: "bot" as const, botId } } };
 }
@@ -28,8 +27,6 @@ function runtimeBot(controlStates: boolean[] = [], rejectedListener?: string): B
     {
       _client: new EventEmitter(),
       getControlState: () => false,
-      // Nothing loaded, and a registry with only what the runtime's observers
-      // read, so no reflex acts on the world and the knowledge tables stay small.
       blockAt: () => null,
       setControlState: (control: string, state: boolean) => {
         if (control === "jump") controlStates.push(state);
@@ -177,7 +174,6 @@ test("Mineflayer end captures the foreground request and still fails a nonsettli
       requestId,
     );
     await entered.promise;
-    // An information call can overlap the foreground request without owning its incident.
     const informationId = runtime.recordActionRequest({
       actionName: query.name,
       rationale: "Observe during work",
@@ -190,14 +186,16 @@ test("Mineflayer end captures the foreground request and still fails a nonsettli
     bot.emit("end", "socketClosed");
     const output = await pending;
     assert.equal(output.result.status, "failed");
-    assert.match(output.result.error ?? "", /MINECRAFT_DISCONNECTED.*socketClosed/);
+    assert.equal(output.result.error, "[MINECRAFT_DISCONNECTED] Minecraft connection ended.");
     await runtime.flushIncidents();
     const incidents = runtime.readRequestIncidents(requestId);
     assert.equal(incidents[0]?.requestId, requestId);
     assert.equal(incidents[0]?.trigger, "disconnect");
     assert.equal(incidents[0]?.artifact.kind, "written");
     if (incidents[0]?.artifact.kind === "written") {
-      assert.match(await readFile(incidents[0].artifact.path, "utf8"), /"kind":"physics"/);
+      const raw = await readFile(incidents[0].artifact.path, "utf8");
+      assert.match(raw, /"kind":"physics"/);
+      assert.match(raw, /socketClosed/);
     }
     assert.equal(runtime.status().busy, false);
     assert.equal((await runtime.run(query, { sql: "SELECT 1" })).result.status, "failed");
@@ -271,18 +269,14 @@ test("the Minecraft runtime owns frontier attachment and its action catalog", as
     createCombatController: () => fakeCombat,
   });
 
-  // Which observers attach is each observer's own business; the runtime's is
-  // that they attach here and that close detaches every one (below).
   const attached = ["chunkColumnLoad", "chunkColumnUnload", "blockUpdate", "physicsTick", "death"] as const;
   for (const eventName of attached) assert.ok(bot.listenerCount(eventName) > 0, eventName);
-  // The catalog is published whole: every action has a distinct name and its schemas.
   const names = runtime.actions.map((action) => action.name);
   assert.equal(new Set(names).size, names.length, "action names are distinct");
   for (const action of runtime.actions) {
     assert.ok(action.inputSchema && action.outputSchema, `${action.name} publishes its schemas`);
   }
   assert.ok(names.includes("query_bot_data") && names.includes("send_message"));
-  // Incident counters are the recorder's to prove.
   const { survivalPolicy, survival, incidents: _incidents, ...runtimeStatus } = runtime.status();
   assert.deepEqual(survivalPolicy.overrides, []);
   assert.deepEqual(survival.policy, survivalPolicy);
@@ -300,7 +294,6 @@ test("the Minecraft runtime owns frontier attachment and its action catalog", as
   );
   assert.deepEqual(runtime.notificationSummary(), { unreadCount: 0 });
 
-  // Every query an action declares is published under an action the catalog holds.
   const queryAction = runtime.actions.find((action) => action.name === "query_bot_data");
   assert.ok(queryAction);
   const catalog = await runtime.run(queryAction, {
@@ -386,8 +379,6 @@ test("death cancels the foreground action, records one event, and permits work a
   const events = await runtime.run(readEventsAction, {});
   const eventPage = readRecentEventsResultSchema.parse(events.result);
   assert.equal(eventPage.status, "succeeded");
-  // The event's content is the player-event observer's to prove; here, only
-  // that the runtime wired it to this bot's store.
   assert.equal(eventPage.events.filter((event) => event.type === "player_death").length, 1);
 
   bot.chat = (message) => bot.emit("chat", bot.username, message, null, {} as never, null);
@@ -422,6 +413,21 @@ test("slows item use as vanilla does only when asked, and restores the bot's phy
     assert.equal(bot.physics.itemUseSlowdown, vanillaItemUseMovement === true, String(vanillaItemUseMovement));
     await runtime.close();
     assert.equal(bot.physics.itemUseSlowdown, false, "the bot outlives its runtime and keeps its own setting");
+  }
+});
+
+test("each connected runtime installs and releases normalized native dig timing", async () => {
+  for (let connection = 0; connection < 2; connection++) {
+    const bot = runtimeBot();
+    const native = () => 123;
+    bot.digTime = native;
+    const runtime = await createMinecraftRuntime(bot, {
+      botData: temporaryStorage(`dig-time-connection-${connection}`),
+      createCombatController: () => fakeCombat,
+    });
+    assert.notEqual(bot.digTime, native);
+    await runtime.close();
+    assert.equal(bot.digTime, native);
   }
 });
 

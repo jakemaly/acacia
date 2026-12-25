@@ -8,7 +8,6 @@ import { huntDropSightingSchema } from "./contract.js";
 
 function fixture() {
   const blocks = new Map<string, { name: string }>();
-  // Only the cells a test names are loaded; the rest read as unknown, not air.
   const bot = botFixture({ blocks: (position: Vec3) => (blocks.get(position.floored().toString()) ?? null) as never });
   const lifetime = new AbortController();
   const item = (id: number, stack: { name: string; count: number } | null) => {
@@ -58,7 +57,6 @@ test("records a drop moving from air into lava without claiming destruction or p
   assert.deepEqual(read()[0]!.blocks, { atPosition: "air", belowPosition: "lava" });
   drop.entity.position.y = 44.56;
   f.bot.emit("entityMoved", drop.entity);
-  // Removal may arrive without readable item metadata; retain the last movement observation.
   drop.state.stack = null;
   f.bot.emit("entityGone", drop.entity);
   delete f.bot.entities[7];

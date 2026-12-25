@@ -6,7 +6,6 @@ import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 import { type CombatLoadout } from "../../weapons/equipment.js";
 
-/** One ranged attack turn, including the observed limits that require repositioning. */
 export async function runRangedTurn(
   scene: FightScene,
   weapons: FightWeapons,
@@ -26,9 +25,6 @@ export async function runRangedTurn(
   }
   if (shot === "obstructed") {
     if (scene.movement === "hold") {
-      // The caller chose this position and owns any screen blocking
-      // it. Return that observed limit so it can change the position;
-      // waiting here forever prevents that caller from acting.
       return {
         ...scene.result("unreachable"),
         observation: "Bow trajectory is obstructed from the held position.",

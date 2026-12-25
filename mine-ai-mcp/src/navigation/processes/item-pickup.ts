@@ -8,21 +8,16 @@ import { withinItemPickupReach } from "../world/item-geometry.js";
 import { hasInventorySpaceFor } from "../../world/inventory-capacity.js";
 import { droppedItemName } from "../../world/dropped-items.js";
 
-/** How long inventory settlement gets when an observed item entity is already gone. */
 const ITEM_GONE_SETTLE_MS = 1_500;
-/** How long to keep waiting after Pathfinder reaches a pickup stance. */
 const PICKUP_SETTLE_MS = 900;
 
 export interface ObservedItemPickupOptions {
   readonly entityId: number;
-  /** Bound navigation for the bot being driven. */
   readonly navigate: Navigate;
   readonly movements: MovementPolicy;
   readonly hasArrived: () => boolean;
   readonly signal?: AbortSignal;
-  /** Optional caller-owned patience for a route with a concrete local bound. */
   readonly timeoutMs?: number;
-  /** How long inventory settlement gets once the item is gone, and after reaching a pickup stance. */
   readonly settleMs?: { readonly itemGone?: number; readonly pickup?: number };
 }
 
@@ -32,7 +27,6 @@ export type ObservedItemPickupResult =
   | { readonly kind: "item_gone" }
   | { readonly kind: "not_collected"; readonly route: NavigationResult };
 
-/** Follow one observed item until inventory proves pickup or the attempt settles. */
 export async function pickupObservedItem(
   bot: Bot,
   options: ObservedItemPickupOptions,
@@ -72,16 +66,12 @@ export async function pickupObservedItem(
         const settlement = await pickup.settle(pickupMs);
         if (signal.aborted || settlement.kind === "signalled" || options.hasArrived()) return { kind: "completed" };
         const current = bot.entities[options.entityId];
-        // A newly dropped item can roll out of reach before its pickup delay
-        // expires. Keep the terrain-aware route alive to follow that movement.
         if (current && !withinItemPickupReach(bot.entity.position, current)) return { kind: "continue" };
         return { kind: "completed" };
       },
       timeoutMs: options.timeoutMs,
       signal: options.signal,
       stopSignal: routeAbort.signal,
-      // A dropped item can move or despawn while search is running. Keep route
-      // planning responsive while the live goal follows it.
       searchLimits: { primaryTimeoutMs: 100 },
     });
     const finished = await Promise.race([

@@ -1,6 +1,5 @@
 import { bucketDropTotals } from "../../navigation/mineflayer/water-landing.js";
 import { navigateCheckpointSchema } from "../checkpoint-schemas.js";
-/** Navigate once, then report the position the world actually yielded. */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import {
@@ -33,11 +32,6 @@ import {
   type NavigateResult,
 } from "./contract.js";
 
-/**
- * The movement policy and route engine a navigate request runs on. Production
- * passes the defaults; the Mine Labs pathfinder scenarios pass a narrowed
- * policy or tighter search limits to qualify one behaviour in a small fixture.
- */
 export interface NavigateDependencies {
   readonly createMovements: typeof createMovements;
   readonly navigate: Navigate;
@@ -51,7 +45,6 @@ function position(value: Position3): Position3 {
   return { x: value.x, y: value.y, z: value.z };
 }
 
-/** How far below a target to look for ground when refusing it, so the refusal can name the height instead. */
 const GROUND_SEARCH_DEPTH = 64;
 
 function passable(bot: Bot, cell: Vec3): boolean {
@@ -64,16 +57,10 @@ function supported(bot: Bot, feet: Vec3): boolean {
   return block !== null && isSafeSupport(observeMineflayerBlock(block));
 }
 
-/** Feet and head clear, and something solid to stand on. Unloaded cells are not standable. */
-function standable(bot: Bot, feet: Vec3): boolean {
+export function observedStandingCell(bot: Bot, feet: Vec3): boolean {
   return passable(bot, feet) && passable(bot, feet.offset(0, 1, 0)) && supported(bot, feet);
 }
 
-/**
- * Reject unsupported mid-air destinations unless building was requested.
- * Existing footing is enough: movement policy owns whether feet and head
- * cells can be excavated. Unloaded targets must be judged during the route.
- */
 function targetSupported(bot: Bot, target: { x: number; y: number; z: number }, range: number): boolean {
   const centre = new Vec3(target.x, target.y, target.z);
   if (bot.blockAt(centre) === null) return true;
@@ -89,16 +76,13 @@ function targetSupported(bot: Bot, target: { x: number; y: number; z: number }, 
   return false;
 }
 
-/** How far around a watery target the existing shore search looks. */
 const SHORE_SEARCH_RADIUS = 8;
 
 type SurfaceObservation =
   | { readonly kind: "surface"; readonly y: number; readonly name: string; readonly solid: boolean }
   | { readonly kind: "ambiguous"; readonly observation: string };
 
-/** Omitted height may resolve only an unambiguous outdoor column, never choose among floors. */
 function surfaceAt(bot: Bot, x: number, z: number): SurfaceObservation | null {
-  // The game plugin supplies these dimension bounds; Mineflayer's type omits them.
   const dimension = bot.game as typeof bot.game & { minY: number; height: number };
   const bottom = dimension.minY;
   const top = bottom + dimension.height - 1;
@@ -109,7 +93,7 @@ function surfaceAt(bot: Bot, x: number, z: number): SurfaceObservation | null {
     if (!block) return null;
     if (block.boundingBox !== "block" && block.name !== "water" && block.name !== "lava") continue;
     highest ??= { kind: "surface", y, name: block.name, solid: block.boundingBox === "block" };
-    if (y + 2 <= top && standable(bot, new Vec3(x, y + 1, z))) floors.push(y + 1);
+    if (y + 2 <= top && observedStandingCell(bot, new Vec3(x, y + 1, z))) floors.push(y + 1);
   }
   if (highest && (highest.name.endsWith("_leaves") || highest.name === "bedrock" || floors.length > 1)) {
     return {
@@ -120,12 +104,6 @@ function surfaceAt(bot: Bot, x: number, z: number): SurfaceObservation | null {
   return highest;
 }
 
-/**
- * Where a ground target on water is really going: the nearest column within
- * a few blocks whose surface is solid ground the bot can stand on. Both
- * bucket deaths in the playthroughs began with a walk to "the water at x,z",
- * which the ground goal resolved to the lake bed.
- */
 function shoreNear(bot: Bot, target: { x: number; z: number }): { x: number; z: number } | null {
   const surface = surfaceAt(bot, target.x, target.z);
   if (!surface || surface.kind === "ambiguous" || surface.solid) return target;
@@ -136,7 +114,7 @@ function shoreNear(bot: Bot, target: { x: number; z: number }): { x: number; z: 
         const x = target.x + dx;
         const z = target.z + dz;
         const candidate = surfaceAt(bot, x, z);
-        if (candidate?.kind === "surface" && candidate.solid && standable(bot, new Vec3(x, candidate.y + 1, z)))
+        if (candidate?.kind === "surface" && candidate.solid && observedStandingCell(bot, new Vec3(x, candidate.y + 1, z)))
           return { x, z };
       }
     }
@@ -144,10 +122,9 @@ function shoreNear(bot: Bot, target: { x: number; z: number }): { x: number; z: 
   return null;
 }
 
-/** The highest standable feet cell at or below the target in its column, if one is loaded. */
 function groundBelow(bot: Bot, target: { x: number; y: number; z: number }): number | null {
   for (let y = target.y; y >= target.y - GROUND_SEARCH_DEPTH; y -= 1) {
-    if (standable(bot, new Vec3(target.x, y, target.z))) return y;
+    if (observedStandingCell(bot, new Vec3(target.x, y, target.z))) return y;
   }
   return null;
 }
@@ -171,9 +148,6 @@ function navigationEvidence(
   bucketBefore: ReturnType<typeof bucketDropTotals>,
 ): NavigationEvidence {
   const target = { x: request.x, y: request.y, z: request.z };
-  // GoalNear settles integral path nodes rather than the entity's fractional
-  // centre, so the postcondition measures that same node. An unresolved
-  // surface has only a horizontal distance and can never report success.
   const endBlock = asVec3(navigationFeet(bot.entity.position, bot.entity.onGround));
   const remainingDistance =
     bot.game.dimension !== startDimension
@@ -200,7 +174,6 @@ function navigationEvidence(
   };
 }
 
-/** Execute one standard Pathfinder route without imposing an arbitrary distance timeout. */
 export async function navigate(
   bot: Bot,
   request: NavigateRequest,
@@ -259,7 +232,8 @@ function beginNavigate(
     const cell = asVec3(destination);
     const block = bot.blockAt(cell);
     return block?.name === "end_portal" || block?.name === "nether_portal"
-      ? `[NAVIGATION_PORTAL_INTENT_REQUIRED] Use ${block.name === "end_portal" ? "enter_end_portal" : "enter_nether_portal"} to enter this active portal.`
+      ? `[NAVIGATION_PORTAL_INTENT_REQUIRED] The requested destination (${cell.x}, ${cell.y}, ${cell.z}) is an active ${block.name}. ` +
+        `Choose a non-portal destination to travel nearby, or use ${block.name === "end_portal" ? "enter_end_portal" : "enter_nether_portal"} to enter it.`
       : null;
   };
   return async (context: ActionContext): Promise<NavigateResult> => {
@@ -294,9 +268,6 @@ function beginNavigate(
     }
     let route: NavigationResult;
 
-    // Keep an unloaded surface unresolved while approaching its column. Once
-    // observed, freeze the actual destination, including height, for both search
-    // and the final receipt. Horizontal proximity alone never completes it.
     const evidenceRequest = () => (destination ? { ...request, ...destination } : request);
     const goal: Goal = {
       resolve(observation) {
@@ -311,7 +282,7 @@ function beginNavigate(
           if (!shore)
             return { kind: "invalid", observation: navigateOutcomes.targetOnWater(request, SHORE_SEARCH_RADIUS) };
           const ground = surfaceAt(bot, shore.x, shore.z);
-          if (!ground || ground.kind === "ambiguous" || !standable(bot, new Vec3(shore.x, ground.y + 1, shore.z))) {
+          if (!ground || ground.kind === "ambiguous" || !observedStandingCell(bot, new Vec3(shore.x, ground.y + 1, shore.z))) {
             return { kind: "invalid", observation: "No standable surface was observed in the destination column." };
           }
           destination = { x: shore.x, y: ground.y + 1, z: shore.z };
@@ -339,8 +310,6 @@ function beginNavigate(
       }
     } catch (cause) {
       elapsedMs += Date.now() - startedAt;
-      // Navigation settles its controls and can report an unrestored doorway.
-      // Preserve that evidence when propagating the action's cancellation.
       if (context.signal?.aborted) throw cause;
       return {
         status: "failed",

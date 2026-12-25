@@ -3,11 +3,6 @@ import test from "node:test";
 import { botFixture } from "../../test-support/bot.js";
 import { carriedCount, INVENTORY_SETTLE_MS, settleInventoryCount } from "./inventory-count.js";
 
-/**
- * A bot whose inventory announces a slot change the way Mineflayer's does, so
- * a test can put the announcement where the server puts it: after the promise
- * the action awaited has already resolved.
- */
 function inventoryBot(itemName: string, count: number) {
   const items = [{ name: itemName, count }];
   const bot = botFixture({ items });
@@ -18,11 +13,6 @@ function inventoryBot(itemName: string, count: number) {
   return { bot, setCount };
 }
 
-/**
- * Two server ticks, in the wall-clock terms the settle deadline is written in.
- * Tests that wait on the deadline mock `setTimeout` and tick past it, so the
- * order of update and deadline is exact and nothing sleeps.
- */
 const TWO_TICKS_MS = 100;
 
 test("counts every stack of the named item and nothing else", () => {

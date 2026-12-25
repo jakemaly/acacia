@@ -42,13 +42,9 @@ const RECIPES = [
   recipe("crafting_table", 1, { oak_planks: 4 }),
   recipe("stone_pickaxe", 1, { cobblestone: 3, stick: 2 }, true),
   recipe("stone_axe", 1, { cobblestone: 3, stick: 2 }, true),
+  recipe("shield", 1, { oak_planks: 6, iron_ingot: 1 }, true),
 ];
 
-/**
- * A `botFixture` carrying `carried`, with a recipe table and a `craft` that
- * applies a recipe's delta to what it carries. `counts` is the live tally by
- * item id; the carried stacks are rebuilt from it after every craft.
- */
 export function craftingBot(carried: Readonly<Record<string, number>>, tableAvailable = false) {
   const counts = new Map(
     Object.entries(carried).map(([name, count]) => {
@@ -58,7 +54,6 @@ export function craftingBot(carried: Readonly<Record<string, number>>, tableAvai
     }),
   );
   const stacks: FakeStack[] = [];
-  // Real stacks, split at the item's stack size, as the inventory window holds them.
   const restack = () =>
     stacks.splice(
       0,

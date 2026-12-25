@@ -10,7 +10,6 @@ const registry = minecraftData("1.21.4");
 const STONE = registry.blocksByName.stone.defaultState;
 const DIRT = registry.blocksByName.dirt.defaultState;
 
-/** A bot double holding one chunk column whose cells are read from a map; counts column reads. */
 function columnBot(cells: Map<string, number>) {
   const emitter = new EventEmitter();
   let cellReads = 0;
@@ -33,7 +32,6 @@ function block(stateId: number, position: Vec3) {
   return { stateId, position } as unknown as NonNullable<ReturnType<Bot["blockAt"]>>;
 }
 
-/** One Prismarine block as its own accessors report it, with everything unnamed left plain. */
 function prismarineBlock(fields: Record<string, unknown>) {
   return {
     shapes: [],
@@ -91,7 +89,6 @@ test("a block update rewrites its stored cell and publishes the change; a column
   assert.equal(world.revision, 1);
   assert.equal(cellReads(), 1, "an update carries its own state; the column is not read again");
 
-  // A reload replaces the section wholesale, so the next read goes back to it.
   cells.set("4,63,2", STONE);
   emitter.emit("chunkColumnLoad", new Vec3(0, 0, 0));
   const reloaded = world.blockAt(4, 63, 2);
@@ -103,15 +100,11 @@ test("a block update rewrites its stored cell and publishes the change; a column
 });
 
 test("block traits are read from Prismarine's own property strings", () => {
-  // Prismarine reports the water level as a string, so a numeric comparison
-  // would never recognise a source block.
   const water = observeMineflayerBlock(
     prismarineBlock({ stateId: 86, name: "water", getProperties: () => ({ level: "0" }) }),
   );
   assert.equal(water.traits.liquidSource, true);
 
-  // Both halves of a door resolve to one activation group, so opening either
-  // names the same passage.
   const upper = observeMineflayerBlock(
     prismarineBlock({
       stateId: 1,

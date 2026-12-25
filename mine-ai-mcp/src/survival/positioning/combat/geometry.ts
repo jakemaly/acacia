@@ -10,7 +10,6 @@ export interface CombatPositionPlan {
   readonly protected: Vec3;
   readonly fighting: Vec3;
   readonly corner: Vec3;
-  /** Initially the fighting cell; later peeks can move one step beyond this preserved opening. */
   readonly entrance: Vec3;
   readonly placements: readonly Vec3[];
 }
@@ -27,14 +26,13 @@ export function standingCell(world: WorldView, cell: Vec3): boolean {
   );
 }
 
-function positionRays(world: WorldView, added: ReadonlySet<string>) {
+function positionRays(world: Pick<WorldView, "blockAt">, added: ReadonlySet<string>) {
   return worldViewRaycaster((x, y, z) =>
     added.has(new Vec3(x, y, z).toString()) ? CUBE : obstaclesOf(world.blockAt(x, y, z)),
   );
 }
 
-/** Unlike protection, a usable opening needs positive evidence all the way to its target. */
-export function clearPlannedRay(world: WorldView, placements: readonly Vec3[], from: Vec3, to: Vec3): boolean {
+export function clearPlannedRay(world: Pick<WorldView, "blockAt">, placements: readonly Vec3[], from: Vec3, to: Vec3): boolean {
   return clearCombatRay(positionRays(world, new Set(placements.map((cell) => cell.toString()))), from, to);
 }
 
@@ -46,8 +44,6 @@ export function positionWorld(world: WorldView, placements: readonly Vec3[] = []
       const hit = rays.raycast(from, direction, range);
       if (!hit) return null;
       const cell = "position" in hit ? hit.position : hit;
-      // Search stops at unknown terrain. Protection needs positive evidence of
-      // a wall, so an unloaded obstruction instead counts as possible exposure.
       return added.has(new Vec3(cell.x, cell.y, cell.z).toString()) ||
         world.blockAt(cell.x, cell.y, cell.z).kind === "loaded"
         ? hit

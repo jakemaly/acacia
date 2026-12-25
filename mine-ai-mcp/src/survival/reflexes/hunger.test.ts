@@ -7,7 +7,9 @@ import { ActionRunner } from "../../runner/action-runner.js";
 import { ReflexDriver } from "../control/driver.js";
 import { SurvivalPolicyState } from "../state/survival-policy.js";
 import { botFixture } from "../../test-support/bot.js";
+import { Vec3 } from "vec3";
 import { attachHungerReflex } from "./hunger.js";
+import { isBurning } from "../perception/body.js";
 
 test("wounded hunger becomes eligible between fights without taking an active combat controller's body", async () => {
   let foodReads = 0;
@@ -15,6 +17,8 @@ test("wounded hunger becomes eligible between fights without taking an active co
   const bot = Object.assign(new EventEmitter(), {
     health: 14,
     food: 17,
+    entity: { position: new Vec3(0, 64, 0) },
+    blockAt: () => null,
     inventory: {
       items: () => {
         foodReads += 1;
@@ -46,6 +50,7 @@ test("wounded hunger becomes eligible between fights without taking an active co
         rawFoodRule: null,
         bodyBusy: false,
         combatActive: true,
+        inFireOrLava: false,
       },
       "an occupied body does not erase observed hunger",
     );
@@ -77,15 +82,12 @@ test("wounded hunger becomes eligible between fights without taking an active co
   assert.equal(bot.listenerCount("physicsTick"), 0);
 });
 
-/**
- * A hunt for cows ended with the reflex eating every raw beef the moment it
- * dropped, so there was never anything to cook. At ordinary hunger the
- * reflex now stands down and says which policy floor would release the meat.
- */
 test("a hunt's raw drops stand the reflex down with the policy's reason until an emergency", async () => {
   const bot = Object.assign(new EventEmitter(), {
     health: 20,
     food: 12,
+    entity: { position: new Vec3(0, 64, 0) },
+    blockAt: () => null,
     registry: minecraftData("1.21.4"),
     inventory: { items: () => [{ name: "beef", count: 3 }] },
   }) as unknown as Bot;
@@ -97,8 +99,28 @@ test("a hunt's raw drops stand the reflex down with the policy's reason until an
     assert.equal((snapshot?.danger as { withheldRaw?: string } | null)?.withheldRaw, "beef");
     const decision = snapshot?.decision as { kind: string; candidates?: { excluded: { premise: string } }[] } | null;
     assert.equal(decision?.kind, "stand_down");
-    // The reason is policy/food.ts's sentence; this reflex only has to pass it on.
     assert.match(decision?.candidates?.[0]?.excluded.premise ?? "", /raw_food policy/);
+  } finally {
+    await reflex[Symbol.asyncDispose]();
+    await driver[Symbol.asyncDispose]();
+  }
+});
+
+test("active fire contact defers eating, while residual burning on dry ground does not", async () => {
+  const bot = botFixture({ blocks: { "0,64,0": "fire" } }, { health: 8, food: 10 });
+  bot.entity.metadata = [];
+  const flagsIndex = bot.registry.entitiesByName.player?.metadataKeys?.indexOf("shared_flags") ?? -1;
+  Reflect.set(bot.entity.metadata, flagsIndex, 1);
+  assert.ok(isBurning(bot));
+  const driver = new ReflexDriver(bot, new ActionRunner());
+  const reflex = attachHungerReflex(bot, driver, { activeEngagement: () => null }, new SurvivalPolicyState(bot));
+  const tick = () => { for (let count = 0; count < 20; count++) bot.emit("physicsTick"); };
+  try {
+    tick();
+    assert.match(JSON.stringify(driver.snapshot()[0]?.decision), /still in fire or lava/);
+    bot.entity.position.x = 2.5;
+    tick();
+    assert.match(JSON.stringify(driver.snapshot()[0]?.decision), /missing_equipment/);
   } finally {
     await reflex[Symbol.asyncDispose]();
     await driver[Symbol.asyncDispose]();
@@ -133,9 +155,6 @@ test("revoking raw food releases the active bite without waiting for its native 
       changes: { food: { raw: { allow: "never" } } }, lifetime: { kind: "session" }, reason: "keep meat" });
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(deactivations, 1);
-    // The released hand is what the edit waits on. Mineflayer leaves consume
-    // pending until its own timeout, and that bookkeeping must not hold the
-    // policy in settlement.
     await edit;
     assert.equal(policy.settling, false, "settled without the native consume releasing");
     finish();

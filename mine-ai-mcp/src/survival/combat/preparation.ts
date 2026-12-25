@@ -23,8 +23,6 @@ export function combatResourceRefusal(
   if (target.name !== "enderman" && target.name !== "blaze") return null;
   const position = new CombatPosition(bot, navigation, target, new Set(), perception, () => policy, answered);
   if (target.name === "blaze") {
-    // The selected blaze will be exposed by the approach even if it is hidden
-    // now. Other shooters count when their current firing line is exposed.
     const rays = positionWorld(navigation.world);
     const shooters = [
       positionThreat(bot, target),
@@ -38,12 +36,8 @@ export function combatResourceRefusal(
     const shield = selectMeleeLoadout(permittedCombatItems(combatItemsForTarget(bot, target), policy)).shield;
     if (shieldAnswersThreats(bot, shield, shooters)) return null;
     const planned = position.planCover();
-    // Missing material is an admission failure. Local geometry belongs to
-    // the physical cover approach, which can reach another supported site.
     return planned.kind === "materials_missing" ? planned.reason : null;
   }
-  // A deliberate melee hit can provoke the selected quarry from existing
-  // protection even when the roof blocks a ray to its eyes.
   if (position.hasHeightProtection() && canMeleeTarget(bot, target)) return null;
   const planned = position.planRoof({
     kind: "provoke",

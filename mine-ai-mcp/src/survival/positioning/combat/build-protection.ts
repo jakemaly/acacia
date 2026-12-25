@@ -11,7 +11,6 @@ export type ProtectionBuild =
   | { readonly kind: "built"; readonly placed: readonly Vec3[] }
   | { readonly kind: "blocked"; readonly placed: readonly Vec3[]; readonly reason: string };
 
-/** A wall must fill its cell. A fence's bounding-box label is not a closed wall. */
 export function fullProtectionBlock(block: ReturnType<Bot["blockAt"]>): boolean {
   return (
     block?.shapes?.some(([x, y, z, xx, yy, zz]) => x === 0 && y === 0 && z === 0 && xx === 1 && yy >= 1 && zz === 1) ??
@@ -19,12 +18,6 @@ export function fullProtectionBlock(block: ReturnType<Bot["blockAt"]>): boolean 
   );
 }
 
-/**
- * One construction transaction for every protective shape. Its caller owns
- * the body and decides whether changed contact or footing permits another cell.
- * Each observed placement supplies the next support; no optimistic packet batch
- * can claim a finished wall while the server has rejected an intermediate cell.
- */
 export async function buildProtection(
   bot: Bot,
   cells: readonly Vec3[],
@@ -32,10 +25,8 @@ export async function buildProtection(
     readonly signal: AbortSignal;
     readonly mayContinue: () => string | null;
     readonly terrain: Readonly<CombatPolicy["terrain"]>;
-    /** Some hazards destroy ordinary walls; selection and existing cover must agree. */
     readonly blockNames?: readonly string[];
-    /** A shelter may replace a partial stair when it can do so quickly and safely. */
-    readonly clearStairs?: boolean;
+    readonly clearPartialWalls?: boolean;
   },
 ): Promise<ProtectionBuild> {
   const { signal, mayContinue, terrain } = options;
@@ -67,12 +58,10 @@ export async function buildProtection(
     const changedAfterClearing = mayContinue();
     if (changedAfterClearing) return blocked(changedAfterClearing);
     let current = bot.blockAt(cell);
-    if (options.clearStairs && terrain.dig && current?.name.endsWith("_stairs") && !protects(current)) {
+    if (options.clearPartialWalls && terrain.dig && current && /_(stairs|fence)$/.test(current.name) && !protects(current)) {
       const adjacent = [cell.offset(0, 1, 0), cell.offset(1, 0, 0), cell.offset(-1, 0, 0),
         cell.offset(0, 0, 1), cell.offset(0, 0, -1)].map((position) => bot.blockAt(position));
       const tool = selectHarvestTool(bot, current);
-      // A partial wall must be replaced, but opening an aquifer or spending
-      // seconds digging under fire is worse than reporting the failed shelter.
       if (tool && bot.canDigBlock(current) && !current.getProperties().waterlogged &&
         adjacent.every((block) => block && block.name !== "water" && block.name !== "lava" && !block.getProperties().waterlogged) &&
         dryGroundedDigTime(bot, current, tool) <= 1500) {
@@ -86,7 +75,7 @@ export async function buildProtection(
           await bot.dig(current, true);
         } catch (cause) {
           signal.throwIfAborted();
-          return blocked(`Could not clear stair at ${cell}: ${cause instanceof Error ? cause.message : String(cause)}`);
+          return blocked(`Could not clear ${current.name} at ${cell}: ${cause instanceof Error ? cause.message : String(cause)}`);
         } finally {
           signal.removeEventListener("abort", cancel);
         }
@@ -100,7 +89,8 @@ export async function buildProtection(
       return blocked(
         `Protection cell ${cell} contains ${current?.name ?? "unobserved terrain"}, which cannot be replaced by placement.`,
       );
-    const support = findPlacementSupport(bot, cell)!;
+    const support = findPlacementSupport(bot, cell);
+    if (!support) return blocked(`The supporting face for protection at ${cell} is no longer available.`);
     const context = `${item.name} against ${support.support.name} face ${support.face.x},${support.face.y},${support.face.z}`;
     let result;
     try {

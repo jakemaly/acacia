@@ -2,7 +2,6 @@ import type { Bot } from "mineflayer";
 import type { BodyOwner } from "../session/body-owner.js";
 import { ensureOffHandShield, holdsShield, OFF_HAND_SLOT } from "../survival/weapons/equipment.js";
 
-/** Replenish a broken off-hand after its current physical owner has finished. */
 export function attachShieldReplacement(bot: Bot, runner: BodyOwner, shieldAllowed: () => boolean): Disposable {
   let previousShield = holdsShield(bot);
   let pending = false;
@@ -18,8 +17,6 @@ export function attachShieldReplacement(bot: Bot, runner: BodyOwner, shieldAllow
   };
   const broken = (packet: { entityId: number; entityStatus: number }) => {
     if (packet.entityId !== bot.entity.id || packet.entityStatus !== 48 || (!holdsShield(bot) && !previousShield)) return;
-    // The packet names a slot, not an item: retain it until removal so a slow
-    // inventory update cannot hide a real break, even if a replacement raced it.
     pending = true;
     sawEmpty = !bot.inventory.slots[OFF_HAND_SLOT];
     retryTicks = 0;

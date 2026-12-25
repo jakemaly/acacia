@@ -12,10 +12,6 @@ import { StrongholdThrows } from "./throw-store.js";
 import { triangulate, type Bearing } from "./triangulation.js";
 import { strongholdSupplies } from "./supplies.js";
 
-/**
- * Eye recovery short enough to lapse for real: these fixtures never drop the
- * observed eye, so recovery waits out its whole drop window.
- */
 const shortRecovery = { eyeRecoverySettleMs: { drop: 20 } };
 const bearing = (x: number, z: number, tx: number, tz: number): Bearing => {
   const length = Math.hypot(tx - x, tz - z);
@@ -26,13 +22,11 @@ const makeData = () =>
 function fixture() {
   let activations = 0;
   const bot = botFixture(
-    // Mineflayer's window slots are an array; the supply count walks it.
     { username: "Locator", position: { x: 0, y: 70, z: 0 }, slots: [] },
     {
       activateItem: () => {
         activations++;
       },
-      // Nothing is loaded until a test supplies the columns it reads.
       blockAt: () => null,
     },
   );
@@ -130,6 +124,37 @@ test("unrelated eyes are ignored and runtime disposal persists an incomplete obs
 test("pre-aborted waits return without attaching abort listeners", async () => {
   const signal = AbortSignal.abort(new Error("already cancelled"));
   await assert.rejects(awaitFlight(Promise.resolve(), signal), /already cancelled/);
+});
+
+test("a nearby spectator is invisible to eye attribution while a possible thrower still blocks it", async () => {
+  using data = makeData();
+  const f = fixture();
+  using flights = new StrongholdEyeFlights(f.bot);
+  const name = "PrivateObserver";
+  f.bot.inventory.items = () => [{ name: "ender_eye" }] as never;
+  f.bot.entities[3] = { type: "player", username: name, position: new Vec3(1, 70, 0) } as never;
+  f.bot.players[name] = { gamemode: 0 } as never;
+  const navigation = {} as NavigationRuntime;
+  const action = createLocateStrongholdAction(f.bot, navigation, data, flights, shortRecovery);
+  const signal = new AbortController().signal;
+  const blocked = await action.begin(action.parse({ search_id: "active" }), signal, () => {})({ signal });
+  assert.equal(blocked.status, "failed");
+  assert.match("error" in blocked ? blocked.error : "", /would not identify its thrower/);
+  assert.equal(f.activations(), 0);
+  assert.equal(JSON.stringify(blocked).includes(name), false);
+
+  f.bot.players[name]!.gamemode = 3;
+  const pending = action.begin(action.parse({ search_id: "spectator" }), signal, () => {})({ signal });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.activations(), 1);
+  const entity = eye();
+  f.bot.emit("entitySpawn", entity as never);
+  entity.position = new Vec3(0, 65, 0);
+  f.bot.emit("entityMoved", entity as never);
+  f.bot.emit("entityGone", entity as never);
+  const observed = await pending;
+  assert.equal(observed.status, "succeeded");
+  assert.equal(JSON.stringify(observed).includes(name), false);
 });
 test("masonry alone is not confirmation; a loaded frame produces a typed durable final event", async () => {
   using data = makeData();
@@ -261,7 +286,7 @@ test("saved bearings resume navigation without requiring or spending another eye
 test("supply checklist rejects partial stacks, unsafe food, raw pumpkins and weak equipment", () => {
   const { bot } = fixture();
   bot.inventory.slots = [
-    { name: "bow", count: 1 }, // Uncrafted output must not satisfy the checklist.
+    { name: "bow", count: 1 },
     { name: "arrow", count: 63 },
     { name: "rotten_flesh", count: 64 },
     { name: "pumpkin", count: 1 },
@@ -272,6 +297,33 @@ test("supply checklist rejects partial stacks, unsafe food, raw pumpkins and wea
   const supplies = strongholdSupplies(bot);
   assert.equal(supplies.filter((item) => item.carried >= item.required).length, 1);
   assert.equal(supplies.find((item) => item.recommendation === "Shield")?.carried, 1);
+});
+
+test("Hardcore preparation checks the native bed station kit and retains ordinary survival supplies", () => {
+  const inventory = [
+    ...Array.from({ length: 7 }, (_, index) => ({ name: index % 2 ? "red_bed" : "blue_bed", count: 1 })),
+    { name: "obsidian", count: 14 },
+    { name: "iron_pickaxe", count: 1 },
+    { name: "cooked_beef", count: 16 },
+    ...["iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "iron_sword"]
+      .map(name => ({ name, count: 1 })),
+  ];
+  const bot = botFixture({ items: inventory, slots: [] });
+  bot.game.hardcore = true;
+  const updateSlots = () => { bot.inventory.slots = [null, ...inventory] as never; };
+  updateSlots();
+  const missing = strongholdSupplies(bot).filter(item => item.carried < item.required);
+  assert.deepEqual(missing.map(item => [item.carried, item.required]), [[7, 12], [14, 16], [0, 1], [0, 64]]);
+  assert.deepEqual(missing.map(item => item.recommendation), [
+    "Beds for the Ender Dragon", "Obsidian for the bed station", "Diamond-or-netherite pickaxe for the bed station",
+    "Scaffold blocks allowed by the navigation policy",
+  ]);
+  inventory.push(...Array.from({ length: 5 }, () => ({ name: "white_bed", count: 1 })),
+    { name: "obsidian", count: 2 }, { name: "netherite_pickaxe", count: 1 }, { name: "cobblestone", count: 64 });
+  updateSlots();
+  assert.deepEqual(strongholdSupplies(bot).filter(item => item.carried < item.required), []);
+  bot.game.hardcore = false;
+  assert.deepEqual(strongholdSupplies(bot).filter(item => item.carried < item.required).map(item => item.required), [1, 1, 64, 1]);
 });
 
 test("locate cannot skip the estimate phase even with a supply override", async () => {

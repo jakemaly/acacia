@@ -1,8 +1,5 @@
 import { Vec3 } from "vec3";
 
-/** Require the intercept inside each inset 5x3 body estimate, not the large
- * parent bounding box. These are motion checks, not a probability of hitting:
- * a dragon can still turn after release. No defensive geometry is changed. */
 export function fitsDragonShot(
   intercept: Vec3, bodyCenter: Vec3, velocity: Vec3, previousVelocity: Vec3,
   flightTicks: number, margin: number,

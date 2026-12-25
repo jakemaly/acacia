@@ -1,14 +1,3 @@
-/**
- * `view_blocks`: the blocks around the bot, read without moving.
- *
- * Three quarters of the debug JavaScript the bots ran after `view_status`
- * landed was one of two shapes: find the nearest blocks by name, or read the
- * cells in a small box or a short list. This is those two shapes as one typed
- * read. The find is the mine process's loaded-column scan with no radius, so
- * finding and mining agree about what is loaded; the box is drawn as one grid
- * per layer with a legend, because a picture of nine by nine cells reads in
- * a glance where a list of eighty-one does not.
- */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { summarizeLoadedBlocks, isLiquid } from "../../world/index.js";
@@ -38,7 +27,6 @@ function observe(bot: Bot, position: Vec3): ObservedBlock {
     name: block.name,
     shape: isLiquid(block) ? "liquid" : block.boundingBox === "block" ? "solid" : "open",
   };
-  // prismarine-block reports state values as strings; a liquid's level is one.
   const level = Number(properties.level);
   if (isLiquid(block) && properties.level !== undefined && Number.isInteger(level)) observed.level = level;
   if (properties.waterlogged === true || properties.waterlogged === "true") observed.waterlogged = true;
@@ -49,7 +37,6 @@ function nameAt(bot: Bot, position: Vec3): string {
   return bot.blockAt(position)?.name ?? "unloaded";
 }
 
-/** Every registry state a requested name selects; none means Minecraft has no such block. */
 function selectedStateIds(bot: Bot, name: string): Set<number> {
   const stateIds = new Set<number>();
   for (const block of Object.values(bot.registry.blocksByName)) {
@@ -122,8 +109,6 @@ export async function viewBlocks(bot: Bot, request: ViewBlocksRequest, signal?: 
   return { status: "succeeded", blocks: report };
 }
 
-// ── Markdown ──────────────────────────────────────────────────────────────────────────────
-
 const FIXED_SYMBOLS: Record<string, string> = {
   air: ".",
   cave_air: ".",
@@ -141,7 +126,6 @@ function shapeWords(block: ObservedBlock): string {
   return words.join(", ");
 }
 
-/** One grid per layer, x across and z down, with a legend of one symbol per block name. */
 function drawBox(report: NonNullable<ViewBlocksReport["box"]>): string[] {
   const counts = new Map<string, number>();
   for (const layer of report.layers)

@@ -1,32 +1,3 @@
-/**
- * Make every cell of a structure hold its block.
- *
- * This is Baritone's `BuilderProcess`, and it keeps that shape: every tick it
- * finds the cells that are wrong, breaks the wrong ones in reach, places the
- * placeable ones in reach without moving, and otherwise hands the pathing
- * behaviour one composite goal of the cells it can work next, revalidated as
- * the world changes rather than reissued. So the goal here is the same kind of
- * continuously evaluated object `MineProcess` uses: every time the planner
- * takes a snapshot it reclassifies the structure, and a route already running
- * walks on to whatever is workable now.
- *
- * What is left out is Baritone's schematic-aware cost context, in which a
- * route lays correct blocks as its own scaffolding. No structure asked for
- * here is tall enough to need it, and that context is what made Baritone's
- * builder hard.
- *
- * Two rules Baritone does not have. A placement never goes into the bot's own
- * cells and never seals the bot in: standing inside a structure it is asked to
- * close, the bot steps out first. And cells already correct are protected from
- * the route that reaches the next one.
- *
- * The result is every cell's final state, so a caller can say not only how
- * many cells are still wrong but why each one was left: it holds another
- * block, nothing is there to place against, its block is not carried, placing
- * it would seal the bot in, or the server or the pathfinder refused it. The
- * first ten live calls of the action above this all failed, and the model
- * retried blind, because the audit only counted.
- */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { asVec3 } from "../../../utils/index.js";
@@ -48,35 +19,12 @@ import type { MovementPolicy } from "../../movements/policy.js";
 import type { Navigate, NavigationResult } from "../../navigate.js";
 import { navigationFeet } from "../../world/block-geometry.js";
 
-/**
- * How far a cell may be from the feet to be worked without moving, measured
- * feet cell to cell the way `nearGoal` measures arrival, so a route that
- * reports "already there" and the in-reach test agree; the first live run
- * looped on their disagreement. Four blocks between cells keeps the eyes within
- * the server's 4.5-block use reach in every direction.
- */
 export const BUILD_REACH = 4;
 
-/**
- * How far a flood fill looks for open ground before calling the bot sealed in.
- * Three blocks beyond the structure is past any wall it could be asked to
- * close, so a doorway or an open top lets the fill out.
- */
 const ENCLOSURE_MARGIN = 3;
 
-/**
- * Passes that change nothing before the process stops. One covers a route that
- * completed without bringing anything into reach; a second in a row means the
- * world and the loop disagree about what is workable, and continuing would
- * only repeat the disagreement.
- */
 const IDLE_PASSES = 2;
 
-/**
- * How often the classification actually looks at the world again. The planner
- * asks for a snapshot far more often than the world changes, and every cell is
- * several block reads; the mine process throttles its rescan the same way.
- */
 const REFRESH_MS = 250;
 
 const NEIGHBOURS = [
@@ -93,49 +41,32 @@ export interface BuildCell {
   readonly blockName: string;
 }
 
-/** What one cell of the structure is, as of the last look at the world. */
 export type BuildCellState =
   | { readonly kind: "correct" }
-  /** Empty enough, something solid beside it, its block carried, and safe to fill. */
   | { readonly kind: "placeable"; readonly support: WorldBlock; readonly face: Vec3 }
-  /** Holds another block, and the request allows digging it out; a cell asked to be air always does. */
   | { readonly kind: "diggable"; readonly holds: string }
-  /** Holds another block, and the request leaves such cells alone. */
   | { readonly kind: "blocked"; readonly holds: string }
-  /** Not loaded, so nothing is known until the bot is nearer. */
   | { readonly kind: "unloaded" }
-  /** Nothing solid on any side to place against. */
   | { readonly kind: "unsupported" }
   | { readonly kind: "not_carried" }
-  /** Filling it would leave the bot's feet with no way out. */
   | { readonly kind: "would_enclose" }
-  /** The bot's own feet or head. */
   | { readonly kind: "occupied" }
-  /** A placement, dig, or route to it failed; it is not tried again this run. */
   | { readonly kind: "refused"; readonly reason: string };
 
 export interface BuildRequest {
   readonly cells: readonly BuildCell[];
   readonly removeWrongBlocks: boolean;
-  /**
-   * The route policy, given the live set of packed cells the route must never
-   * dig: the structure's correct cells, kept current by the process.
-   */
   readonly movements: (protectedCells: ReadonlySet<number>) => MovementPolicy;
   readonly route: Navigate;
   readonly breakInPlace: BreakBlockInPlace;
-  /** Whether the target has a reachable visible face from these feet. */
   readonly canSeeDig: (target: BlockPosition, standing: Position3) => boolean;
-  /** Injectable physical placement for process regressions. */
   readonly place: (placement: BlockPlacement) => Promise<BlockPlacementResult>;
   readonly signal?: AbortSignal;
-  /** A policy stop observed between completed cell operations/routes. */
   readonly stopSignal?: AbortSignal;
 }
 
 export interface BuildResult {
   readonly status: "complete" | "stopped";
-  /** Why the run stopped short, when one event rather than the cell states explains it. */
   readonly reason: string | null;
   readonly placed: number;
   readonly dug: number;
@@ -154,12 +85,6 @@ function withinReach(bot: Bot, position: BlockPosition): boolean {
   return feetOf(bot).distanceTo(asVec3(position)) <= BUILD_REACH;
 }
 
-/**
- * Whether the bot's feet would be sealed in once `filled` holds blocks: a
- * flood fill through passable cells from the feet that never reaches beyond
- * the structure's surroundings. The world's own blocks bound the fill too, so
- * a floor under a roofed box counts, and a doorway lets the fill out.
- */
 export function enclosesBot(
   bot: Bot,
   feet: Vec3,
@@ -204,16 +129,9 @@ function carriedCounts(bot: Bot): Map<string, number> {
   return counts;
 }
 
-/**
- * Everything one build remembers between looks at the world: the state of
- * every cell, the cells refused this run, and the tally. It is shared by the
- * loop and the goal because they ask the same question at different rates,
- * and one cache means they can never disagree about what is workable.
- */
 class BuildTargeting {
   readonly #states = new Map<number, BuildCellState>();
   readonly #refused = new Map<number, string>();
-  /** The correct cells as packed keys, handed to the movement policy and kept current. */
   readonly protectedCells = new Set<number>();
   readonly #bounds: { readonly min: Vec3; readonly max: Vec3 };
   #refreshedAtMs = Number.NEGATIVE_INFINITY;
@@ -228,7 +146,6 @@ class BuildTargeting {
     this.#bounds = boundsOf(request.cells);
   }
 
-  /** Work done or given up on, whose standing still across passes means the run is idle. */
   get progress(): number {
     return this.placed + this.dug + this.#refused.size;
   }
@@ -238,7 +155,6 @@ class BuildTargeting {
     this.#refreshedAtMs = Number.NEGATIVE_INFINITY;
   }
 
-  /** Baritone's `blacklistClosestOnFailure`: the target nearest the failure is given up on, not the build. */
   refuseClosest(position: BlockPosition, reason: string): boolean {
     const origin = asVec3(position);
     let closest: BuildCell | null = null;
@@ -259,7 +175,6 @@ class BuildTargeting {
     this.states();
   }
 
-  /** Every cell's state, reclassifying the world at most every `REFRESH_MS`. */
   states(now = Date.now()): ReadonlyMap<number, BuildCellState> {
     if (now - this.#refreshedAtMs < REFRESH_MS) return this.#states;
     const bot = this.bot;
@@ -288,7 +203,6 @@ class BuildTargeting {
     if (block.name === cell.blockName || (cell.blockName === "air" && isAir(block))) return { kind: "correct" };
     const refused = this.#refused.get(keyOf(cell.position));
     if (refused !== undefined) return { kind: "refused", reason: refused };
-    // A cell asked to be air can only be dug clear, so asking is allowing.
     if (cell.blockName === "air") return { kind: "diggable", holds: block.name };
     if (!isReplaceableForPlacement(block)) {
       return this.request.removeWrongBlocks
@@ -317,11 +231,6 @@ class BuildTargeting {
     return this.request.cells.filter((cell) => this.stateOf(cell).kind !== "correct");
   }
 
-  /**
-   * The cells worth going to, lowest first and nearest on a tie, so a wall
-   * rises from its supports: those placeable or diggable now, and those not
-   * loaded yet, which become one or the other once the bot is near them.
-   */
   targets(): readonly BuildCell[] {
     const from = this.bot.entity.position;
     return this.request.cells
@@ -336,23 +245,16 @@ class BuildTargeting {
       );
   }
 
-  /** The bot is standing where the structure needs a block. */
   standingInStructure(): boolean {
     return this.request.cells.some((cell) => this.stateOf(cell).kind === "occupied");
   }
 
-  /** Every remaining placement would seal the bot in, so it has to leave before any of them. */
   onlyEnclosing(): boolean {
     return (
       this.targets().length === 0 && this.request.cells.some((cell) => this.stateOf(cell).kind === "would_enclose")
     );
   }
 
-  /**
-   * Any stance whose feet and head the structure leaves open is a way out of
-   * a cell it needs. A live staircase put that bot on a support 25 blocks up,
-   * where the corner beyond the bounds at its height was only air.
-   */
   clearOfStructureGoal(): Goal {
     const needed = new Set(
       this.request.cells
@@ -371,7 +273,6 @@ class BuildTargeting {
     };
   }
 
-  /** Any cell beside the structure but outside its bounds is a way out. */
   outsideGoal(): Goal {
     const feet = feetOf(this.bot);
     return nearGoal({ x: this.#bounds.max.x + 2, y: feet.y, z: this.#bounds.max.z + 2 }, 2);
@@ -383,11 +284,6 @@ class BuildTargeting {
       resolve: (observation) => {
         const spatial = approach.resolve(observation);
         if (spatial.kind === "invalid" || this.stateOf(target).kind !== "diggable") return spatial;
-        // The cell the body stands in is judged from the body, as the work in
-        // reach judges it; any other from its centre, where a route settles.
-        // A live End staircase stood 0.12 blocks off a centre that saw its
-        // dig: judged from the centre, the bot had arrived, and from the body
-        // there was nothing to work, so no pass or retry ever moved it.
         const here = navigationFeet(observation.position, observation.stance === "supported");
         return {
           ...spatial,
@@ -405,11 +301,6 @@ class BuildTargeting {
     };
   }
 
-  /**
-   * The goal Baritone revalidates rather than reissues: within reach of any
-   * workable cell. Every snapshot is a fresh look at the structure, so a route
-   * already running walks on to whatever is workable now.
-   */
   goal(): Goal {
     return {
       resolve: (observation) => {
@@ -439,11 +330,6 @@ class BuildTargeting {
   }
 }
 
-/**
- * Baritone's builder breaks and places in reach before it will consider
- * pathing anywhere. Lowest first, refreshing after each so a cell placed this
- * pass supports the next; a cell that fails is refused for the run.
- */
 async function workInReach(
   bot: Bot,
   request: BuildRequest,
@@ -452,8 +338,6 @@ async function workInReach(
   signal?: AbortSignal,
 ): Promise<boolean> {
   let worked = false;
-  // The bot has usually just arrived somewhere, so what is in reach, occupied,
-  // or enclosing is not what the last look said.
   targeting.refresh();
   for (;;) {
     signal?.throwIfAborted();
@@ -480,7 +364,6 @@ async function workInReach(
       if (placed.kind === "placed") targeting.placed += 1;
       else targeting.refuse(target, placed.error);
     } else {
-      // A cell within reach that still reads as unloaded is nothing to work on.
       return worked;
     }
     worked = true;
@@ -502,9 +385,6 @@ export async function build(bot: Bot, request: BuildRequest): Promise<BuildResul
     if (targeting.wrong().length === 0) return targeting.result("complete", null);
     const progressBefore = targeting.progress;
 
-    // Standing in a cell the structure needs means every placement around it
-    // would either be refused or wall the bot into a pit, so step out first;
-    // likewise when every remaining placement would seal the bot in.
     if (targeting.standingInStructure() || targeting.onlyEnclosing()) {
       const goal = targeting.standingInStructure() ? targeting.clearOfStructureGoal() : targeting.outsideGoal();
       const before = feetOf(bot);
@@ -512,9 +392,6 @@ export async function build(bot: Bot, request: BuildRequest): Promise<BuildResul
       if (exit.status === "stopped") {
         return targeting.result("stopped", `could not step out of the structure: ${exit.reason}`);
       }
-      // A route that settles where it began changes nothing the next pass
-      // could see, and only a settled route was awaited: repeating it never
-      // yielded, and a live client stopped answering its server.
       stepOutStalls = feetOf(bot).equals(before) ? stepOutStalls + 1 : 0;
       if (stepOutStalls >= IDLE_PASSES) {
         return targeting.result("stopped", `could not step out of the structure: ${IDLE_PASSES} step-out routes ended where they began`);
@@ -533,8 +410,6 @@ export async function build(bot: Bot, request: BuildRequest): Promise<BuildResul
     if (route.status === "stopped") {
       targeting.refresh();
       if (request.stopSignal?.aborted) return targeting.result("stopped", String(request.stopSignal.reason));
-      // A goal the search could not reach is not a reason to abandon the build,
-      // only that cell — unless the targets already changed underneath it.
       if (targeting.identity() === routed && !targeting.refuseClosest(feetOf(bot), route.reason)) {
         return targeting.result("stopped", route.reason);
       }
@@ -547,7 +422,6 @@ export async function build(bot: Bot, request: BuildRequest): Promise<BuildResul
   }
 }
 
-/** One leg: walk under a goal that keeps re-evaluating, working every arrival, until nothing workable remains. */
 async function runRoute(
   bot: Bot,
   request: BuildRequest,
@@ -558,9 +432,6 @@ async function runRoute(
     movements,
     goal: targeting.goal(),
     onArrival: async ({ signal }) => {
-      // An arrival that works nothing ends the route: continuing would ask the
-      // navigator the same question from the same place, and the loop above
-      // counts idle passes where a route cannot.
       if (!(await workInReach(bot, request, targeting, movements, signal))) return { kind: "completed" };
       targeting.refresh();
       const more = targeting.targets().length > 0 && !targeting.standingInStructure();

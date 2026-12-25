@@ -1,11 +1,3 @@
-/**
- * The open set: a binary heap of node indices, cheapest estimate first.
- *
- * Ties go to the higher cost, which is the node that has travelled further
- * for the same promise. The heap holds indices in a typed array and reads the
- * estimates and costs it compares straight out of the node store, so a sift
- * touches no objects.
- */
 import type { NodeStore } from "./node-store.js";
 
 const INITIAL_CAPACITY = 1024;
@@ -34,7 +26,6 @@ export class OpenSet {
     this.#up(this.#size - 1);
   }
 
-  /** The cheapest node, or -1 when the set is empty. */
   pop(): number {
     if (this.#size === 0) return -1;
     const first = this.#nodes[0]!;

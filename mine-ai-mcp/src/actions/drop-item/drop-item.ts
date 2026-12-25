@@ -40,40 +40,16 @@ import {
 } from "./disposal-hole.js";
 import { droppedItemName, snapshotEntityIds } from "../../world/dropped-items.js";
 
-/**
- * How long a toss is given to clear the slot it emptied.
- *
- * A toss is a server round trip: the slot clears when the server acknowledges
- * it, not when the promise resolves. Mining settles observed drops on the same
- * budget (`OBSERVED_DROP_SETTLE_MS`), which is longer than the couple of ticks
- * a receipt normally waits, because a drop that never lands must be reported
- * as not observed rather than merely unconfirmed.
- */
 const TOSS_SETTLE_MS = 1_500;
 
-/** A tossed item lands within a couple of blocks; anything further appeared for another reason. */
 const DISCARD_ATTRIBUTION_RADIUS = 4;
 
-/**
- * How far, in the plane, the bot ends a hole drop from the hole's column.
- *
- * Three blocks puts the whole rim between the bot and the pit, so the next
- * request's route starts from open ground rather than from the lip.
- */
 const HOLE_CLEARANCE = 3;
 
-/**
- * The engine a drop drives: the route away from a hole, the in-place
- * break that digs the hole, and the placement that seals it. Tests replace
- * them with fakes that change the world, so the drop's own decisions are
- * proven without a server.
- */
 export interface DropItemDependencies {
   readonly navigate: Navigate;
   readonly breakInPlace: BreakBlockInPlace;
-  /** Fills one cell of the hole's shaft with a carried block once the toss is done. */
   readonly placeInto: typeof placeSolidBlockInto;
-  /** How long the server gets to show a toss in the inventory and, for a hole, on the ground. */
   readonly settleMs?: number;
 }
 
@@ -87,7 +63,6 @@ function productionDependencies(navigation: NavigationRuntime): DropItemDependen
 
 const stacksOf = (bot: Bot, itemName: string): Item[] => bot.inventory.items().filter((item) => item.name === itemName);
 
-/** The equipment slot wearing this item, when it is one this action refuses to drop. */
 function wornSlot(bot: Bot, itemName: string): string | null {
   const slots = equipmentSlots(bot);
   const byName: Record<(typeof NEVER_DROPPED_SLOTS)[number], string | null> = {
@@ -100,12 +75,6 @@ function wornSlot(bot: Bot, itemName: string): string | null {
   return NEVER_DROPPED_SLOTS.find((slot) => byName[slot] === itemName) ?? null;
 }
 
-/**
- * Toss one item, then confirm the inventory actually lost it.
- *
- * `bot.toss` throws for a count larger than one stack, so a partial count is
- * spread over the stacks that hold it and whole stacks go through `tossStack`.
- */
 async function tossItem(
   bot: Bot,
   itemName: string,
@@ -172,14 +141,6 @@ async function tossItem(
       };
 }
 
-/**
- * Mark the items this toss created so no sweep picks them straight back up.
- *
- * Only entities that appeared during the toss and are close enough to have come
- * from it are attributed to it. Metadata can arrive a tick after the entity, so
- * an item whose name is not yet readable is still claimed: an unattributed
- * discard is worse than a slightly wide one, and the memory expires anyway.
- */
 function rememberDiscards(bot: Bot, baseline: ReadonlySet<number>, discarded: DiscardedItems): void {
   const ids = Object.values(bot.entities)
     .filter((entity) => !baseline.has(entity.id))
@@ -189,7 +150,6 @@ function rememberDiscards(bot: Bot, baseline: ReadonlySet<number>, discarded: Di
   discarded.remember(ids);
 }
 
-/** Walk clear of the hole so the next request's route does not start beside, or in, the pit. */
 async function stepAwayFromHole(
   bot: Bot,
   hole: Vec3,
@@ -226,13 +186,6 @@ async function stepAwayFromHole(
   }
 }
 
-/**
- * Plug the pit and step back from it.
- *
- * A collect request issued straight after a hole drop routed the bot back
- * into the open pit it had just tossed into. Neither step changes the drop's
- * outcome, so both report into the evidence rather than the status.
- */
 async function closeDisposalHole(
   bot: Bot,
   hole: Vec3,
@@ -268,8 +221,6 @@ export async function dropItem(
     completion: { kind: "event", observed: false, owes: "Requested items removed and disposal outcome confirmed." },
   }));
   const entityBaseline = snapshotEntityIds(bot);
-  // Digging may select a shovel or pickaxe. Protection refers to the caller's
-  // held item, not the tool the hole preparation temporarily selected.
   const heldName = bot.heldItem?.name;
 
   let hole: Vec3 | null = null;
@@ -327,11 +278,8 @@ export async function dropItem(
     dropped.push(await tossItem(bot, itemName, count, context, dependencies.settleMs ?? TOSS_SETTLE_MS));
   }
 
-  // Claim what this toss put on the ground so the hunt's sweep leaves it alone.
   if (dropped.some((entry) => entry.dropped > 0)) rememberDiscards(bot, entityBaseline, discarded);
 
-  // Free slots and the toss position are read now: plugging the hole spends a
-  // block and stepping back moves the body, and neither is part of the drop.
   const freeSlotsAfter = bot.inventory.emptySlotCount();
   const droppedAt = { ...bot.entity.position };
   let landed = true;
@@ -339,8 +287,6 @@ export async function dropItem(
   if (hole) {
     landed = await observeHoleDrops(bot, hole, holeBaseline, dropped, context, dependencies.settleMs ?? TOSS_SETTLE_MS);
     context.signal?.throwIfAborted();
-    // Whether or not the toss was seen at the bottom, an open pit beside the
-    // bot is the hazard the next route walks into, so close it either way.
     holeClosure = await closeDisposalHole(bot, hole, dependencies, context, new Set(request.items.map((item) => item.itemName)));
   }
 
@@ -391,12 +337,9 @@ export function formatDropItemResult(result: DropItemResult): string {
     lines.push(`Disposal hole bottom: \`${drop.hole.x}, ${drop.hole.y}, ${drop.hole.z}\` (two blocks deep).`);
     const closure = drop.holeClosure;
     if (closure) {
-      lines.push(
-        closure.placed > 0
-          ? `Plugged the hole with ${closure.placed} ${closure.item}; now standing ${closure.distance} blocks from it.`
-          : `The hole is still open; the bot stands ${closure.distance} blocks from it.`,
-      );
-      if (closure.error) lines.push(`**Hole not fully closed:** ${closure.error}`);
+      if (closure.placed > 0) lines.push(`Placed ${closure.placed} ${closure.item} in the disposal shaft.`);
+      lines.push(`Standing ${closure.distance} blocks from the disposal hole.`);
+      if (closure.error) lines.push(closure.error);
     }
   } else if (drop.dropped.some((entry) => !entry.error)) {
     lines.push("Dropped items despawn after about five minutes and this bot may pick them up again if it stays close.");
@@ -420,7 +363,6 @@ export function createDropItemAction(
     formatResult: formatDropItemResult,
     execution: { kind: "task", prepare: () => prepareBotForMovement(bot, navigation) },
     annotations: {
-      // Dropped items despawn and can be taken by anyone; this is not undoable.
       destructiveHint: true,
       idempotentHint: false,
       openWorldHint: false,

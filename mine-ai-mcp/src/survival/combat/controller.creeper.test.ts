@@ -1,4 +1,3 @@
-/** Creeper fuses: sprint clearance, retreat headings, counter-hits and incidental creepers. */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
@@ -17,12 +16,10 @@ test("hits a creeper sprinting and sprints clear of its fuse instead of waiting 
   const air = { name: "air", boundingBox: "empty" };
   fixture.bot.blockAt = ((position: Vec3) => (position.y < 64 ? stone : air)) as Bot["blockAt"];
   fixture.script.onAttack = () => {
-    // Knocked clear, and dead on the second swing.
     fixture.target.position = fixture.target.position.offset(3, 0, 0);
     if (fixture.directAttacks.count === 2) fixture.bot.emit("entityDead", fixture.target);
   };
   fixture.script.onWait = () => {
-    // Sprinting away from the creeper: one block a tick in this fixture.
     if (fixture.activeControls.has("forward")) {
       fixture.bot.entity.position = fixture.bot.entity.position.offset(-1, 0, 0);
     }
@@ -51,7 +48,6 @@ test("hits a creeper sprinting and sprints clear of its fuse instead of waiting 
   assert.equal(fixture.itemUse.includes(true), true, "the shared guard remains available against a creeper");
 });
 
-/** A creeper fixture whose retreat headings are recorded, on flat ground unless `wall` says otherwise. */
 function creeperFixture(options: { readonly wall?: (position: Vec3) => boolean } = {}) {
   const fixture = combatFixture(["iron_sword"]);
   fixture.target.name = "creeper";
@@ -247,9 +243,6 @@ test("an incidental creeper counter does not complete the requested quarry", asy
 
 test("a sprint clear of one creeper runs from every creeper within fuse range, nearest weighted most", async () => {
   const fixture = creeperFixture();
-  // The target is two blocks east; a second creeper stands ten blocks south:
-  // beyond the range that forbids the swing, inside the range a sprint clear
-  // still steers away from.
   const second = { id: 8, name: "creeper", isValid: true, height: 1.7, position: new Vec3(0, 64, 10) } as Entity;
   fixture.bot.entities[second.id] = second;
   fixture.script.onAttack = () => {
@@ -257,14 +250,12 @@ test("a sprint clear of one creeper runs from every creeper within fuse range, n
   };
   fixture.script.onWait = () => {
     if (fixture.activeControls.has("forward")) {
-      // Sprinting along the last heading asked for, one block a tick.
       const heading = fixture.headings.at(-1);
       if (heading) {
         const flat = new Vec3(heading.x, 0, heading.z).normalize();
         fixture.bot.entity.position = fixture.bot.entity.position.plus(flat);
       }
     }
-    // Clear of both fuses: the creepers lose interest and the fight settles.
     if (
       fixture.bot.entity.position.distanceTo(fixture.target.position) >= 8 &&
       fixture.bot.entity.position.distanceTo(second.position) >= 12
@@ -297,7 +288,6 @@ test("covered creepers do not suppress a reachable spider while pursuing gunpowd
     position: new Vec3(0, 64, 3.5) } as Entity;
   fixture.bot.entities[8] = second;
   fixture.bot.entities[9] = spider;
-  // A solid screen hides the creepers; the spider has come around its end.
   fixture.bot.world.raycast = (_origin, direction) => direction.x > 0.5
     ? { x: 1, y: 65, z: 0, face: 4, intersect: new Vec3(1, 65, 0) } : null;
   const hits: number[] = [];
@@ -338,7 +328,6 @@ test("a ready creeper knockback is followed by shared clearance and a ranged fin
     "pursue",
   );
 
-  // The scripted death follows the shot after a knockback hit and shared clearance.
   assert.equal(outcome.kind, "died");
   assert.deepEqual(outcome.stylesUsed, ["melee", "bow"]);
   assert.equal(outcome.attacks, 2);
@@ -380,8 +369,6 @@ test("a creeper whose fuse is running is not walked toward; the bot sprints clea
 });
 
 test("with rock straight behind it, the sprint clear turns along the face instead of stopping", async () => {
-  // A wall one block west of the bot, at head and feet height: the direct line
-  // away from a creeper to the east is blocked, and so are both diagonals.
   const fixture = creeperFixture({ wall: (position) => position.x < -0.5 });
   fixture.script.onAttack = () => {
     fixture.target.position = fixture.target.position.offset(3, 0, 0);
@@ -402,8 +389,6 @@ test("with rock straight behind it, the sprint clear turns along the face instea
     "pursue",
   );
 
-  // Without the fan the sprint stops at the rock, the loop walks back toward
-  // the creeper, and this fixture's navigation refuses: the fight fails.
   assert.equal(outcome.kind, "target_lost", "the retreat reached clearance");
   assert.ok(fixture.bot.entity.position.x > -0.5, "the bot never ran into the wall");
   assert.ok(
@@ -424,8 +409,6 @@ test("the sprint clear keeps running for a full fuse after the last creeper is b
     if (fixture.activeControls.has("forward")) {
       fixture.bot.entity.position = fixture.bot.entity.position.offset(-1, 0, 0);
     }
-    // The creeper gives chase a little slower than the sprint, so it stays
-    // inside its follow range and the unwinding is the only thing that ends the run.
     if (fixture.target.position.distanceTo(fixture.bot.entity.position) > 3) {
       fixture.target.position = fixture.target.position.offset(-0.8, 0, 0);
     }
@@ -438,7 +421,6 @@ test("the sprint clear keeps running for a full fuse after the last creeper is b
     ...navigationFixture(),
     cancel: () => undefined,
     navigate: async () => {
-      // The re-approach marks the end of the retreat.
       unwindTicks = ticks - (clearedAtTick ?? ticks);
       fixture.bot.emit("entityGone", fixture.target);
       return { status: "completed", elapsedMs: 1 };
@@ -452,7 +434,6 @@ test("the sprint clear keeps running for a full fuse after the last creeper is b
   );
 
   assert.equal(outcome.kind, "target_lost");
-  // The controller sees the clearance one tick before this fixture's observer does.
   assert.ok(unwindTicks !== null && unwindTicks >= 29, `unwound for ${unwindTicks} ticks beyond clearance`);
 });
 
@@ -464,17 +445,14 @@ test("a bow draw is let go the moment a creeper walks into fuse range", async ()
   fixture.bot.blockAt = ((position: Vec3) => (position.y < 64 ? stone : air)) as Bot["blockAt"];
   let drawTicks = 0;
   fixture.script.onWait = () => {
-    // The creeper closes a block a tick while the bow is drawn.
     if (fixture.bot.usingHeldItem) {
       drawTicks += 1;
       fixture.target.position = fixture.target.position.offset(-1, 0, 0);
     } else if (fixture.activeControls.has("forward")) {
-      // Native death during escape settles the target; cancellation must already have released the draw.
       fixture.bot.emit("entityDead", fixture.target);
     }
   };
 
-  // The target can also be finished by melee after the draw is cancelled.
   const navigation = {
     ...navigationFixture(),
     cancel: () => undefined,
@@ -516,7 +494,6 @@ test("an approach stops for a fuse and attacks after observed clearance", async 
         return { status: "completed", elapsedMs: 1 };
       }
       firstApproach = false;
-      // Two blocks in, the creeper closes to reach and starts its fuse.
       fixture.bot.entity.position = new Vec3(2, 64, 0);
       fixture.target.position = new Vec3(4.5, 64, 0);
       const metadata: unknown[] = [];
@@ -551,9 +528,6 @@ test("an approach stops for a fuse and attacks after observed clearance", async 
 });
 
 test("an inactive distant creeper permits a supported approach without a separate sidestep mode", async () => {
-  // A wall one block west of the bot; the creeper is coming from the east.
-  // Half a block of margin keeps a heading straight along the face, whose x
-  // component is a rounding error, out of the rock.
   const fixture = creeperFixture({ wall: (position) => position.x < -0.5 && Math.abs(position.z) < 3 });
   fixture.target.position = new Vec3(6, 64, 0);
   let sidewaysBeforeApproach = false;
@@ -588,8 +562,6 @@ test("an inactive distant creeper permits a supported approach without a separat
 });
 
 test("a sprint clear keeps the side it chose while it stays open, instead of zigzagging along a wall", async () => {
-  // Rock straight behind; the creeper drifts a little across the away line
-  // every tick, which would flip a fan chosen afresh from +z to -z and back.
   const fixture = creeperFixture({ wall: (position) => position.x < -0.5 });
   fixture.target.position = new Vec3(2, 64, 0.2);
   let ticks = 0;
@@ -624,8 +596,6 @@ test("a sprint clear keeps the side it chose while it stays open, instead of zig
 });
 
 test("cornered in a dead-end tunnel, the bot keeps knocking the creeper back down it instead of running", async () => {
-  // A one-wide notch: rock west of the bot and on both sides. The creeper
-  // comes down the open end to the east.
   const fixture = creeperFixture({ wall: (position) => position.x < 0 || Math.abs(position.z) >= 1 });
   fixture.target.position = new Vec3(2, 64, 0);
   const swellIndex = fixture.bot.registry.entitiesByName["creeper"]!.metadataKeys!.indexOf("swell_dir");
@@ -633,7 +603,6 @@ test("cornered in a dead-end tunnel, the bot keeps knocking the creeper back dow
   metadata[swellIndex] = 1;
   fixture.target.metadata = metadata as Entity["metadata"];
   fixture.script.onAttack = () => {
-    // Each sprint hit knocks it three blocks back down the tunnel; the fourth kills it.
     fixture.target.position = fixture.target.position.offset(3, 0, 0);
     if (fixture.directAttacks.count === 4) fixture.bot.emit("entityDead", fixture.target);
   };
@@ -642,8 +611,6 @@ test("cornered in a dead-end tunnel, the bot keeps knocking the creeper back dow
     navigate: async () => assert.fail("a defensive counter-hit must not chase into the running fuse"),
   } as unknown as NavigationRuntime;
   fixture.script.onWait = () => {
-    // The creeper closes again after knockback; the supported defender does
-    // not advance into the fuse to manufacture another attack opportunity.
     if (fixture.target.position.x > 2) fixture.target.position.x -= 0.5;
   };
 
@@ -680,10 +647,6 @@ test("an explosion announced during the fight is counted, so a vanished creeper 
 });
 
 test("two creepers chasing a sprint clear release it once both have unwound, before either gives up the chase", async () => {
-  // Recorded in combat-base 19-32-58-176Z at the knockback swing: the target
-  // creeper three blocks off, the second 5.7 blocks off on the other side.
-  // The bot sprinted 0.26 blocks a tick and both creepers followed at 0.13;
-  // a creeper follows a player only within its sixteen-block follow range.
   const fixture = creeperFixture();
   fixture.bot.entity.position = new Vec3(3.4, 64, 0.5);
   fixture.target.position = new Vec3(6.1, 64, 1.9);
@@ -712,7 +675,6 @@ test("two creepers chasing a sprint clear release it once both have unwound, bef
     ...navigationFixture(),
     cancel: () => undefined,
     navigate: async () => {
-      // The re-approach marks the end of the sprint clear.
       ended.separations ??= creepers.map((creeper) => creeper.position.distanceTo(fixture.bot.entity.position));
       fixture.bot.emit("entityGone", fixture.target);
       return { status: "completed", elapsedMs: 1 };

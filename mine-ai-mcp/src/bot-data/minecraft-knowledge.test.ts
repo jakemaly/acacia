@@ -83,8 +83,6 @@ test("rolls back and detaches a knowledge database that cannot be populated", (t
     /must have at least one column/i,
   );
   assert.throws(() => attachMinecraftKnowledge(unwritableDatabase, connectedRegistryFixture()), /readonly|read-only/i);
-  // A half-built attachment would leave later queries reading missing tables,
-  // whether population failed on the registry or before its transaction began.
   for (const database of [unusableRegistry, unwritableDatabase]) {
     assert.equal(database.prepare("SELECT 1 FROM pragma_database_list WHERE name = 'knowledge'").get(), undefined);
   }

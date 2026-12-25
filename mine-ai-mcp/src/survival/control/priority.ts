@@ -1,6 +1,6 @@
-/** Higher urgency can cancel a lower takeover, but must await its physical release. */
 export const REFLEX_PRIORITY = [
   "fire_reflex",
+  "suffocation_reflex",
   "breath_reflex",
   "recover_footing",
   "dragon_reflex",

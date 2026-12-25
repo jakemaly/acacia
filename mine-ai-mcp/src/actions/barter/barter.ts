@@ -18,15 +18,9 @@ import {
 } from "./contract.js";
 import { DROPPED_ITEM_OBSERVATION_EVENTS, droppedItemName } from "../../world/dropped-items.js";
 
-// The existing item/slot acknowledgement budget also bounds an offer the server
-// did not acknowledge. Admiration itself waits for equipment, not elapsed time.
 const ACKNOWLEDGEMENT_MS = 1_500;
 
 export interface BarterOptions {
-  /**
-   * How long an offer's acceptance, and a finished exchange's output, get to
-   * appear. Production omits it; a test shortens it to let the window lapse.
-   */
   readonly acknowledgementMs?: number;
 }
 
@@ -45,7 +39,6 @@ function piglin(bot: Bot, id: number) {
   return entity;
 }
 
-/** One admitted request retains its inventory target and every reserved gold offer. */
 export function beginBarter(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -110,8 +103,6 @@ export function beginBarter(
   };
   const satisfied = () => carriedCount(bot, request.item_name) - inventoryBefore >= request.count;
 
-  // The piglin keeps exchanging while a reflex owns the body. These passive
-  // observations belong to the admitted request, not its physical attempts.
   bot.inventory.on("updateSlot", observeGold);
   for (const event of DROPPED_ITEM_OBSERVATION_EVENTS) bot.on(event, observeOutput);
   lifetime.addEventListener(
@@ -184,13 +175,10 @@ export function beginBarter(
           }
           await bot.equip(gold, "hand");
           context.signal?.throwIfAborted();
-          // A pickup can leave part of its stack behind, and another desired
-          // drop can become readable while approaching or equipping.
           if (satisfied() || desiredDrop()) continue;
           target = piglin(bot, request.piglin_id);
           if (target.equipment[1]?.name === "gold_ingot" || target.position.distanceTo(bot.entity.position) > 2)
             return result("The piglin moved or started another exchange before the offer.");
-          // Consuming the last ingot in the actual hand also makes one pickup slot.
           const nowFull = capacityStop(bot.heldItem?.name === "gold_ingot" ? bot.heldItem.count : 0);
           if (nowFull) return result(nowFull);
           exchange = {
@@ -204,7 +192,7 @@ export function beginBarter(
             ),
             outputObserved: false,
           };
-          goldOffers += 1; // Reserve before the native operation: an interrupted offer is never repeated.
+          goldOffers += 1;
           await bot.activateEntity(target);
         }
         observeGold();
@@ -229,8 +217,6 @@ export function beginBarter(
             return result("Gold offer acceptance was not observed; the reserved offer will not be repeated.");
           current.phase = "accepted";
         }
-        // A held ingot is the observed exchange lifecycle. There is no timeout
-        // that pretends a barter completed; cancellation and target loss end the wait.
         const completed = armSignal(
           bot,
           ["entityEquip", "entityGone"],

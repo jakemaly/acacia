@@ -4,33 +4,6 @@ import { BodyAbort, type BodyAbortCause, type Continuation } from "../session/ab
 import type { RequestEvidence, RequestSnapshot, RequestState } from "../session/request.js";
 import { RequestProgress, reflexStateKey, type CombatResourceObservation, type ProgressPosition, type ReflexActivityObservation, type ReflexStateIdentity } from "../session/progress.js";
 import type { ToolSnapshot } from "../world/tool-tiers.js";
-/**
- * What is true between actions: one owner of the bot's body at a time, with an
- * explicitly separate control path that can cancel it.
- *
- * The single lock is the complete concurrency model. Control actions are
- * deliberately outside it so they can stop or observe its owner. Action results
- * are not retained by this runner; protocol evidence persistence lives outside
- * it. Minecraft resources live outside this action runner.
- *
- * Two things can own the body, and only one of them is an action. `run` admits
- * a model-requested action into the foreground. `claim` hands the body to
- * reflex code that no model asked for and no model can call - it preempts a
- * running action, or takes an idle body, and while it holds the claim `run`
- * refuses like any other busy session. Combat policy lives outside the runner. A reflex
- * must be able to fire when the bot is doing nothing at all, which is exactly
- * the case an action-shaped takeover cannot express.
- *
- * A claim can hand the body back with a verdict on the action it preempted.
- * When the reflex says the threat is gone and the bot is fit, and the action
- * supplied a resumable request executor, `run` re-enters that executor and
- * answers the original caller with the resumed result and a record of every
- * interruption. A long mining trip then survives its zombies without a round
- * trip to the agent for each one.
- *
- * `run` never throws for a request or executor failure. A refusal is an outcome
- * like any other, nested separately from action-owned physical evidence.
- */
 import { runWithHighlighter, type BlockHighlighter } from "@aibengineering/minecraft-block-highlighter";
 import type { RequestExecution, ActionExecution } from "../actions/action.js";
 import {
@@ -42,13 +15,10 @@ import {
 import type { ActionRunnerStatus, BodyClaim, BodyOwner, BodyOwnership, ClaimSettlement } from "../session/body-owner.js";
 
 export interface ActionRunnerOptions {
-  /** Publishes an action's highlights, and decides whether any are built. */
   readonly highlighter?: BlockHighlighter;
   readonly position?: () => ProgressPosition | null;
   readonly tools?: () => ToolSnapshot;
 }
-
-// ── Reported outcomes ────────────────────────────────────────────────────────
 
 const outcomes = {
   actionBusy: (activeAction: { action: string; startedAt: string }) =>
@@ -73,7 +43,6 @@ export type ForegroundCancellation =
 interface Preemption {
   readonly reason: string;
   readonly cause: BodyAbortCause;
-  /** Resolves once the physical claim settles: resume or return its observed stop. */
   readonly verdict: Promise<Continuation>;
 }
 
@@ -81,8 +50,8 @@ interface ActiveAction {
   readonly metadata: NonNullable<ActionRunnerStatus["activeAction"]>;
   readonly controller: AbortController;
   readonly settled: Promise<void>;
+  readonly handoff: Preemption | null;
   settle(): void;
-  /** The next owner's verdict, for a foreground action or an interrupted reflex. */
   preemption: Preemption | null;
   predecessor: ActiveAction | null;
   released: boolean;
@@ -111,7 +80,7 @@ interface AdmittedRequest {
   readonly progress: RequestProgress;
 }
 
-function activeAction(action: string): ActiveAction {
+function activeAction(action: string, handoff: Preemption | null = null): ActiveAction {
   const controller = new AbortController();
   let settle!: () => void;
   const settled = new Promise<void>((resolve) => {
@@ -121,6 +90,7 @@ function activeAction(action: string): ActiveAction {
     metadata: { action, startedAt: new Date().toISOString() },
     controller,
     settled,
+    handoff,
     settle,
     preemption: null,
     predecessor: null,
@@ -128,7 +98,6 @@ function activeAction(action: string): ActiveAction {
   };
 }
 
-/** A request that never reached the bot: nothing ran, so nothing was spent. */
 function refusal<Name extends string, Result extends ActionResult>(
   action: Name,
   error: string,
@@ -147,12 +116,6 @@ function measured<Name extends string, Result extends ActionResult>(
   return interruptions.length > 0 ? { ...output, interruptions: [...interruptions] } : output;
 }
 
-/**
- * A reflex that took the body and handed the request back unfinished ended
- * it: the objective failed, for the reflex's reason. Only a cancellation the
- * model asked for reports `cancelled`; a request returned to the model without
- * its result is otherwise indistinguishable from one the model stopped.
- */
 function returnedUnfinished<Result extends ActionResult>(
   result: Result | RuntimeFailure,
   reflexReason: string,
@@ -171,6 +134,7 @@ export class ActionRunner implements BodyOwner {
   #admittedRequest: AdmittedRequest | null = null;
   #precedingRequest: { requestId: number; completedAtMs: number } | null = null;
   readonly #ownershipListeners = new Set<() => void>();
+  #beforeForegroundResume: (() => void) | null = null;
   #baseline: { readonly name: string; readonly release: () => void } | null = null;
 
   constructor(options: ActionRunnerOptions = {}) {
@@ -227,8 +191,6 @@ export class ActionRunner implements BodyOwner {
     } finally {
       invocation.state = { kind: "returned" };
       invocation.lifetime.abort("Admitted request settled.");
-      // A takeover settles an attempt, not the admitted call. Finish its
-      // incident context here, including when disconnect outlives executor cleanup.
       if (this.#admittedRequest === invocation) {
         this.#admittedRequest = null;
         if (invocation.requestId !== null) {
@@ -245,8 +207,6 @@ export class ActionRunner implements BodyOwner {
     signal?: AbortSignal,
   ): Promise<ActionOutput<Name, Result>> {
     if (this.#connection.signal.aborted) return refusal(definition.name, message(this.#connection.signal.reason));
-    // Parse before taking the lock: bad arguments are not a busy bot, and a
-    // rejected request must not stop the action that is legitimately running.
     let request: Request;
     try {
       request = definition.parse(input);
@@ -254,10 +214,6 @@ export class ActionRunner implements BodyOwner {
       return refusal(definition.name, outcomes.invalidArguments(cause));
     }
 
-    // A control action stops the body's owner and an information action only
-    // reads; neither needs the body, so neither waits for it. The first
-    // playthrough was refused eleven status reads while the reflex fought,
-    // exactly when the model most needed to see health and threats.
     if (
       definition.execute &&
       (definition.execution.kind === "control" || definition.execution.kind === "information")
@@ -322,30 +278,32 @@ export class ActionRunner implements BodyOwner {
         running.released = true;
         this.#ownershipChanged();
       }
-      const preemption = running.preemption;
+      let preemption = running.preemption;
       if (!preemption || this.#connection.signal.aborted) {
         return measured(definition.name, startedAtMs, result, interruptions);
       }
-      const verdict = await preemption.verdict;
-      if (signal?.aborted || invocation.lifetime.signal.aborted) {
+      do {
+        const verdict = await preemption.verdict;
+        if (signal?.aborted || invocation.lifetime.signal.aborted) {
+          interruptions.push(preemption.reason);
+          return measured(definition.name, startedAtMs, result, interruptions);
+        }
+        const returned = verdict.kind === "cancel"
+          ? result
+          : returnedUnfinished(result, [preemption.reason, verdict.kind === "return" ? verdict.reason : null].filter(Boolean).join(" "));
+        if (!resumable) return measured(definition.name, startedAtMs, returned, interruptions);
+        if (verdict.kind !== "resume") {
+          if (verdict.kind === "return" && verdict.reason) interruptions.push(verdict.reason);
+          return measured(definition.name, startedAtMs, returned, interruptions);
+        }
         interruptions.push(preemption.reason);
-        return measured(definition.name, startedAtMs, result, interruptions);
-      }
-      // A reflex verdict of cancel (a death, a lost connection) stays as reported;
-      // any other hand-back that does not resume ends the request unfinished.
-      const returned = verdict.kind === "cancel"
-        ? result
-        : returnedUnfinished(result, [preemption.reason, verdict.kind === "return" ? verdict.reason : null].filter(Boolean).join(" "));
-      if (!resumable) return measured(definition.name, startedAtMs, returned, interruptions);
-      if (verdict.kind !== "resume") {
-        if (verdict.kind === "return" && verdict.reason) interruptions.push(verdict.reason);
-        return measured(definition.name, startedAtMs, returned, interruptions);
-      }
-      if (invocation.lifetime.signal.aborted) return measured(definition.name, startedAtMs, result, interruptions);
-      interruptions.push(preemption.reason);
-      invocation.state = { kind: "resuming" };
-      invocation.progress.transition("resuming");
-      await this.#awaitIdle();
+        if (!this.#currentAction()) {
+          invocation.state = { kind: "resuming" };
+          invocation.progress.transition("resuming");
+          this.#beforeForegroundResume?.();
+        }
+        preemption = this.#currentAction()?.handoff ?? null;
+      } while (preemption);
       if (invocation.lifetime.signal.aborted) return measured(definition.name, startedAtMs, result, interruptions);
       this.#connection.signal.throwIfAborted();
       running = activeAction(definition.name);
@@ -354,11 +312,6 @@ export class ActionRunner implements BodyOwner {
       invocation.progress.transition("running");
       this.#ownershipChanged();
     }
-  }
-
-  /** Wait for whoever holds the body to let go. Nothing else runs between their release and our claim. */
-  async #awaitIdle(): Promise<void> {
-    for (let holder = this.#currentAction(); holder; holder = this.#currentAction()) await holder.settled;
   }
 
   readonly cancelActive = (
@@ -372,14 +325,12 @@ export class ActionRunner implements BodyOwner {
     const { action, startedAt } = active.metadata;
     active.controller.abort(abort);
     if (this.#state.kind === "yielding") {
-      // A control cancellation is final: the interrupted action is not resumed.
       this.#state.interrupted.preemption = null;
       this.#state.interrupted.controller.abort(abort);
     }
     return { kind: "cancellation_requested", action, startedAt, reason };
   };
 
-  /** Stop the objective while allowing a reflex to finish its physical release. */
   cancelRequest(id: string, reason: string): ForegroundCancellation {
     const request = this.#admittedRequest;
     if (!request || request.id !== id) return { kind: "idle", reason };
@@ -396,17 +347,14 @@ export class ActionRunner implements BodyOwner {
     this.#admittedRequest?.progress.sample(this.#position(), owner !== null && owner !== this.#admittedRequest.action, discontinuity);
   }
 
-  /** Attribute a native combat resource observation only to the request active at that instant. */
   recordCombatResource(observation: CombatResourceObservation): void {
     this.#admittedRequest?.progress.combatResource(observation);
   }
 
   combatResourceScope(): string | null { return this.#admittedRequest?.id ?? null; }
 
-  /** Survival states occupied right now, so a request admitted mid-state still accrues its time. */
   readonly #reflexStates = new Map<string, ReflexStateIdentity>();
 
-  /** Attribute a survival state boundary to the request active at that instant. */
   recordReflexActivity(observation: ReflexActivityObservation): void {
     const key = reflexStateKey(observation.state);
     if (observation.kind === "left") this.#reflexStates.delete(key);
@@ -428,8 +376,6 @@ export class ActionRunner implements BodyOwner {
     request.progress.sample(this.#position(), false);
     const progress = request.progress.finish();
     const snapshot = this.#requestSnapshot(request, { kind: "returned" });
-    // A successful executor result confirms its event contract. Current-state
-    // conditions still come from the final observation and may have regressed.
     const evidence = snapshot.evidence;
     return { ...output, durationMs: progress.elapsedMs, progress, request: {
       ...snapshot,
@@ -438,7 +384,6 @@ export class ActionRunner implements BodyOwner {
     } };
   }
 
-  /** Terminal for this bot: pending Mineflayer promises may never settle after end. */
   disconnect(reason: string): void {
     this.#connection.abort(new BodyAbort({ kind: "connection_lost" }, `[MINECRAFT_DISCONNECTED] ${reason}`));
     this.cancelActive(reason, { kind: "connection_lost" });
@@ -447,7 +392,6 @@ export class ActionRunner implements BodyOwner {
     this.#ownershipChanged();
   }
 
-  /** Retire old-world reflex work while an expected portal request reconciles arrival. */
   dimensionChanged(from: string, to: string): void {
     this.#releaseBaseline();
     if (this.#state.kind !== "takeover" && this.#state.kind !== "yielding") return;
@@ -459,18 +403,6 @@ export class ActionRunner implements BodyOwner {
     }
     this.#ownershipChanged();
   }
-
-  /**
-   * Reserve the body for a reflex, preempting a foreground action or a lower
-   * priority reflex. Each successor awaits its predecessor's physical release.
-   *
-   * An idle body is claimable, which is the whole reason this exists rather
-   * than a takeover expressed as an action: a reflex that only fires when
-   * something else is already running is not a reflex. `work` owns the body
-   * until its promise settles and is responsible for leaving the bot neutral.
-   * The interrupted request stays pending until the physical claim settles.
-   * Progress reporting cannot release the caller while defence owns its body.
-   */
 
   readonly claim = <Value>(
     name: string,
@@ -486,22 +418,20 @@ export class ActionRunner implements BodyOwner {
       !outranksReflex(name, interrupted.metadata.action)
     )
       return { kind: "busy", activeAction: interrupted.metadata };
-    const takeover = activeAction(name);
-    takeover.predecessor = interrupted;
     const cause: BodyAbortCause = { kind: "preempted", by: name };
     let settleVerdict!: (verdict: Continuation) => void;
     const verdict = new Promise<Continuation>((resolve) => {
       settleVerdict = resolve;
     });
+    const handoff = { reason, cause, verdict };
+    const takeover = activeAction(name, handoff);
+    takeover.predecessor = interrupted;
     const settleContinuation = (result: Continuation) => {
-      // A higher reflex inherits the original request's continuation. Do not
-      // await that verdict here: the higher owner first needs our physical
-      // release, which the finally block below settles independently.
       if (takeover.preemption) void takeover.preemption.verdict.then(settleVerdict);
       else settleVerdict(result);
     };
     if (interrupted) {
-      interrupted.preemption = { reason, cause, verdict };
+      interrupted.preemption = handoff;
       this.#state = { kind: "yielding", interrupted, takeover, cause };
       interrupted.controller.abort(new BodyAbort(cause, reason));
     } else {
@@ -516,8 +446,6 @@ export class ActionRunner implements BodyOwner {
 
     const outcome = (async () => {
       try {
-        // Admission must precede release. This may terminate a navigation
-        // cleanup that needs the successor to establish a landing, but cannot steer.
         let releaseFailure: { cause: unknown } | null = null;
         try {
           if (interrupted) releaseAfterAdmission?.();
@@ -527,7 +455,6 @@ export class ActionRunner implements BodyOwner {
         const settlement = await this.#whileConnected(async () => {
           if (interrupted) await interrupted.settled;
           this.#connection.signal.throwIfAborted();
-          // A higher owner may already be reserved while this one releases.
           if (this.#currentAction() === takeover) this.#state = { kind: "takeover", action: takeover };
           this.#ownershipChanged();
           if (releaseFailure) throw releaseFailure.cause;
@@ -575,8 +502,6 @@ export class ActionRunner implements BodyOwner {
     const observed = (() => {
       try { return { evidence: request.evidence?.() ?? null }; }
       catch (error) {
-        // An observer failure must not erase physical execution results or
-        // become an uncaught exception in the periodic persistence callback.
         return { evidence: null, observationError: error instanceof Error ? error.message : String(error) };
       }
     })();
@@ -622,7 +547,13 @@ export class ActionRunner implements BodyOwner {
     };
   }
 
-  /** Idle stabilization is an owner too; admission releases it synchronously. */
+  onBeforeForegroundResume(check: () => void): () => void {
+    this.#beforeForegroundResume = check;
+    return () => {
+      if (this.#beforeForegroundResume === check) this.#beforeForegroundResume = null;
+    };
+  }
+
   holdBaseline(name: string, release: () => void): boolean {
     if (this.#state.kind !== "idle" || this.#connection.signal.aborted) return false;
     if (this.#baseline?.name === name) return true;
@@ -671,8 +602,6 @@ export class ActionRunner implements BodyOwner {
           run(context),
         );
       };
-      // Ordinary cancellation still waits for physical cleanup. Only a lost
-      // connection can settle independently: that bot can never act again.
       return await execute();
     } catch (cause) {
       return {
@@ -683,7 +612,6 @@ export class ActionRunner implements BodyOwner {
     }
   }
 
-  /** End every kind of pending work with this connection, including a reflex verdict. */
   async #whileConnected<Value>(work: () => Promise<Value>): Promise<Value> {
     this.#connection.signal.throwIfAborted();
     let rejectDisconnected!: (reason: unknown) => void;

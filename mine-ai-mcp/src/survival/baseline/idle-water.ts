@@ -4,7 +4,6 @@ import type { BodyOwner } from "../../session/body-owner.js";
 import type { Position3 } from "../../utils/index.js";
 import { isInWater } from "../perception/body.js";
 
-/** A baseline body owner, released by admission before the new owner writes controls. */
 export function attachIdleWaterControl(
   bot: Bot,
   navigation: Pick<NavigationRuntime, "active">,
@@ -20,8 +19,6 @@ export function attachIdleWaterControl(
   };
   const tick = () => {
     if (navigation.active || runner.status().owner !== "idle") {
-      // A primitive can be used directly by a scenario, outside action admission.
-      // Its controls are already live; relinquish bookkeeping without clearing them.
       ownsControls = false;
       runner.releaseBaseline("idle_water");
       anchor = null;

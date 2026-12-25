@@ -118,7 +118,6 @@ const VIEW_FRONTIER_QUERIES = [
   frontierChunkExistsQuery,
 ] as const;
 
-/** Determine the smallest scale in [1, 2, 4, 8, 16] that fits the remembered chunks in the viewport. */
 export function determineAutoZoom(
   data: SqlBotData,
   dimension: string,
@@ -153,7 +152,6 @@ export function determineAutoZoom(
   }
 }
 
-/** Refresh the real bot status, read the canonical chunk views, then render one bounded text map. */
 export function viewFrontier(
   data: SqlBotData,
   status: BotStatusSnapshot,
@@ -294,7 +292,6 @@ export function formatViewFrontierResult(result: ViewFrontierResult): string {
   return sections.join("\n\n");
 }
 
-/** Bind stored map data and a live status reader into one generic action. */
 export function createViewFrontierAction(
   data: SqlBotData,
   status: () => BotStatusSnapshot,
@@ -396,7 +393,6 @@ function aggregateCells(chunks: readonly ChunkSummary[], window: MapWindow, scal
     }
   }
 
-  // Mark any unobserved cell bordering an observed cell as an unexplored frontier boundary
   const observedCells = [...cells.entries()].filter(([, cell]) => cell.observedChunks > 0);
   for (const [key] of observedCells) {
     const [cellXStr, cellZStr] = key.split("|");
@@ -454,8 +450,6 @@ function renderMap(
   let targetCellX = targetUnexploredChunk ? floorDivide(targetUnexploredChunk.chunkX, chunksPerCell) : null;
   let targetCellZ = targetUnexploredChunk ? floorDivide(targetUnexploredChunk.chunkZ, chunksPerCell) : null;
 
-  // If at higher scales the target chunk falls in a cell with observed chunks,
-  // find the adjacent unobserved frontier cell in that direction
   if (targetCellX !== null && targetCellZ !== null) {
     const cell = cells.get(cellKey(targetCellX, targetCellZ));
     if (cell && cell.observedChunks > 0 && targetUnexploredChunk && closestFrontier) {

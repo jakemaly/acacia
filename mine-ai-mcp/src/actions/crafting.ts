@@ -42,7 +42,6 @@ export function parseCraftingRequest(input: unknown): CraftingRequest {
   return { items: [...combined].map(([itemName, count]) => ({ itemName, count })) };
 }
 
-/** The refusals craft_item and view_crafting_requirements share word for word, since both plan the same request. */
 export const craftingOutcomes = {
   unknownItems: (items: readonly string[]) =>
     `[UNKNOWN_CRAFT_ITEMS] Minecraft has no registry items named: ${items.join(", ")}.`,

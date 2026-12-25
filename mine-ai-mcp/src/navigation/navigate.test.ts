@@ -1,9 +1,3 @@
-/**
- * What `runNavigation` adds over the navigator it drives: one composed stop
- * signal, one result shape, and the words a caller reads when a route ends.
- * The navigator is a fake here so that only the wrapper is under test; the
- * engine's own stopping and cleanup are proven in `orchestration/`.
- */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { exactBlockGoal } from "./goals/index.js";
@@ -15,7 +9,6 @@ import type { NavigationEvidence, NavigationOutcome } from "./outcome.js";
 const evidence = (unrestoredPassages: NavigationEvidence["unrestoredPassages"] = []) =>
   ({ unrestoredPassages }) as unknown as NavigationEvidence;
 
-/** A navigator that records each request and settles it as the test says, or reports itself busy. */
 function fakeNavigator(
   outcome: (request: NavigationRequest) => NavigationOutcome | Promise<NavigationOutcome>,
   busyWith: string | null = null,
@@ -38,7 +31,6 @@ function fakeNavigator(
   return { navigator, requests };
 }
 
-/** Settles as stopped once the run's composed signal fires, naming what the signal carried. */
 const whenStopped = (request: NavigationRequest) =>
   new Promise<NavigationOutcome>((resolve) => {
     const signal = request.signal!;
@@ -57,7 +49,6 @@ const whenStopped = (request: NavigationRequest) =>
 const request = { movements: createMovementPolicy(), goal: exactBlockGoal({ x: 6, y: 63, z: 0 }) };
 
 test("every way a route may stop is composed into the one signal the engine takes, and only the action's is rethrown", async () => {
-  // A stop signal's words survive as the reason.
   const stop = new AbortController();
   const { navigator: stoppable } = fakeNavigator(whenStopped);
   const stopped = runNavigation(stoppable, { ...request, stopSignal: stop.signal });
@@ -68,14 +59,11 @@ test("every way a route may stop is composed into the one signal the engine take
     ["stopped", "the requested quantity is in the inventory"],
   );
 
-  // The wrapper's own patience arms a timeout the engine reads as one.
   const { navigator: patient } = fakeNavigator(whenStopped);
   const timedOut = await runNavigation(patient, { ...request, timeoutMs: 5 });
   assert.equal(timedOut.status, "stopped");
   if (timedOut.status === "stopped") assert.equal(timedOut.reason, "TimeoutError");
 
-  // The action's own cancellation is not a route result: before the run it
-  // never starts one, and during the run it is rethrown to the action runner.
   const early = new AbortController();
   early.abort(new Error("action cancelled"));
   const { navigator: unstarted, requests } = fakeNavigator(whenStopped);
@@ -130,7 +118,6 @@ test("a settled outcome becomes one result: failures in their own words, doorway
     ["stopped", "no route Doorway at 1,63,2: still open"],
   );
 
-  // A cancelled action that left a door open says so in the error it throws.
   const cancelled = new AbortController();
   await assert.rejects(
     runNavigation(

@@ -71,9 +71,6 @@ test("a reachable contact is priced as melee before a distant quarry's bow commi
 });
 
 test("a regeneration effect admits a blast barrier as it admits every other hide", () => {
-  // Water surrounds the bot except toward the creeper, so no retreat heading
-  // has safe ground. A barrier is then the only protection left, and it is
-  // hide-gated: without food, the observed effect is what permits recovery.
   const blocks: Record<string, string> = {};
   for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++)
     if (x <= 0 ? x !== 0 || z !== 0 : z !== 0) blocks[`${x},64,${z}`] = "water";

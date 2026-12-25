@@ -9,8 +9,6 @@ test("survival policy selects from facts without importing the bot, mutable stor
   const invalid = sourceImports(survival, "policy").filter(({ target, typeOnly }) => {
     if (target === "mineflayer") return true;
     if (typeOnly) return false;
-    // Food's fixed regeneration threshold is shared game data, and navigation owns its own
-    // policy section as a schema; decisions receive no live bot.
     return !(
       target.startsWith("policy/") ||
       target === "../world/food.js" ||

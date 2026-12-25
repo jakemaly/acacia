@@ -5,12 +5,10 @@ import type { EvadeReason, HostileDirective, HostileThreat } from "./response.js
 import { compareTargets, type TargetFacts } from "./target-utility.js";
 import type { Facts } from "../../../utils/facts.js";
 
-/** Intent authorizes a quarry; automatic engagement permission does not erase it. */
 export type CombatPurpose =
-  /** `quarry` names species an admitted hunt is deliberately pursuing; contact with them is fought, not fled. */
   | { readonly kind: "automatic"; readonly quarry?: readonly string[] }
   | { readonly kind: "pursuit"; readonly targetId: number; readonly minimumHealth: number }
-  | { readonly kind: "contact_defence"; readonly targetId: number }
+  | { readonly kind: "contact_defence"; readonly targetId: number; readonly quarry?: readonly string[] }
   | { readonly kind: "recovery"; readonly targetId: number | null }
   | { readonly kind: "handoff" };
 
@@ -27,7 +25,6 @@ export interface CombatContact extends HostileThreat {
   readonly utility: TargetFacts;
 }
 
-/** A single observation is consumed by a pure decision. No controls or world reads here. */
 export interface CombatDecisionFacts {
   readonly policy: Readonly<CombatPolicy>;
   readonly health: number;
@@ -40,12 +37,14 @@ export interface CombatDecisionFacts {
   readonly contacts: readonly CombatContact[];
   readonly fireball: HostileThreat | null;
   readonly unreachable: ReadonlySet<number>;
-  /** Target -> retained failed-fight entry for the current scope, independently of reachability. */
   readonly answeredFights: ReadonlyMap<number, number>;
   readonly answered: ReadonlySet<string>;
 }
 
-/** Automatic defence can hold contact without authorizing a pursuit at low health. */
+export const LOSING_GROUP = 2;
+const LOSING_GROUP_SPECIES: ReadonlySet<string> = new Set(["piglin_brute", "enderman"]);
+export const outmatchesInGroups = (name: string): boolean => LOSING_GROUP_SPECIES.has(name);
+
 export function decideFightMovement(facts: {
   readonly policy: Readonly<CombatPolicy>;
   readonly health: number;
@@ -60,7 +59,6 @@ export function decideFightMovement(facts: {
     : "pursue";
 }
 
-/** The exact pure inputs and output, converted once at the receipt boundary. */
 export function combatDecisionEvidence(
   facts: CombatDecisionFacts,
   purpose: CombatPurpose,
@@ -89,7 +87,6 @@ export function combatDecisionEvidence(
   };
 }
 
-/** Explain a refused automatic decision using its actual permissions and retained answers. */
 export function combatResponseExclusions(
   facts: CombatDecisionFacts,
   reason: string,
@@ -156,10 +153,21 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
         ? defend()
         : blocked("Withdrawal is prohibited or answered for this scope.");
   const hideAvailable = facts.hideAllowed && !answered.has("hide");
+  const quarry = new Set("quarry" in purpose ? purpose.quarry : []);
+  const hunted = (threat: CombatContact) => quarry.has(threat.name);
+  const losing = contacts.filter((threat) =>
+    outmatchesInGroups(threat.name) && threat.relationship.defend && !hunted(threat));
+  const outmatched = losing.length >= LOSING_GROUP && losing.some((threat) => threat.inContact);
+  const shelterAvailable = hideAvailable && !answered.has("recovery");
 
   if (facts.fireball && policy.melee && !answered.has("deflect"))
     return { kind: "deflect", targetId: facts.fireball.id, reason: "incoming_fireball", threats: [facts.fireball] };
   if (purpose.kind === "contact_defence" && fightAnswered(purpose.targetId)) return evade("unreachable");
+  if (purpose.kind === "contact_defence" && shelterAvailable) {
+    if (outmatched) return { kind: "hide", threats, reason: "cornered" };
+    if (health < policy.engage_min_health && contacts.some((threat) => threat.name === "enderman" && threat.inContact))
+      return { kind: "hide", threats, reason: "hurt" };
+  }
   if (purpose.kind === "contact_defence")
     return policy.melee || policy.bow || (policy.shield && facts.shield)
       ? { kind: "fight", targetId: purpose.targetId, threats }
@@ -190,12 +198,6 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
 
   const hurtBadly = health < policy.critical_health;
   if (!(hurtBadly ? threats.length > 0 : contacts.some((threat) => threat.inContact))) return { kind: "none" };
-  // An enderman teleports to its target, so withdrawal cannot separate from
-  // one; it only turns the bot's back to the next blow. Without a shelter to
-  // recover in, a wounded bot with a shield holds its ground behind it
-  // instead. In nether-idle-survival (combat-diag2 19-52-26-113Z and three
-  // more), CliffBot at 6.9 health evaded an enderman for ten to fifteen
-  // seconds, was caught every time, and died in four runs of five.
   const pursuer =
     !hideAvailable && policy.shield && facts.shield && policy.melee
       ? contacts.find(
@@ -207,14 +209,14 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
   if (hurtBadly)
     return hideAvailable && !answered.has("recovery") ? { kind: "hide", threats, reason: "hurt" } : evade("hurt");
   if (!policy.melee && !policy.bow) return evade("withdraw");
-  // A hunted species is the request's objective. Health rules above still
-  // withdraw from it; nothing below does, because the hunt owns giving up on
-  // a quarry it cannot fight, and it does so by its own stop counts.
-  const quarry = new Set(purpose.kind === "automatic" ? (purpose.quarry ?? []) : []);
-  const hunted = (threat: CombatContact) => quarry.has(threat.name);
-  // Closing on an incidental archer without a usable shield or bow exposes
-  // the bot for several arrow volleys; prefer one withdrawal while there is
-  // still room, but keep close defence and explicit hunts available.
+  if (outmatched) {
+    if (shelterAvailable) return { kind: "hide", threats, reason: "cornered" };
+    if (policy.retreat && !answered.has("evade")) return evade("withdraw");
+  }
+  const needsRangedRecovery =
+    (facts.burning || !policy.shield || !facts.shield) && contacts.every((threat) => threat.ranged && !threat.inReach);
+  if (health < policy.engage_min_health && hideAvailable && !answered.has("recovery") && needsRangedRecovery)
+    return { kind: "hide", threats, reason: "hurt" };
   if (
     policy.retreat &&
     !answered.has("evade") &&
@@ -248,10 +250,6 @@ export function decideCombatResponse(facts: CombatDecisionFacts, purpose: Combat
     (!facts.weapon || (creepers.length > 1 && (!policy.bow || !facts.rangedWeapon)))
   )
     return evade("creeper");
-  const needsRangedRecovery =
-    (facts.burning || !policy.shield || !facts.shield) && contacts.every((threat) => threat.ranged && !threat.inReach);
-  if (health < policy.engage_min_health && hideAvailable && !answered.has("recovery") && needsRangedRecovery)
-    return { kind: "hide", threats, reason: "hurt" };
   if (facts.unreachable.has(target.id) && !(health >= policy.engage_min_health && target.inReach))
     return hunted(target) ? { kind: "none" } : evade("unreachable");
   if (health < policy.engage_min_health) {

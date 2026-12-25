@@ -3,7 +3,6 @@ import { Vec3 } from "vec3";
 
 const CHESTS = new Set(["chest", "trapped_chest", "ender_chest"]);
 
-/** A chest lid cannot open beneath an opaque full cube. Glass and slabs leave it usable. */
 export function chestOpeningObstruction(bot: Bot, name: string, position: Vec3): string | null {
   if (!CHESTS.has(name)) return null;
   const above = bot.blockAt(position.offset(0, 1, 0));

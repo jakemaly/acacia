@@ -12,9 +12,6 @@ import { ActionRunner } from "../../runner/action-runner.js";
 import type { CombatController } from "../../survival/combat/contract.js";
 import { createShootDragonAction } from "./index.js";
 
-// The shot itself is proven beside EndCombat (survival/combat/end/shoot-dragon.test.ts)
-// and the observation beside DragonShotObservation; this file proves only what
-// the action adds: one observation carried across a takeover and its resume.
 function fixture() {
   let drawing = false, releases = 0;
   const dragon = { id: 42, name: "ender_dragon", isValid: true, position: new Vec3(30, 84, 0),

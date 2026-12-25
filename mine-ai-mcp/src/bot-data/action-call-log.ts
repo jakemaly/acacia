@@ -18,7 +18,6 @@ export interface ActionResponseInput {
   readonly response: unknown;
 }
 
-/** Make one accepted MCP action request visible before its action begins. */
 export function recordActionRequest(data: SqlBotData, botId: string, request: ActionRequestInput): number {
   const requestJson = serializeJson(request.request, "request");
 
@@ -34,7 +33,6 @@ export function recordActionRequest(data: SqlBotData, botId: string, request: Ac
   }, { name: "recordActionRequest" });
 }
 
-/** Complete one recorded request with the exact MCP response produced for its caller. */
 export function recordActionResponse(data: SqlBotData, response: ActionResponseInput): void {
   const responseJson = serializeJson(response.response, "response");
   const incidents = JSON.stringify(readRequestIncidents(data, response.requestId));

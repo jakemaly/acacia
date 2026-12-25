@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { ExecutionScope } from "../../execution/execution-scope.js";
 import { CombatProgress, combatProgressSchema } from "./progress.js";
 
-/** Physical effects keep their lifetime across ticks; this names their current owner. */
 export const combatPhaseSchema = z.enum([
   "decide",
   "approach",
@@ -34,8 +33,6 @@ export const combatExecutionSnapshotSchema = z.object({
 });
 export type CombatExecutionSnapshot = z.output<typeof combatExecutionSnapshotSchema>;
 
-/** Every state names the observation it is trying to obtain. Returning from an
- * effect, refreshing a shield, and changing state do not establish that observation. */
 export const COMBAT_PHASE_CONTRACTS: Record<CombatPhase, string> = {
   decide: "A changed scene permits the next combat effect.",
   approach: "An observed route step reaches new ground or a usable attack position.",
@@ -55,8 +52,6 @@ export const COMBAT_PHASE_CONTRACTS: Record<CombatPhase, string> = {
   observe_shot: "Server death or explosion evidence settles the already released shot.",
 };
 
-/** A phase names the controller's current work. Repeated hold ticks remain one
- * phase; nested effects temporarily own it and then return to their caller. */
 export class CombatExecution {
   readonly progress = new CombatProgress();
   constructor(

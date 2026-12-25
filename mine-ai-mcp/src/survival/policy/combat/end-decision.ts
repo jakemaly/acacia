@@ -5,7 +5,6 @@ export type EndResponse =
   | { readonly kind: "evade" }
   | { readonly kind: "constrained"; readonly field: "retreat" | "melee" | "bow" | "melee,bow"; readonly reason: string };
 
-/** The End request and its reflex share authority at each physical boundary. */
 export function decideEndResponse(
   policy: Readonly<CombatPolicy>,
   danger: boolean,

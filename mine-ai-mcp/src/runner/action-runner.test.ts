@@ -11,9 +11,10 @@ import {
   type ActionExecution,
 } from "../actions/index.js";
 import { ReflexDriver } from "../survival/control/driver.js";
+import type { ReflexName } from "../survival/control/contract.js";
 import { attachFootingReflex } from "../survival/reflexes/footing.js";
 import { deferred, nextTurn } from "../test-support/async.js";
-import { BodyAbort } from "../session/abort.js";
+import { BodyAbort, type Continuation } from "../session/abort.js";
 import { ActionRunner } from "./action-runner.js";
 
 const stubInputSchema = z.object({ block_name: z.string().optional() });
@@ -21,7 +22,6 @@ const stubResultSchema = actionResultSchema({});
 type StubResult = z.output<typeof stubResultSchema>;
 type StubAction = Action<"stub", { block_name: string }, StubResult>;
 
-/** One stub action so the runner is tested without any physics. */
 function stubAction(
   execute: NonNullable<StubAction["execute"]>,
   execution: ActionExecution = { kind: "task" },
@@ -47,7 +47,6 @@ function stubAction(
   });
 }
 
-/** A task that yields to any abort by throwing its reason, and counts its runs. */
 function preemptible(runs: { count: number }, execution: ActionExecution): StubAction {
   return stubAction(async (_request, context) => {
     runs.count += 1;
@@ -56,7 +55,6 @@ function preemptible(runs: { count: number }, execution: ActionExecution): StubA
   }, execution);
 }
 
-/** Let the executor start: the runner prepares a task a microtask after `run` returns. */
 async function started(runs: { count: number }, count: number): Promise<void> {
   for (let turn = 0; turn < 50 && runs.count < count; turn += 1) await nextTurn();
   assert.equal(runs.count, count);
@@ -66,8 +64,6 @@ async function untilOwner(runner: ActionRunner, owner: string): Promise<void> {
   for (let turn = 0; turn < 50 && runner.status().owner !== owner; turn += 1) await nextTurn();
   assert.equal(runner.status().owner, owner);
 }
-
-// ── Admission and the foreground action ──────────────────────────────────────
 
 test("a task owns the preparation that runs before its executor", async () => {
   const calls: string[] = [];
@@ -210,8 +206,6 @@ test("an action without a highlighter skips collection display work", async () =
   assert.equal(visited, 0);
 });
 
-// ── Reflex claims on the body ────────────────────────────────────────────────
-
 test("a claim waits for the interrupted owner to settle and keeps the session exclusive", async () => {
   const interruptedMaySettle = deferred();
   let claimStarted = false;
@@ -237,8 +231,6 @@ test("a claim waits for the interrupted owner to settle and keeps the session ex
 
   interruptedMaySettle.resolve();
   const interrupted = await foregroundOutcome;
-  // The reflex handed the request back unfinished: it failed for the reflex's
-  // reason, which only a model cancellation would report as cancelled.
   assert.deepEqual(interrupted.result, {
     kind: "runtime_failure",
     status: "failed",
@@ -358,8 +350,6 @@ test("higher priority reflexes request cancellation but cannot drive until the p
   assert.equal(higherStarted, true);
 });
 
-// ── Preemption and resumption of the interrupted request ─────────────────────
-
 test("a resumable task preempted by a reflex runs again once the body is handed back fit", async () => {
   const runs = { count: 0 };
   const task = stubAction(
@@ -436,14 +426,6 @@ test("a request executor starts only after admission and is reused with fresh at
   assert.equal(signals[1]!.aborted, false);
 });
 
-/**
- * A preempted task is resumed only when all three agree: the task declared its
- * request safe to repeat, the reflex handed the body back fit, and nobody
- * cancelled during the handoff. Each row withholds one and ends after its
- * single run, with no interruption reported as survived. A request the reflex
- * handed back unfinished failed, for the reflex's reason; only the model's own
- * cancellation reports cancelled.
- */
 const unresumed: ReadonlyArray<{
   readonly name: string;
   readonly execution: ActionExecution;
@@ -647,7 +629,82 @@ for (const finish of ["complete", "cancel", "disconnect", "refuse"] as const) {
   });
 }
 
-// ── Higher reflexes and the footing handoff ──────────────────────────────────
+for (const outcome of ["resume", "return", "cancel", "cleared"] as const) {
+  test(`fire handoff rechecks footing and hostile responses before foreground (${outcome})`, async () => {
+    const runner = new ActionRunner();
+    const bot = Object.assign(new EventEmitter(), { health: 9, game: { dimension: "the_nether" } }) as unknown as Bot;
+    await using driver = new ReflexDriver(bot, runner);
+    const order: string[] = [];
+    const pending = runner.run(stubAction(async (_request, { signal }) => {
+      order.push("foreground");
+      if (order.length === 1) {
+        assert.ok(signal);
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        signal.throwIfAborted();
+      }
+      return { status: "succeeded" };
+    }, { kind: "resumable_task" }), { block_name: "stone" });
+    const active = new Set<ReflexName>(["fire_reflex", "recover_footing", "hostile_reflex"]);
+    const response = (name: ReflexName, verdict: Continuation = { kind: "resume" }) => {
+      const finish = deferred();
+      driver.register({
+        name,
+        sense: () => active.has(name) ? { kind: "observed", danger: true, evidence: true } : null,
+        decide: () => ({ kind: "respond", name, response: true, reason: name }),
+        facts: () => ({ capability: name, response: name, scope: "test", facts: () => null, permissions: () => null }),
+        act: async () => {
+          order.push(name);
+          await finish.promise;
+          active.delete(name);
+        },
+        continuation: () => verdict,
+        failure: () => null,
+        describe: () => null,
+      });
+      return finish;
+    };
+    const fire = response("fire_reflex");
+    const footing = response("recover_footing");
+    const hostile = response("hostile_reflex", outcome === "return"
+      ? { kind: "return", reason: "Could not escape the attacker." }
+      : outcome === "cancel" ? { kind: "cancel", cause: { kind: "death" } } : { kind: "resume" });
+    try {
+      await nextTurn();
+      bot.emit("physicsTick");
+      await nextTurn();
+      assert.deepEqual(order, ["foreground", "fire_reflex"]);
+      if (outcome === "cleared") active.clear();
+      fire.resolve();
+      await nextTurn();
+      if (outcome === "cleared") {
+        assert.deepEqual(order, ["foreground", "fire_reflex", "foreground"]);
+        assert.equal((await pending).result.status, "succeeded");
+        return;
+      }
+
+      assert.deepEqual(order, ["foreground", "fire_reflex", "recover_footing"]);
+      footing.resolve();
+      await nextTurn();
+      assert.deepEqual(order, ["foreground", "fire_reflex", "recover_footing", "hostile_reflex"]);
+      hostile.resolve();
+      const result = await pending;
+      if (outcome === "resume") {
+        assert.deepEqual(order, ["foreground", "fire_reflex", "recover_footing", "hostile_reflex", "foreground"]);
+        assert.equal(result.result.status, "succeeded");
+      } else {
+        assert.deepEqual(order, ["foreground", "fire_reflex", "recover_footing", "hostile_reflex"]);
+        assert.equal(result.result.status, outcome === "return" ? "failed" : "cancelled");
+        if (outcome === "return") assert.match(result.result.error ?? "", /Could not escape the attacker/);
+      }
+    } finally {
+      active.clear();
+      fire.resolve();
+      footing.resolve();
+      hostile.resolve();
+      await pending;
+    }
+  });
+}
 
 test("an admitted footing claim releases navigation before its recovery takes the airborne body", async () => {
   const runner = new ActionRunner();
@@ -894,8 +951,6 @@ test("a refused footing claim cannot release another reflex's navigation", async
     await reflex[Symbol.asyncDispose]();
   }
 });
-
-// ── Disconnect ───────────────────────────────────────────────────────────────
 
 test("disconnect fails an executor that never settles and permanently closes admission", async () => {
   const runner = new ActionRunner();

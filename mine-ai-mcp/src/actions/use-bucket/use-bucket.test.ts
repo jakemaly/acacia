@@ -16,9 +16,7 @@ function key(position: { x: number; y: number; z: number }): string {
   return `${position.x},${position.y},${position.z}`;
 }
 
-/** A pool world: stone floor at y 63, a water source at 4,63,0 and lava sources at 8..9,63,0, air above. */
 function poolWorld(held: string | null = null) {
-  /** Cells as the tests name them; the reader below gives each its collision shape and properties. */
   const blocks = new Map<
     string,
     Pick<FakeBlock, "name" | "stateId" | "position"> & {
@@ -60,7 +58,6 @@ function poolWorld(held: string | null = null) {
       blockAt(x, y, z) {
         const block = bot.blockAt(new Vec3(x, y, z))!;
         const Block = prismarineBlock("1.21.4");
-        // A cell named with properties is built from them; the rest keep their exact state id.
         const properties = block.getProperties();
         return observeMineflayerBlock(
           Object.keys(properties).length > 0
@@ -96,7 +93,6 @@ function poolWorld(held: string | null = null) {
       if (use.item.name === "water_bucket") {
         for (const cell of use.expectedCells ?? [])
           put(new Vec3(cell.position.x, cell.position.y, cell.position.z), "water", water.minStateId, "empty");
-        // Water above the lava pool turns both sources to obsidian.
         put(new Vec3(8, 63, 0), "obsidian", obsidian.minStateId, "block");
         put(new Vec3(9, 63, 0), "obsidian", obsidian.minStateId, "block");
       }
@@ -107,7 +103,6 @@ function poolWorld(held: string | null = null) {
 }
 
 test("a fill may omit its cell, but a pour must name the cell the liquid ends up in", () => {
-  // The partial-cell refusal is the shared rule proven in cell.test.ts.
   assert.deepEqual(parseUseBucketRequest({ action: "fill" }), { action: "fill", liquid: "water", cell: null });
   assert.deepEqual(parseUseBucketRequest({ action: "pour", liquid: "lava", x: 1, y: 2, z: 3 }), {
     action: "pour",
@@ -128,11 +123,6 @@ test("fill finds the nearest source, looks at its surface, and confirms the full
   assert.match(formatUseBucketResult(result), /Filled the bucket with \*\*water\*\*/);
 });
 
-/**
- * The server sends the filled bucket and the emptied source in the same tick,
- * but the inventory packet can arrive first. An evidence tour on 2026-10-25
- * confirmed a fill 8 ms in and reported the source still standing.
- */
 test("fill waits for the source to empty, not only for the full bucket", async () => {
   const { bot, blocks, dependencies } = poolWorld("bucket");
   const result = await useBucket(
@@ -141,7 +131,6 @@ test("fill waits for the source to empty, not only for the full bucket", async (
     {},
     {
       ...dependencies,
-      // `useItemAt`'s loop, one tick per step: the bucket lands, then the block update.
       useItem: async (_bot, use) => {
         const arrivals = [
           () => Object.defineProperty(bot, "heldItem", { get: () => ({ name: "water_bucket" }) }),
@@ -245,11 +234,6 @@ test("fill checks visible sources beyond the first three blocked candidates", as
   assert.deepEqual(result.bucket.target, { x: 4, y: 63, z: 0 });
 });
 
-/**
- * Run 10 named a flowing cell and the action walked five seconds to it,
- * digging with the pickaxe on the way, before reading the block and refusing
- * it. A cell that is already wrong is wrong now.
- */
 test("fill refuses a named cell that is not a source, without walking to it", async () => {
   const { bot, dependencies } = poolWorld();
   let routes = 0;
@@ -272,7 +256,6 @@ test("fill refuses a named cell that is not a source, without walking to it", as
 
 test("a fill named at a flowing cell scoops the source feeding it", async () => {
   const { bot, blocks, dependencies, uses } = poolWorld("bucket");
-  // Water spilling east from the source at 4,63,0 along the shelf above it.
   for (let x = 4; x <= 7; x += 1) {
     const position = new Vec3(x, 64, 0);
     blocks.set(`${x},64,0`, {
@@ -323,8 +306,6 @@ test("pour aims where the ray actually lands in the named cell, and counts the o
     {},
     {
       ...dependencies,
-      // A route that arrives, because where the bot stands is what decides
-      // whether any ray reaches the named cell at all.
       navigate: async () => {
         bot.entity.position.set(6.5, 64, 0.5);
         return { status: "completed", elapsedMs: 0 };
@@ -333,8 +314,6 @@ test("pour aims where the ray actually lands in the named cell, and counts the o
   );
 
   assert.equal(result.status, "succeeded");
-  // The shore cell beside the pool: the only ray that lands there is the one
-  // onto the top of the stone under it.
   assert.equal(uses.length, 1);
   const use = uses[0] as { item: string; lookAt: Vec3 };
   assert.equal(use.item, "water_bucket");

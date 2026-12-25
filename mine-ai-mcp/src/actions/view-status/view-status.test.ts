@@ -10,7 +10,6 @@ import { botFixture, registry } from "../../test-support/bot.js";
 import { temporaryBotData } from "../../test-support/bot-data.js";
 import { recordEvent } from "../../bot-data/index.js";
 
-/** The forked Mineflayer's entity tracking, which owns the bot's own metadata. */
 const injectEntities = createRequire(import.meta.url)("mineflayer/lib/plugins/entities.js") as (bot: Bot) => void;
 
 const idleActivity = () => ({ owner: "idle" as const, activeAction: null });
@@ -19,7 +18,6 @@ function stack(slot: number, name: string, count: number) {
   return { slot, name, count };
 }
 
-/** One loaded entity, typed as the live server types it: a numeric registry id plus Mineflayer's category. */
 function loaded(id: number, name: string, position: Vec3) {
   const registered = registry.entitiesByName[name];
   if (!registered) throw new Error(`no entity named ${name} in the 1.21.4 registry`);
@@ -34,11 +32,6 @@ function loaded(id: number, name: string, position: Vec3) {
   };
 }
 
-/**
- * A bot asleep at night beside its base, with players, mobs of every kind, and
- * two drops loaded. The far ones are outside the sixteen-block nearby range and
- * inside the loaded chunks, which is the distinction the mob summary exists for.
- */
 function liveBot(): Bot {
   const slots: ({ name: string; count: number } | null)[] = new Array(46).fill(null);
   slots[5] = stack(5, "diamond_helmet", 1);
@@ -88,7 +81,6 @@ test("status does not expose online player identities", (t) => {
 });
 
 test("reports the observed clock without predicting daylight outside the Overworld", (t) => {
-  // Servers may supply a custom dimension beyond Mineflayer's built-in union.
   for (const dimension of ["the_nether", "the_end", "custom_dimension"]) {
     const bot = liveBot();
     Object.assign(bot.game, { dimension });
@@ -158,9 +150,6 @@ test("reports vitals, the clock, position, inventory, and loaded neighbours from
       { slot: 45, location: "off-hand", name: "shield", count: 1, held: false, durability: null },
     ],
   });
-  // Players, the bot's own entity, and dropped items are in no mob category, and
-  // the loaded-mob summary reaches entities the bounded threat list cannot: the
-  // slime sixty blocks off is loaded but outside the sixteen-block hostile range.
   assert.deepEqual(situation.nearby, {
     rangeBlocks: 16,
     players: [],
@@ -293,7 +282,6 @@ test("public status reports own air, burning, lava, per-slot durability and live
   metadata[keys.indexOf("air_supply")] = -2;
   metadata[keys.indexOf("shared_flags")] = 1;
   Object.assign(bot.entity, { metadata, isInLava: true });
-  // This value can come from another entity in older Mineflayer. It must not be used.
   bot.oxygenLevel = 20;
   Object.assign(bot.inventory.slots[5]!, { maxDurability: 363, durabilityUsed: 362 });
   Object.assign(bot.inventory.slots[45]!, { maxDurability: 336, durabilityUsed: 336 });
@@ -461,19 +449,11 @@ test("landing head preparation is reported only from observed fountain geometry"
   assert.match(rendered, /prepare_dragon_perch.*attack_dragon_perch/);
 
   bot.findBlocks = (() => []) as Bot["findBlocks"];
-  // The cached observation remains usable only while the actual fountain
-  // blocks are loaded. A missing search result alone does not erase them.
   bot.blockAt = (() => null) as Bot["blockAt"];
   const unknown = observeLiveSituation(bot, temporaryBotData({ botId: "TestBot", closeAfter: t }), idleActivity);
   assert.equal(unknown.endFight.dragons[0]?.landingHeadEstimate, null);
 });
 
-/**
- * The water bucket is the one carried item that changes how far a route will
- * fall, and a model cannot read that off the stack list: three blocks without
- * one, eighty with. The report says so both ways round, and it names the
- * missing bucket rather than reporting a bare unavailable.
- */
 test("reports which movements the carried inventory unlocks, and what blocks the rest", (t) => {
   const data = () => temporaryBotData({ botId: "TestBot", closeAfter: t });
   const report = (bot: Bot) =>
@@ -499,10 +479,8 @@ test("reports which movements the carried inventory unlocks, and what blocks the
   assert.deepEqual(wet.mobility.bucketDrop, { available: true, maximumBlocks: 80, blockedBy: [] });
   assert.deepEqual(wet.mobility.fallSave, { available: true, blockedBy: [] });
   assert.equal(wet.mobility.waterBuckets, 1);
-  // A stocked bot pays no standing text for a capability it already has.
   assert.match(report(carried), /### Mobility\n- Water buckets carried: 1\n- Scaffold placement/);
 
-  // A full bucket is no help where the pour boils off before anything lands in it.
   Object.assign(carried.game, { dimension: "the_nether" });
   const nether = observeLiveSituation(carried, data(), idleActivity);
   assert.deepEqual(nether.mobility.bucketDrop.blockedBy, ["water_evaporates_here"]);
@@ -512,7 +490,6 @@ test("reports which movements the carried inventory unlocks, and what blocks the
     /- Water buckets carried: 1; no planned bucket drops or emergency fall saves \(water evaporates in this dimension\)/,
   );
 
-  // Nothing admitted to place: the route keeps its drops and loses its climbs.
   const unarmed = liveBot();
   unarmed.inventory.items = () => [stack(36, "stone_pickaxe", 1)] as never;
   const noScaffold = observeLiveSituation(unarmed, data(), idleActivity);
@@ -523,14 +500,6 @@ test("reports which movements the carried inventory unlocks, and what blocks the
   );
 });
 
-// default/observation/loaded-mobs: on generated worlds the live registry was
-// asked whether any loaded entity in a mob category carried a type outside
-// MOB_KINDS, which the summary would drop without a word. That depends only on
-// the 1.21.4 registry, not on what a seed happened to spawn, so ask it of every
-// entity the registry files under a mob category. The one exception is the
-// evoker's fangs, an attack effect the registry files as a hostile "other":
-// leaving it out of the mob census is correct, and listing it here means a new
-// exception has to be named rather than slipping through.
 const NOT_A_MOB = new Set(["evoker_fangs"]);
 test("every 1.21.4 entity in a mob category has a published mob kind", () => {
   const mobs = registry.entitiesArray.filter((entity) =>
@@ -542,28 +511,20 @@ test("every 1.21.4 entity in a mob category has a published mob kind", () => {
   assert.deepEqual(unpublished, []);
 });
 
-/**
- * respawn-metadata: a death in lava left the dead body's burning flag on the
- * respawned bot, so status said it was burning in a fresh life. The respawn
- * packet says whether entity data survives; a death respawn does not keep it.
- */
 test("a death respawn clears the own burning flag, and a respawn that keeps entity data keeps it", (t) => {
   const bot = liveBot();
   const data = temporaryBotData({ botId: "TestBot", closeAfter: t });
   const client = new EventEmitter();
   Object.assign(bot, { _client: client, version: "1.21.4", supportFeature: registry.supportFeature });
   injectEntities(bot);
-  // The plugin tracks the bot's own entity under its id, as after login.
   bot.entities[bot.entity.id] = bot.entity;
   const flags = registry.entitiesByName.player!.metadataKeys!.indexOf("shared_flags");
   const burning = () => observeLiveSituation(bot, data, idleActivity).vitals.burning;
 
   client.emit("entity_metadata", { entityId: bot.entity.id, metadata: [{ key: flags, type: "byte", value: 1 }] });
   assert.equal(burning(), true);
-  // Changing dimension keeps attributes and entity data (bits 0 and 1).
   client.emit("respawn", { copyMetadata: 3 });
   assert.equal(burning(), true);
-  // A death respawn keeps neither: the new life has not been observed yet.
   client.emit("respawn", { copyMetadata: 0 });
   assert.equal(burning(), null);
   client.emit("entity_metadata", { entityId: bot.entity.id, metadata: [{ key: flags, type: "byte", value: 0 }] });

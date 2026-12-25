@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CombatProgress } from "./progress.js";
+
+test("new route cells and incidental defensive hits do not renew an unproductive pursuit", () => {
+  const progress = new CombatProgress(0);
+  assert.equal(progress.pursuingWithoutClosure(12, 0), false);
+  progress.milestone("route_step", "3,64,2", 9_000);
+  progress.confirmedHit(false, 9_900);
+  assert.equal(progress.pursuingWithoutClosure(11.5, 10_000), true);
+  assert.equal(progress.pursuingWithoutClosure(10.5, 10_100), false);
+  progress.confirmedHit(true, 20_000);
+  assert.equal(progress.pursuingWithoutClosure(10.5, 20_000), false);
+});
 import { Budgets } from "../state/budgets.js";
 import { ProtectedAttackProgress } from "./attack-progress.js";
 

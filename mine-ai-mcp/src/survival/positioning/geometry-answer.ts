@@ -3,8 +3,6 @@ import type { WorldView } from "../../navigation/world/world.js";
 import type { AnsweredScope } from "../state/answered.js";
 import type { Facts } from "../../utils/facts.js";
 
-/** A failed geometry attempt watches only its declared search region. Subscriptions
- * begin when Answered captures settlement, after the attempt's own block edits. */
 export function geometryAnswer(world: WorldView, origin: Vec3, radius: number, scope: AnsweredScope): AnsweredScope {
   let changed: Facts = null;
   let unsubscribe: (() => void) | null = null;

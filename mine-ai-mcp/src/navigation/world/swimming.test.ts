@@ -8,6 +8,8 @@ import type { ResolvedGoal } from "../goals/goal.js";
 import { headOutOfLiquidGoal } from "../goals/index.js";
 import { IncrementalSearch } from "../search/search.js";
 import { createMovementCatalogue } from "../movements/catalogue.js";
+import prismarineBlock from "prismarine-block";
+import { observeMineflayerBlock } from "../mineflayer/world.js";
 
 function pool() {
   const world = new MemoryWorld();
@@ -82,7 +84,6 @@ test("depth holding arrests inherited momentum and stays in a band under pinned 
     swimTravelTicks({ x: 0, y: 61, z: 0 }, { x: 0, y: 63, z: 0 }));
 });
 
-/** PocketSwimmer's room: water three deep under a sealed ceiling, air over its far end. */
 function sealedRoom() {
   const world = new MemoryWorld();
   const water = { stateId: 2, traits: { empty: true, liquid: "water" as const, liquidSource: true, safeToBreak: false } };
@@ -107,18 +108,15 @@ test("a dive whose goal ends in air reaches air a ceiling hides, within its budg
       policy: createMovementPolicy({ allowDigging: false, allowPlacing: false, dive }),
     },
   }).advance({ maximumMilliseconds: Infinity });
-  // A planned dive asks every cell for its own way up; under the ceiling none has one.
   assert.notEqual(search({ origin: feet, airTicks: 300 }).kind, "complete");
   const escape = search({ origin: feet, airTicks: 300, ascent: "goal" });
   assert.equal(escape.kind, "complete");
   if (escape.kind !== "complete") return;
   assert.ok(escape.plan.end.x >= 6 && escape.plan.end.y === 61, `surfaced at ${JSON.stringify(escape.plan.end)}`);
-  // Six blocks of swimming is 92 ticks: a 60-tick budget cannot reach the pocket.
   assert.notEqual(search({ origin: feet, airTicks: 60, ascent: "goal" }).kind, "complete");
 });
 
 test("a dive whose goal ends in air digs up through a roof it may break; a planned dive does not", () => {
-  // SealedDiver's chamber: water three deep under two blocks of stone, air above.
   const world = new MemoryWorld();
   const water = { stateId: 2, traits: { empty: true, liquid: "water" as const, liquidSource: true, safeToBreak: false } };
   for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (let y = 58; y <= 66; y++) {
@@ -136,7 +134,6 @@ test("a dive whose goal ends in air digs up through a roof it may break; a plann
       policy: createMovementPolicy({
         allowPlacing: false,
         ...(dive && { dive }),
-        // The Mineflayer policy's rule: a break beside a water source floods.
         confirmBreak: (_block, { x, y, z }, view) =>
           [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
             const beside = view.blockAt(x + dx!, y, z + dz!);
@@ -152,15 +149,12 @@ test("a dive whose goal ends in air digs up through a roof it may break; a plann
   const escape = search({ origin: feet, airTicks: 400, ascent: "goal" });
   assert.equal(escape.kind, "complete");
   if (escape.kind !== "complete") return;
-  // One break opens the cell over the surface: the head is in air beneath the second.
   assert.deepEqual(escape.plan.end, { x: 0, y: 61, z: 0 });
   assert.deepEqual(escape.plan.steps.flatMap(({ operations }) => operations.filter(({ kind }) => kind === "break")
     .map((operation) => "position" in operation ? operation.position : null)), [{ x: 0, y: 62, z: 0 }]);
 });
 
 test("rising reaches air through flowing water and plants, which a planned dive refuses, but not through a ceiling", () => {
-  // cast-obsidian's spawn column: the bot in its own poured bucket, flowing
-  // water at its feet and head, air two blocks up.
   const world = new MemoryWorld();
   const read = (x: number, y: number, z: number) => world.blockAt(x, y, z);
   const flowing = { stateId: 3, traits: { empty: true, liquid: "water" as const, liquidSource: false } };
@@ -170,10 +164,31 @@ test("rising reaches air through flowing water and plants, which a planned dive 
   const feet = { x: 0, y: -50, z: 0 };
   assert.equal(openWaterSurface(read, feet), null, "planning still asks for still water");
   assert.deepEqual(risingSurface(read, feet), { x: 0, y: -49, z: 0 });
-  // Kelp counts as water to rise through.
   world.load({ x: 0, y: -48, z: 0 }, { stateId: 5, traits: { empty: true, waterlogged: true } });
   assert.deepEqual(risingSurface(read, feet), { x: 0, y: -48, z: 0 });
-  // A ceiling closes the column.
   world.load({ x: 0, y: -47, z: 0 }, { stateId: 1 });
   assert.equal(risingSurface(read, feet), null);
+});
+
+test("the archived flooded cave cannot settle the breath goal under waterlogged glow lichen", () => {
+  const world = new MemoryWorld();
+  const feet = { x: 287, y: 40, z: -507 };
+  const head = { ...feet, y: 41 };
+  const blocks = prismarineBlock("1.21.4");
+  const load = (cell: typeof feet, state: string) => {
+    world.load(cell, observeMineflayerBlock(blocks.fromString(`minecraft:${state}`, 0)));
+  };
+  load(feet, "water[level=0]");
+  load(head, "glow_lichen[down=false,east=false,north=false,south=false,up=true,waterlogged=true,west=false]");
+  load({ ...feet, y: 42 }, "granite");
+  const read = (x: number, y: number, z: number) => world.blockAt(x, y, z);
+  const goal = headOutOfLiquidGoal().resolve(observation(feet.x, feet.y, feet.z));
+  assert.ok(goal.kind === "active");
+  const { node } = planningStart(feet);
+  assert.equal(risingSurface(read, feet), null);
+  assert.equal(goal.isSatisfied(node, world), false);
+
+  load(head, "air");
+  assert.deepEqual(risingSurface(read, feet), feet);
+  assert.equal(goal.isSatisfied(node, world), true);
 });

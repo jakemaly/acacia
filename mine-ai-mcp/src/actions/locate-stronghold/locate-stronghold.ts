@@ -28,7 +28,6 @@ import { direction, triangulate, type Bearing } from "./triangulation.js";
 const horizontalDistance = (a: { x: number; z: number }, b: { x: number; z: number }) =>
   Math.hypot(a.x - b.x, a.z - b.z);
 
-/** Full-height loaded-column observation; common masonry is never a success predicate. */
 export function loadedStrongholdFrame(bot: Bot, center: { x: number; z: number }, radius: number) {
   const block = bot.registry.blocksByName.end_portal_frame;
   if (!block) return null;
@@ -43,7 +42,6 @@ export function loadedStrongholdFrame(bot: Bot, center: { x: number; z: number }
   return found ? { block: "end_portal_frame" as const, position: { x: found.x, y: found.y, z: found.z } } : null;
 }
 
-/** Survey successive chunk columns inside the caller's requested search area. */
 function* survey(center: { x: number; z: number }, radius: number) {
   for (let ring = 16; ring <= radius; ring += 16) {
     for (let x = -ring; x <= ring; x += 16) {
@@ -56,10 +54,6 @@ function* survey(center: { x: number; z: number }, radius: number) {
 }
 
 export interface LocateStrongholdOptions {
-  /**
-   * Settle windows for recovering a thrown eye's drop. Production omits them;
-   * a test shortens them so a drop that never appears lapses for real.
-   */
   readonly eyeRecoverySettleMs?: EyeRecoverySettleMs;
 }
 
@@ -162,12 +156,10 @@ async function locate(
     assertActive();
     const eye = bot.inventory.items().find((item) => item.name === "ender_eye");
     if (!eye) throw new Error("No carried Eyes of Ender remain; saved bearings can be resumed after supplying eyes.");
-    // Spawn packets have no thrower ID. Avoid attributing a nearby player's
-    // simultaneous throw to this bot; pre-existing eyes are never adopted.
     if (
       Object.values(bot.entities).some(
-        (entity) =>
-          entity !== bot.entity && entity.type === "player" && entity.position.distanceTo(bot.entity.position) < 6,
+        (entity) => entity !== bot.entity && entity.type === "player" &&
+          bot.players[entity.username ?? ""]?.gamemode !== 3 && entity.position.distanceTo(bot.entity.position) < 6,
       )
     )
       throw new Error(
@@ -200,8 +192,6 @@ async function locate(
           `[STRONGHOLD_MISSING_SUPPLIES] Departure paused. Missing recommended items: ${missing.map((item) => `${item.recommendation} (${item.carried}/${item.required})`).join("; ")}. Set continue_without_recommended_items: true to continue anyway.`,
         );
     }
-    // A cancelled flight keeps its bearing. On resume, recover a still-loaded
-    // local drop before departing or returning the saved estimate.
     const resumed = store.read().at(-1);
     if (resumed?.state === "observed" && resumed.end_json) {
       await recoverEyeDrop(bot, navigation, resumed.end_json, context.signal, options.eyeRecoverySettleMs);
@@ -218,9 +208,6 @@ async function locate(
       const previous = bearings.at(-2);
       estimate = latest && previous ? triangulate(previous, latest) : null;
       const last = observations.at(-1);
-      // Directly above the target, a native eye can descend almost vertically.
-      // That is a local estimate to survey, not a reason to spend every eye
-      // trying to obtain a horizontal bearing from the same place.
       const descending =
         last?.state === "observed" &&
         last.start_json &&
@@ -238,9 +225,6 @@ async function locate(
       if (!estimate) {
         if (!latest) throw new Error("No horizontal eye bearing is available.");
         const heading = direction(latest)!;
-        // Begin with 32 blocks of parallax. If the last pair was unusable,
-        // double its lateral separation rather than spending eyes on the same
-        // poorly conditioned geometry. Saved origins preserve this on resume.
         const sideways = { x: -heading.z, z: heading.x };
         const separation = previous
           ? Math.abs(
@@ -252,8 +236,6 @@ async function locate(
         continue;
       }
       await walk(nearXzGoal({ x: Math.floor(estimate.x), z: Math.floor(estimate.z) }, 8));
-      // One fresh local bearing refines an estimate made far away. A resumed
-      // local throw already in SQLite is reused instead of spending another.
       if (latest && !descending && horizontalDistance(latest.start, bot.entity.position) > 16) {
         await throwEye();
         continue;

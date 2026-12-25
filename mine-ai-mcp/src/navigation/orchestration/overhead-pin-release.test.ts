@@ -1,10 +1,3 @@
-/**
- * A run whose body is held under a ceiling it does not fit beneath.
- *
- * The fake bot fails every movement while the leaf is over it, as the live
- * body did under a reset big dripleaf, and completes movements once the leaf
- * is gone. What the run does in between is the subject.
- */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FakeNavigationBot, flatWorld, observation, onEvent, settle } from "../../test-support/navigation.js";
@@ -17,7 +10,6 @@ import type { MemoryWorld } from "../world/memory-world.js";
 import type { NavigationEvent } from "../telemetry/index.js";
 import { createNavigator } from "./navigator.js";
 
-/** A big dripleaf's flat leaf over the start cell: a slab from 0.6875 to 0.9375, above a crouch and below a stand. */
 const LEAF = { x: 0, y: 64, z: 0 };
 const LEAF_SHAPE = [{ minX: 0, minY: 0.6875, minZ: 0, maxX: 1, maxY: 0.9375, maxZ: 1 }];
 
@@ -40,7 +32,6 @@ class HeldBot extends FakeNavigationBot {
     this.breaks.push(operation);
     if (operation.kind === "break") {
       this.world.load(operation.position, { stateId: 0 });
-      // The live bot reads the world's revision; this fake's observation carries its own.
       this.current = { ...this.current, worldRevision: this.current.worldRevision + 1 };
     }
     return { issued: true, completion: Promise.resolve({ kind: "accepted" }), cancel: () => undefined };
@@ -139,8 +130,6 @@ test("cancelling while a second ceiling still pins the body releases the observa
   world.load({ x: 1, y: 64, z: 0 }, { stateId: 8, collisionShapes: LEAF_SHAPE, traits: { empty: false, safeToBreak: true } });
   const bot = new HeldBot(world);
   bot.current = { ...bot.current, position: { x: 0.9, y: 63, z: 0.5 } };
-  // One turn reaches the observation wait only if the search is not split
-  // over its 8 ms slice, which a loaded machine's wall clock did.
   const navigator = createNavigator({ world, bot, now: () => 0 });
   const admission = navigator.startRun({ goal: exactBlockGoal({ x: 2, y: 63, z: 0 }), policy: createMovementPolicy() });
   if (admission.kind !== "started") assert.fail("busy");

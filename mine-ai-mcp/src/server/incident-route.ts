@@ -1,7 +1,6 @@
 import type { Express } from "express";
 import type { MinecraftRuntime } from "../runtime/minecraft-runtime.js";
 
-/** Developer-only capture; it never submits an action or takes movement controls. */
 export function registerIncidentCaptureRoute(
   app: Express,
   runtime: Pick<MinecraftRuntime, "captureIncident">,

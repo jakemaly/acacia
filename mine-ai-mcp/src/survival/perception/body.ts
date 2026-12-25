@@ -13,7 +13,6 @@ export function fireAt(bot: Bot, cell: Vec3): boolean {
   return name === "fire" || name === "soul_fire";
 }
 
-/** Active fire contact is different from the residual burning metadata flag. */
 export function fireContactCells(bot: Bot): Vec3[] {
   const p = bot.entity.position;
   const radius = (bot.entity.width ?? 0.6) / 2;
@@ -34,11 +33,9 @@ export function isInFire(bot: Bot): boolean {
 
 export function isInLava(bot: Bot): boolean {
   if (Reflect.get(bot.entity, "isInLava") === true) return true;
-  // Mineflayer contracts its swimming box by 0.1 horizontally and 0.4
-  // vertically. The server still burns a body brushing lava from soul sand.
   const p = bot.entity.position;
   const radius = (bot.entity.width ?? 0.6) / 2;
-  const inset = 0.001; // Exclude faces which merely touch at a block boundary.
+  const inset = 0.001;
   const bottom = p.y + inset;
   for (let x = Math.floor(p.x - radius + inset); x <= Math.floor(p.x + radius - inset); x++)
     for (let z = Math.floor(p.z - radius + inset); z <= Math.floor(p.z + radius - inset); z++)
@@ -46,8 +43,6 @@ export function isInLava(bot: Bot): boolean {
         const block = bot.blockAt(new Vec3(x, y, z));
         if (block?.name !== "lava") continue;
         const level = lavaLevel(block);
-        // A source or falling stream is 8/9 high; another lava cell above
-        // fills this one to its top. Flowing levels progressively lower it.
         const height = bot.blockAt(new Vec3(x, y + 1, z))?.name === "lava" ? 1 : (8 - (level >= 8 ? 0 : level)) / 9;
         if (bottom < y + height) return true;
       }
@@ -56,7 +51,6 @@ export function isInLava(bot: Bot): boolean {
 export function isInWater(bot: Bot): boolean {
   return Reflect.get(bot.entity, "isInWater") === true;
 }
-/** Air is back when the bar reads full again; it refills in a second or two once the head is out. */
 export const FULL_AIR_POINTS = 20;
 
 export function airSupplyPoints(bot: Bot): number | null {

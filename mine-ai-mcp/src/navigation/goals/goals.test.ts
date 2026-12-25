@@ -35,7 +35,6 @@ test("stationary excavation chooses a stable stance instead of digging a dry tar
   assert.ok(goal.finish?.(state, context, dig));
 });
 
-/** One observed body, id 7, seen from `from`. */
 function watching(
   from: Position3,
   body: { position: Position3; width: number; height: number },
@@ -60,32 +59,16 @@ test("goal constructors preserve satisfaction and admissible distance", () => {
   assert.equal(exact.isSatisfied(at, goalTestWorld), true);
   assert.equal(exact.heuristic(at), 0);
   assert.equal(near.isSatisfied(at, goalTestWorld), true);
-  // A satisfied goal must estimate zero. A positive estimate at a node that
-  // already answers the goal lets A* defer a destination it has reached.
   assert.equal(near.heuristic(at), 0);
 });
 
-/**
- * Occupying a block, which is how mining reaches a drop: the target's cell is
- * one the body stands in. The planner asks a goal about the bot's own feet
- * before it searches, so a goal that is satisfied where the bot already stands
- * ends the run without moving. For a mining goal that is a spin: nothing is
- * broken, the quantity is never met, and the process asks again forever.
- */
 const OCCUPANCY = [
   { name: "standing in the target's cell", feet: { x: 5, y: 64, z: -2 }, target: { x: 5, y: 64, z: -2 }, levels: 3, occupied: true },
-  // A player is two blocks tall, so standing one or two below still occupies it.
   { name: "one below the target", feet: { x: 5, y: 63, z: -2 }, target: { x: 5, y: 64, z: -2 }, levels: 3, occupied: true },
   { name: "two below the target", feet: { x: 5, y: 62, z: -2 }, target: { x: 5, y: 64, z: -2 }, levels: 3, occupied: true },
   { name: "one below, two levels", feet: { x: 5, y: 63, z: -2 }, target: { x: 5, y: 64, z: -2 }, levels: 2, occupied: true },
-  // Two-level occupancy excludes the cell two below the target.
   { name: "two below, two levels", feet: { x: 5, y: 62, z: -2 }, target: { x: 5, y: 64, z: -2 }, levels: 2, occupied: false },
   { name: "another column", feet: { x: 0, y: 64, z: 0 }, target: { x: 5, y: 64, z: -2 }, levels: 3, occupied: false },
-  // The consequence worth stating, because it is a trap rather than a bug: a
-  // target in the bot's own column at head height is *already* occupied, so
-  // the planner reports the goal reached without moving or breaking anything.
-  // Baritone answers this in `MineProcess.onTick`, which breaks a known
-  // location directly above or below the player itself rather than pathing to it.
   { name: "a target at head height", feet: { x: 5, y: 64, z: -2 }, target: { x: 5, y: 65, z: -2 }, levels: 3, occupied: true },
   { name: "a target at the feet", feet: { x: 5, y: 66, z: -2 }, target: { x: 5, y: 66, z: -2 }, levels: 3, occupied: true },
 ] as const;
@@ -97,11 +80,6 @@ test("occupying a target means standing in its column within reach of the body's
   }
 });
 
-/**
- * Contact is physical: the goal compares the bot's real body, standing where
- * the observation says it stands, against the entity's real box. Cell centres
- * are not close enough to either to answer it.
- */
 const CONTACT = [
   {
     name: "an adjacent stance inside the requested distance",
@@ -174,8 +152,6 @@ test("entity contact is decided by the two physical bodies, not by their cell ce
 });
 
 test("hunting a surface cow from a cave credits climbing toward its height", () => {
-  // Run 16: the hunt stopped at y10 beneath cows at y64. Horizontal-only
-  // estimates were zero throughout the column, leaving no partial-route progress.
   const observed = watching(
     { x: 33.5, y: 10, z: -44.5 },
     {
@@ -203,10 +179,6 @@ test("an item goal's estimate falls onto the drop and never rewards climbing abo
   assert.ok(estimate(4, 62, 5) > estimate(5, 62, 5));
   assert.equal(estimate(6, 62, 5), 0);
 
-  // Baritone charges more per block of descent than of sprinting, so the column
-  // over a lower target is not the cheapest place to be. Pricing descent below
-  // horizontal inverts that, and collection followed the inversion one step up
-  // onto a canopy it could not climb back down from.
   const lower = active(
     itemPickupGoal({ id: 7 }).resolve(
       watching(observation().position, { ...drop, position: { x: 6.5, y: 60.06, z: 8.5 } }),
@@ -219,12 +191,6 @@ test("an item goal's estimate falls onto the drop and never rewards climbing abo
 });
 
 test("an item goal accepts the cells the pickup volume actually reaches", () => {
-  // Vanilla grows the player's box by about half a block downward and two
-  // upward before collecting, so an item one cell above the feet is inside it
-  // and one cell below is not. Hovering over a drop must therefore stay
-  // unsatisfied, or the route stops one cell short of the handover. Sideways
-  // it grows by a block, so the cell beside the drop's reaches it once the
-  // body closes on it, and the one beyond does not.
   const snapshot = active(
     itemPickupGoal({ id: 7 }).resolve(
       watching(observation().position, { position: { x: 6.5, y: 62.06, z: 5.5 }, width: 0.25, height: 0.25 }),
@@ -242,11 +208,6 @@ test("an item goal accepts the cells the pickup volume actually reaches", () => 
 });
 
 test("a drop in a notch with no headroom is reached from the floor cell beside it", () => {
-  // progression/tool-tier-progression, coal step, 2026-10-21: a drop resting
-  // at 25,-57,2 in a mined notch with stone above, which no stance can occupy.
-  // Search answered "no path; closest node 25,-58,1" from the cell beside
-  // it, the drop was blacklisted, and a lost last drop ended the iron step
-  // at 4 of 5. From that cell vanilla's pickup box reaches the item.
   const drop = { position: { x: 25.5, y: -57, z: 2.3 }, width: 0.25, height: 0.25 };
   const snapshot = active(itemPickupGoal({ id: 7 }).resolve(watching({ x: 30.5, y: -59, z: 1.5 }, drop)));
   assert.equal(snapshot.isSatisfied(node({ x: 25, y: -58, z: 1 }), goalTestWorld), true);
@@ -254,10 +215,6 @@ test("a drop in a notch with no headroom is reached from the floor cell beside i
 });
 
 test("a drop beyond what its cell can reach keeps routing until the actual body touches it", () => {
-  // A body can stop anywhere in its cell; one stopped at x 0.1 left a coal run
-  // just out of reach. From cell 0 the body can close to x 0.7, which reaches
-  // an item at 2.2 only from the next cell, so cell 0 stays unsatisfied until
-  // the actual body is in reach.
   const drop = { position: { x: 2.2, y: 64, z: 0.5 }, width: 0.25, height: 0.25 };
   const goal = itemPickupGoal({ id: 7 });
   const touching = active(goal.resolve(watching({ x: 0.9, y: 63, z: 0.5 }, drop)));
@@ -278,8 +235,5 @@ test("a resolved goal names the entities it can still see, and one that needs a 
   assert.match(composite.revision, /entity:8/);
   assert.doesNotMatch(composite.revision, /entity:7/);
 
-  // Collection and despawn look identical from here: the entity is simply no
-  // longer observed. Reporting `active` would leave the route chasing a goal
-  // that can never be satisfied until its deadline expires.
   assert.equal(nearEntityGoal({ id: 7 }, 1.5).resolve(observation()).kind, "invalid");
 });

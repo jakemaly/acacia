@@ -6,11 +6,6 @@ import express from "express";
 import { incidentCaptureResultSchema, type IncidentCaptureResult } from "../bot-data/incident-log.js";
 import { registerIncidentCaptureRoute } from "./incident-route.js";
 
-/**
- * A runtime that answers only `captureIncident`, from whatever request owns the
- * body when it is asked. Any other property read fails the test, so the route
- * cannot submit work, take controls or touch the notification state.
- */
 function runtime(capture: () => Promise<IncidentCaptureResult>) {
   let captures = 0;
   const target = {
@@ -62,10 +57,6 @@ function written(requestId: number | null, precedingRequestId: number | null): I
   };
 }
 
-// flat/evidence/operator-capture: an operator POST during a navigate wrote an
-// artifact linked to the running request, and a second POST after it returned
-// was linked to it only as the preceding request; the runtime's notifications
-// were unchanged and the route itself took no action.
 test("an operator capture publishes the runtime's request linkage during and after a request", async (t) => {
   let owner: { requestId: number | null; precedingRequestId: number | null } = { requestId: 7, precedingRequestId: 6 };
   const { post, captures } = await route(t, async () => written(owner.requestId, owner.precedingRequestId));
@@ -74,7 +65,6 @@ test("an operator capture publishes the runtime's request linkage during and aft
   assert.equal(during.status, 200);
   assert.deepEqual(during.body, written(7, 6));
 
-  // The request returns; the next capture belongs to no request.
   owner = { requestId: null, precedingRequestId: 7 };
   const after = await post();
   assert.equal(after.status, 200);

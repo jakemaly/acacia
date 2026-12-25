@@ -72,7 +72,6 @@ type OrganizeTarget = Extract<ContainerTarget, { readonly operation: "organize" 
 
 class UseContainerActionError extends Error {}
 
-/** The route into reach, and the clock that stamps each remembered observation. */
 export interface UseContainerDependencies {
   readonly navigate: Navigate;
   readonly now: () => Date;
@@ -244,7 +243,6 @@ class OpenedContainer implements Disposable {
       return;
     }
 
-    // Left-clicking two stacks of the same item merges them, so use one empty slot as a swap buffer.
     const bufferSlot = this.window.firstEmptyContainerSlot();
     if (bufferSlot === null) {
       throw new Error("No empty container slot was available to swap matching item stacks.");
@@ -436,7 +434,6 @@ function settleTransfers(
   });
 }
 
-/** Open one exact container, execute one requested container transaction, and retain its observed slot layout. */
 export async function useContainer(
   bot: Bot,
   data: SqlBotData,
@@ -461,7 +458,6 @@ export async function useContainer(
   try {
     const itemTypes = resolveItemTypes(bot, request);
 
-    // Pathfinder status is not enough: move until the container is observably within interaction reach.
     const position = asVec3(request);
     if (bot.entity.position.distanceTo(position) > CONTAINER_REACH) {
       const route = await dependencies

@@ -20,7 +20,6 @@ export interface UnrestoredPassage {
   readonly observation: string;
 }
 
-/** Doors opened by one navigation run, retained across route invalidation and replanning. */
 export class OpenedPassages {
   readonly #opened = new Map<string, { passage: OpenedPassage; state: "opening" | "open" }>();
 
@@ -44,7 +43,6 @@ export class OpenedPassages {
     return { group, position: lower, cells };
   }
 
-  /** Called only after the activation was issued, including an acknowledgement arriving after cancellation. */
   remember(passage: OpenedPassage | null): void {
     if (passage) this.#opened.set(passage.group, { passage, state: "opening" });
   }
@@ -57,8 +55,6 @@ export class OpenedPassages {
       if (activationGroupAt(block, position) !== passage.group) return "The doorway blocks changed.";
       if (!block.traits.open) return "The doorway is only partially confirmed open.";
     }
-    // Wait until the entire body has cleared the passage, not merely the thin
-    // closed collision plane. This also leaves an occupied gate open.
     if (this.#occupies(passage, observed.position, 0.6, 1.8)) return "The bot still occupies the doorway.";
     if (
       [...observed.entities.values()].some((entity) =>
@@ -66,7 +62,6 @@ export class OpenedPassages {
       )
     )
       return "An entity occupies the doorway.";
-    // Survival block interaction reach; do not walk back or extend a completed route to close a door.
     if (
       Math.hypot(
         observed.position.x - passage.position.x - 0.5,
@@ -90,7 +85,6 @@ export class OpenedPassages {
     );
   }
 
-  /** Finish fitting inside the reached stance; never move out of a doorway's own cell for cleanup. */
   clearanceCell(observed: NavigationObservation, requiredCells: readonly BlockPosition[] = []): BlockPosition | null {
     this.#refresh(observed);
     if (observed.dimension !== this.dimension || observed.stance !== "supported") return null;
@@ -154,7 +148,6 @@ export class OpenedPassages {
     }));
   }
 
-  /** Reuse the executor's confirmed activation operation for restoration of every door half. */
   closingStep(
     passage: OpenedPassage,
     step: PlannedStep,

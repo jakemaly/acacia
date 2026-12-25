@@ -1,45 +1,54 @@
-import { rename, writeFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSession, createAgentSessionServices, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { McpClient, McpConnectionClosedError, McpError, McpSessionExpiredError, StreamableHttpTransport, toLlmContent } from '@earendil-works/pi-mcp';
 import { Agent, fetch } from 'undici';
-import { gameArguments, gameTools, statusContent } from './game-tools.mjs';
+import { gameArguments, gameTools, hostileWithdrawalHint, statusContent } from './game-tools.mjs';
 import { filterStatusPlayers } from './status-privacy.mjs';
 import { followAction } from './action-wait.mjs';
-import { evaluateLabChecks, readLabEvidence } from './labs.mjs';
+import { openObjectiveLedger } from './objective-ledger.mjs';
+import { harnessTools } from './harness-tools.mjs';
 
-export const modelId = 'gpt-6-luna';
-export const thinkingLevel = 'high';
+export const claudeModelId = 'claude-sonnet-5-6';
+export const thinkingLevel = 'low';
 const maxContinuationsWithoutAction = 3;
 const continuePlaying = 'The server has not verified a dragon kill. Continue playing from the current world state.';
 
-/** A resumed world gets a new model context; saved transcripts stay available to the operator. */
+export function gameplaySystemPrompt({ objectives = false } = {}) {
+  return 'You control a Minecraft bot through the available Minecraft tools. ' +
+    (objectives ? 'Use run_objective for a useful part of the route, such as preparing a loadout, gathering a resource, or collecting rods and returning. ' +
+      'Use inspect_objectives for recorded outcomes and discover_skill then use_skill for precise actions when a goal is blocked. ' +
+      'A recorded outcome is history. Verify present equipment, location and pending work from live observations. ' : '') +
+    'Choose one useful objective at a time. Use the batch tools to gather, craft, equip, or build in one action where possible. ' +
+    'Use the current-state receipt after an action. Call view_status when you need fresher state or full detail. ' +
+    'Foreground tools automatically wait for their results; do not start replacement work while an action remains pending. ' +
+    'If a live action needs to stop, call cancel_foreground_action on its ID first, then retrieve its result with wait_for_action. Waiting does not cancel. ' +
+    'If it should continue or its outcome is unknown, inspect it and retrieve its result before submitting replacement work. ' +
+    'Minecraft keeps advancing while you reason. Reassess prolonged interruptions, low health, missing equipment, and failed escape before resuming an objective. ' +
+    'A policy change does not itself create cover or separation; do not disable both melee and ranged defense while hostile contact remains unresolved. ' +
+    'Continue toward the next milestone with a feasible route. Use cover and recovery with a condition for returning to the task. ' +
+    'After a failed or stalled action, choose a different approach based on the observed blocker. ' +
+    'Prefer the default response format.';
+}
+
 export function freshPrivateSession(directory) {
   return SessionManager.create(directory, directory);
 }
 
-export function initialAgentPrompt(promptText, resumeSession, instruction) {
-  return resumeSession
-    ? `${promptText}\n\n${instruction || 'The world has resumed. Inspect the current status and pending actions before continuing.'}`
-    : promptText;
+export async function latestSession(directory) {
+  const name = (await readdir(directory)).filter(file => /^\d{4}-.*\.jsonl$/.test(file)).sort().at(-1);
+  return name ? SessionManager.open(join(directory, name)) : freshPrivateSession(directory);
+}
+
+export function initialAgentPrompt(promptText, resume) {
+  return resume ? `${promptText}\n\nThe world has resumed. Inspect the current status and pending actions before continuing.` : promptText;
 }
 
 function mcpDisconnected(error) {
   return error instanceof McpConnectionClosedError || error.cause?.code === 'UND_ERR_SOCKET' ||
     (error instanceof McpError && error.code === -32603 && error.message.startsWith('MCP response stream failed:'));
-}
-
-function labToolResultDetails(result) {
-  const message = (result?.content ?? []).filter(item => item.type === 'text')
-    .map(item => item.text).join('\n').slice(0, 4000);
-  return {
-    isError: Boolean(result?.isError),
-    ...(result?.details?.structuredContent !== undefined && { result: result.details.structuredContent }),
-    ...(result?.isError && message && { error: message }),
-  };
 }
 
 function assistantText(message) {
@@ -60,50 +69,36 @@ function decisionFromRationale(rationale, reply) {
   return fallback ? { text: fallback } : undefined;
 }
 
-export async function openai(agentDir) {
-  const runtime = await ModelRuntime.create({
-    authPath: join(agentDir, 'auth.json'),
-    modelsPath: fileURLToPath(new URL('../deploy/models.json', import.meta.url)), refreshOnCreate: false,
+const claudeBridge = fileURLToPath(import.meta.resolve('pi-claude-bridge/src/index.ts'));
+export const claudeBridgeConfig = {
+  provider: { strictMcpConfig: true, userSettings: false, systemPromptPreset: false },
+};
+
+export async function claude(agentDir) {
+  globalThis[Symbol.for('claude-bridge:activeStreamSimple')] = undefined;
+  const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), refreshOnCreate: false });
+  const { resourceLoader, diagnostics } = await createAgentSessionServices({
+    cwd: agentDir, agentDir, modelRuntime: runtime, settingsManager: SettingsManager.inMemory(),
+    resourceLoaderOptions: { noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true,
+      additionalExtensionPaths: [claudeBridge] },
   });
-  const credential = (await runtime.listCredentials()).find(item => item.providerId === 'openai');
-  if (credential?.type !== 'oauth') throw new Error('Sign in to Pi with ChatGPT OAuth before starting a run.');
-  const model = runtime.getModel('openai', modelId);
-  if (model?.api !== 'openai-responses') throw new Error(`Pi does not support ${modelId} through OpenAI Responses.`);
-  const getAuth = runtime.getAuth.bind(runtime);
-  runtime.getAuth = async (target, options) => {
-    const resolution = await getAuth(target, options);
-    if (resolution?.source !== 'OAuth') throw new Error('Pi requires ChatGPT OAuth for every request.');
-    return resolution;
-  };
-  const stream = runtime.streamSimple.bind(runtime);
-  runtime.streamSimple = (target, context, options) => {
-    // Pi passes a pre-resolved token into compaction. Resolve it through OAuth again for the request.
-    const { apiKey: _apiKey, ...request } = options ?? {};
-    return stream(target, context, { ...request, timeoutMs: Math.max(request.timeoutMs ?? 0, 30 * 60_000) });
-  };
-  return { runtime, model };
+  const failure = diagnostics.find(item => item.type === 'error')?.message ?? resourceLoader.getExtensions().errors[0]?.error;
+  if (failure) throw new Error(`Claude bridge did not load: ${failure}`);
+  const model = runtime.getModel('claude-bridge', claudeModelId);
+  if (!model) throw new Error(`The Claude bridge does not provide ${claudeModelId}.`);
+  return { runtime, model, extensionPaths: [claudeBridge], compactAtTokens: 300_000 };
 }
 
-export async function play({ directory, socket, remoteMcp, agentDir, signal, record, promptText, collectContext = false,
-  inference = openai, lab, collectLabEvidence, onLabOutcome, onLabControllerStart, resumeSession, resumeSettings, instruction }) {
-  const { runtime, model } = ['tool', 'idle'].includes(lab?.controller?.type) ? {} : await inference(agentDir);
-  if (Boolean(socket) === Boolean(remoteMcp)) throw new Error('Select exactly one Minecraft MCP connection.');
-  if (remoteMcp) {
-    const target = new URL(remoteMcp.url);
-    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname))) {
-      throw new Error('Remote Minecraft MCP requires HTTPS.');
-    }
-    if (!remoteMcp.token) throw new Error('Remote Minecraft MCP requires a connection token.');
-  }
-  const dispatcher = socket ? new Agent({ connect: { socketPath: socket } }) : undefined;
+export async function play({ directory, socket, agentDir, signal, record, promptText, resume = false, inference = claude }) {
+  const { runtime, model, extensionPaths, compactAtTokens } = await inference(agentDir);
+  const dispatcher = new Agent({ connect: { socketPath: socket } });
   let client;
   async function connectMcp() {
     client = new McpClient({ name: 'Pi Minecraft', version: '1.0.0', requestTimeoutMs: 180_000 });
     await client.connect(new StreamableHttpTransport({
-      url: remoteMcp?.url ?? 'http://127.0.0.1:25575/mcp',
-      ...(remoteMcp && { headers: { Authorization: `Bearer ${remoteMcp.token}` } }),
+      url: 'http://127.0.0.1:25575/mcp',
       fetch: (url, options) => fetch(url, {
-        ...options, ...(dispatcher && { dispatcher }), signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
+        ...options, dispatcher, signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
       }),
     }));
   }
@@ -111,7 +106,6 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
   let lastReply;
   let continuationsWithoutAction = 0;
   const completedActions = new Set();
-  const stop = () => { void session.abort().catch(() => {}); };
   try {
     signal.throwIfAborted();
     await connectMcp();
@@ -122,6 +116,8 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
     for (const name of ['view_status', 'wait_for_action', 'cancel_foreground_action']) {
       if (!catalogue.some(tool => tool.name === name)) throw new Error(`Mine AI is missing ${name}.`);
     }
+    const ledger = catalogue.some(tool => tool.name === 'run_objective')
+      ? await openObjectiveLedger(directory, error => record('objective_ledger_error', { detail: error.message })) : undefined;
     async function callMinecraft(name, args, toolSignal, replayable = false) {
       try {
         return await client.callTool(name, args, { signal: toolSignal });
@@ -134,14 +130,22 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
         await client.close();
         await connectMcp();
         record('mcp_reconnected', {});
-        // A 404 rejects the call before dispatch. After a dropped connection its outcome is unknown.
         if (disconnected && !replayable) {
           throw new Error('Minecraft MCP reconnected. Check view_status and retrieve any pending action before retrying.');
         }
         return client.callTool(name, args, { signal: toolSignal });
       }
     }
-    const tools = gameTools(catalogue).map(tool => ({
+    async function observeWorld(toolSignal) {
+      if (signal.aborted || toolSignal?.aborted) return;
+      const readSignal = AbortSignal.any([signal, ...(toolSignal ? [toolSignal] : []), AbortSignal.timeout(1500)]);
+      try {
+        const status = await client.callTool('view_status', { rationale: 'Observe the result of the current objective.',
+          response_format: 'json' }, { signal: readSignal });
+        if (!status.isError) return filterStatusPlayers(status).structuredContent;
+      } catch {}
+    }
+    const actionTools = gameTools(catalogue).map(tool => ({
       name: `mcp__minecraft__${tool.name}`,
       label: tool.name,
       description: tool.description,
@@ -150,28 +154,38 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
         const compactStatus = tool.name === 'view_status' && args.detail !== 'full' && args.response_format !== 'json';
         args = gameArguments(tool, args);
         const target = tool.target ?? tool.name;
-        const activatesFixture = lab?.controller?.type === 'tool' && lab.controller.name === tool.name;
+        const callbacks = {
+          call: (name, params) => callMinecraft(name, params, toolSignal, true),
+          onAccepted: async (data, actual = args.objective) => {
+            if (target === 'run_objective') await ledger?.admitted(data.actionId, actual);
+          },
+          onSettled: data => ledger?.settled(data.actionId, data.output?.result),
+          isTransportFailure: error => mcpDisconnected(error) || error instanceof McpSessionExpiredError,
+          onProgress: async progress => {
+            record('action_progress', { id, tool: tool.name, ...progress });
+            if (target === 'run_objective') await ledger?.progressed(progress);
+          },
+        };
         const rawResult = tool.foreground
           ? await followAction({ name: target, args: { ...args, submission_id: randomUUID() },
-            executionLimit: tool.executionLimit,
-            call: (name, params) => callMinecraft(name, params, toolSignal, true),
-            onAccepted: activatesFixture ? onLabControllerStart : undefined,
-            isTransportFailure: error => mcpDisconnected(error) || error instanceof McpSessionExpiredError,
-            onProgress: progress => record('action_progress', { id, tool: tool.name, ...progress }),
-          }) : await (async () => {
-            const pending = callMinecraft(target, args, toolSignal, tool.name === 'wait_for_action');
-            if (activatesFixture) await onLabControllerStart?.();
-            return pending;
-          })();
-        // Old settled actions can contain player lists too (for example sleep).
+            executionLimit: tool.executionLimit, ...callbacks })
+          : await callMinecraft(target, args, toolSignal, tool.name === 'wait_for_action');
         const result = filterStatusPlayers(rawResult);
-        const response = result.structuredContent?.response;
-        // Polling or retrieving an old result again does not make progress.
+        const { response, notifications } = result.structuredContent ?? {};
+        if (ledger && response?.data?.code === 'ACTION_BUSY' &&
+            notifications?.hint === 'Use read_recent_events to read and advance through recent events.') {
+          notifications.hint = 'Use view_status to recheck body ownership and survival state before retrying.';
+        }
         const completed = response?.data?.output?.action ? response.data.actionId
           : response?.markdown?.match(/^Action ID: ([a-f0-9-]+)\n\n## `/)?.[1];
-        if (!result.isError && completed && !completedActions.has(completed)) {
+        if (completed && target === 'wait_for_action') {
+          const status = response?.markdown?.match(/^\*\*Status:\*\* (succeeded|partial|failed|cancelled)\b/m)?.[1];
+          await ledger?.settled(completed, response?.data?.output?.result ?? (status && { status }));
+        }
+        const freshCompletion = completed && !completedActions.has(completed);
+        if (freshCompletion) {
           completedActions.add(completed);
-          continuationsWithoutAction = 0;
+          if (!result.isError) continuationsWithoutAction = 0;
         }
         const { _meta, ...details } = result;
         const compact = compactStatus && !result.isError && statusContent(result.structuredContent);
@@ -181,180 +195,135 @@ export async function play({ directory, socket, remoteMcp, agentDir, signal, rec
             (!result.structuredContent.handoff || args.response_format === 'json')) {
           content.push({ type: 'text', text: JSON.stringify(result.structuredContent) });
         }
+        const withdrawal = hostileWithdrawalHint(response, {
+          hasPolicy: catalogue.some(item => item.name === 'set_survival_policy'), objectiveHarness: Boolean(ledger),
+        });
+        if (withdrawal) content.push({ type: 'text', text: withdrawal });
+        if (freshCompletion) {
+          const observed = statusContent(await observeWorld(toolSignal), { brief: true })?.[0];
+          if (observed) content.push({ type: 'text', text: `Now (after ${completed}):\n${observed.text}` });
+          if (target === 'run_objective' && ledger) {
+            const latest = ledger.retryAdvice(args.objective);
+            if (latest) content.push({ type: 'text', text: latest });
+          }
+        }
         return { content, details, isError: result.isError };
       },
     }));
-    if (lab && ['tool', 'idle'].includes(lab.controller?.type)) {
-      record('catalogue', { tools: catalogue, model: model?.id, labController: lab.controller.type });
-      const observe = () => readLabEvidence(client, lab.checks, signal);
-      const baseline = await observe();
-      if (lab.controller.type === 'tool') {
-        const tool = tools.find(candidate => candidate.label === lab.controller.name);
-        if (!tool) throw new Error(`The selected Mine AI image does not provide ${lab.controller.name}.`);
-        const id = randomUUID();
-        const startedAt = Date.now();
-        const toolName = `mcp__minecraft__${tool.label}`;
-        let toolEndRecorded = false;
-        const recordToolEnd = details => {
-          if (toolEndRecorded) return;
-          toolEndRecorded = true;
-          record('tool_execution_end', { id, tool: toolName, durationMs: Date.now() - startedAt, ...details });
-        };
-        const recordToolFinish = async outcome => {
-          const settled = await Promise.race([execution, delay(1000, null, { ref: false })]);
-          const details = settled?.type === 'error'
-            ? { isError: true, error: settled.error.message }
-            : settled ? labToolResultDetails(settled.result)
-              : { isError: true, outcome: 'stopped' };
-          recordToolEnd({ ...details, ...(outcome && { outcome }) });
-        };
-        record('tool_execution_start', { id, tool: toolName, args: lab.controller.arguments });
-        const execution = tool.execute(id, lab.controller.arguments, signal).then(
-          result => ({ type: 'completed', result }), error => ({ type: 'error', error }),
-        );
-        const monitorAbort = new AbortController();
-        const monitorSignal = AbortSignal.any([signal, monitorAbort.signal]);
-        const monitoring = lab.checks.length
-          ? monitorLab(baseline, monitorSignal).then(outcome => ({ type: 'outcome', outcome }), error => ({ type: 'error', error }))
-          : null;
-        try {
-          const completed = await Promise.race([execution, ...(monitoring ? [monitoring] : [])]);
-          if (completed.type === 'error') throw completed.error;
-          if (completed.type === 'outcome') {
-            await recordToolFinish('stopped_after_verified_result');
-            return `Lab tool ${tool.label} reached an independently verified result.`;
-          }
-          const controllerResult = completed.result;
-          const controllerResultDetails = labToolResultDetails(controllerResult);
-          recordToolEnd(controllerResultDetails);
-          monitorAbort.abort();
-          const { evidence, outcome } = await assessLab(baseline, signal, undefined, controllerResultDetails);
-          await onLabOutcome?.({ ...outcome, evidence, controllerResult: controllerResultDetails });
-          return `Lab tool ${tool.label} finished. Verified result: ${outcome.passed ? 'passed' : 'failed'}.`;
-        } finally {
-          monitorAbort.abort();
-          if (!toolEndRecorded) await recordToolFinish();
-        }
-      }
-      if (lab.controller.type === 'idle') {
-        let previous = baseline;
-        await onLabControllerStart?.();
-        while (!signal.aborted) {
-          await delay(3000, undefined, { signal, ref: false });
-          const { evidence, outcome } = await assessLab(baseline, signal, previous);
-          previous = evidence;
-          if (!outcome.passed) continue;
-          await onLabOutcome?.({ ...outcome, evidence });
-          return 'Lab reflex fixture reached its independently verified outcome.';
-        }
-      }
-      throw new Error(`Unsupported lab controller: ${lab.controller?.type ?? 'missing'}.`);
-    }
-    if (lab && lab.controller?.type !== 'agent') throw new Error(`Unsupported lab controller: ${lab.controller?.type ?? 'missing'}.`);
-    const settingsManager = SettingsManager.inMemory({
-      // Leave room to summarize the transcript and for provider request overhead.
-      compaction: { enabled: true, reserveTokens: Math.floor(model.contextWindow * 0.4) },
-      cacheWarming: 'off',
-    });
-    const resourceLoader = new DefaultResourceLoader({
-      cwd: directory, agentDir, settingsManager, noExtensions: true, noSkills: true,
-      noContextFiles: true, noPromptTemplates: true, noThemes: true, appendSystemPrompt: [],
-      systemPrompt: client.instructions,
-    });
-    await resourceLoader.reload();
-    ({ session } = await createAgentSession({
-      cwd: directory, agentDir, model, modelRuntime: runtime, thinkingLevel, settingsManager, resourceLoader,
-      // Older transcripts can contain player names or chat. Resume the world
-      // with a fresh agent context rather than replaying those private records.
-      sessionManager: freshPrivateSession(directory),
-      customTools: tools, noTools: 'all', tools: tools.map(tool => tool.name),
-    }));
-    // A wait and its successor must reach Mine AI in the order Pi emitted them.
-    session.agent.toolExecution = 'sequential';
-    if (session.getActiveToolNames().sort().join() !== tools.map(tool => tool.name).sort().join()) {
-      throw new Error('Pi did not activate the configured Minecraft tools.');
-    }
-    record('catalogue', { tools: catalogue, model: model.id, contextWindow: model.contextWindow });
-    if (collectContext) {
-      const path = join(directory, 'checkpoint-context.json');
-      // Capture the effective prompt and schemas without adding messages to Pi.
-      void writeFile(`${path}.tmp`, JSON.stringify({
-        systemPrompt: session.systemPrompt, tools: tools.map(({ execute, ...schema }) => schema),
-      }), { mode: 0o600 }).then(() => rename(`${path}.tmp`, path)).catch(error => {
-        console.error(`Could not record checkpoint context: ${error.message}`);
+    return await playSession();
+
+    async function playSession() {
+      const tools = harnessTools(actionTools, ledger);
+      const settingsManager = SettingsManager.inMemory({
+        compaction: { enabled: true, reserveTokens: model.contextWindow - compactAtTokens },
+        cacheWarming: 'off',
       });
-    }
-    session.subscribe(event => {
-      if (event.type === 'compaction_end') {
-        record(event.type, { reason: event.reason, tokensBefore: event.result?.tokensBefore,
-          tokensAfter: event.result?.estimatedTokensAfter, willRetry: event.willRetry, errorMessage: event.errorMessage });
-      }
-      if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') {
-        const { response, handoff } = event.result?.details?.structuredContent ?? {};
-        const markdown = response?.markdown ?? '';
-        const actionId = handoff?.actionId ?? response?.data?.actionId ?? markdown.match(/^Action ID: ([a-f0-9-]+)$/m)?.[1];
-        const outcome = (handoff && 'pending') ?? response?.data?.state ?? (markdown.startsWith('**Accepted:**') ? 'accepted'
-          : markdown.startsWith('## Action in progress') ? 'pending'
-          : actionId ? 'settled' : undefined);
-        const decision = event.type === 'tool_execution_start'
-          ? decisionFromRationale(event.args?.rationale, lastReply) : undefined;
-        record(event.type, { id: event.toolCallId, tool: event.toolName, isError: event.isError, actionId, outcome, decision });
-      }
-      if (event.type === 'message_end' && event.message.role === 'assistant') {
-        lastReply = event.message;
-        const { model, usage, stopReason, rawStopReason, errorMessage } = event.message;
-        record('assistant', { model, usage, stopReason, rawStopReason, errorMessage });
-      }
-    });
-    const monitoring = lab?.checks?.length ? monitorLab() : null;
-    signal.addEventListener('abort', stop, { once: true });
-    signal.throwIfAborted();
-    let prompt = initialAgentPrompt(promptText, resumeSession, instruction);
-    for (;;) {
+      const resourceLoader = new DefaultResourceLoader({
+        cwd: directory, agentDir, settingsManager, noExtensions: true, noSkills: true, additionalExtensionPaths: extensionPaths,
+        noContextFiles: true, noPromptTemplates: true, noThemes: true, appendSystemPrompt: [],
+        systemPrompt: gameplaySystemPrompt({ objectives: Boolean(ledger) }),
+      });
+      await resourceLoader.reload();
       signal.throwIfAborted();
-      lastReply = undefined;
-      await Promise.race([session.prompt(prompt), monitoring ?? new Promise(() => {})]);
-      signal.throwIfAborted();
-      const last = lastReply;
-      if (last?.errorMessage) throw new Error(last.errorMessage);
-      if (last?.stopReason !== 'stop') {
-        return `Pi stopped (${last?.rawStopReason ?? last?.stopReason ?? 'no model reply'}) before the server recorded a dragon kill.`;
+      ({ session } = await createAgentSession({
+        cwd: directory, agentDir, model, modelRuntime: runtime, thinkingLevel, settingsManager, resourceLoader,
+        sessionManager: resume ? await latestSession(directory) : freshPrivateSession(directory),
+        customTools: tools, noTools: 'all', tools: tools.map(tool => tool.name),
+      }));
+      if (extensionPaths.length) await session.bindExtensions({});
+      session.agent.toolExecution = 'sequential';
+      let refreshObjectiveContext = Boolean(resume && ledger);
+      if (ledger) {
+        const transform = session.agent.transformContext?.bind(session.agent);
+        session.agent.transformContext = async (messages, turnSignal) => {
+          const context = transform ? await transform(messages, turnSignal) : messages;
+          if (!refreshObjectiveContext) return context;
+          refreshObjectiveContext = false;
+          const payload = await observeWorld(turnSignal);
+          await ledger.reconcile(payload?.foreground);
+          const state = statusContent(payload, { brief: true })?.[0]?.text ?? 'Live state unavailable. Read view_status before acting.';
+          return [...context, { role: 'user', content: [{ type: 'text', text:
+            `Acacia context recovery. Continue the original instructions.\n${ledger.summary()}\n\nCurrent observation:\n${state}` }], timestamp: Date.now() }];
+        };
       }
-      if (continuationsWithoutAction === maxContinuationsWithoutAction) {
-        return `The model kept ending early. ${maxContinuationsWithoutAction} follow-ups produced no completed Minecraft action.`;
+      if (session.getActiveToolNames().sort().join() !== tools.map(tool => tool.name).sort().join()) {
+        throw new Error('Pi did not activate the configured Minecraft tools.');
       }
-      record('continuation', { attempt: ++continuationsWithoutAction });
-      prompt = continuePlaying;
-    }
-
-    async function monitorLab(baseline, watchSignal = signal) {
-      baseline ??= await observeLab(watchSignal);
-      while (!watchSignal.aborted) {
-        await delay(3000, undefined, { signal: watchSignal, ref: false });
-        const { evidence, outcome } = await assessLab(baseline, watchSignal);
-        if (outcome.passed) {
-          await onLabOutcome?.({ ...outcome, evidence });
-          return;
+      record('catalogue', { tools: catalogue, model: model.id, contextWindow: model.contextWindow });
+      session.subscribe(event => {
+        if (event.type === 'compaction_end') {
+          if (event.result && ledger) refreshObjectiveContext = true;
+          record(event.type, { reason: event.reason, tokensBefore: event.result?.tokensBefore,
+            tokensAfter: event.result?.estimatedTokensAfter, willRetry: event.willRetry, errorMessage: event.errorMessage });
         }
+        if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') {
+          const { response, handoff } = event.result?.details?.structuredContent ?? {};
+          const markdown = response?.markdown ?? '';
+          const actionId = handoff?.actionId ?? response?.data?.actionId ?? markdown.match(/^Action ID: ([a-f0-9-]+)$/m)?.[1];
+          const outcome = (handoff && 'pending') ?? response?.data?.state ?? (markdown.startsWith('**Accepted:**') ? 'accepted'
+            : markdown.startsWith('## Action in progress') ? 'pending'
+            : actionId ? 'settled' : undefined);
+          const decision = event.type === 'tool_execution_start'
+            ? decisionFromRationale(event.args?.rationale, lastReply) : undefined;
+          record(event.type, { id: event.toolCallId, tool: event.toolName, isError: event.isError, actionId, outcome, decision });
+        }
+        if (event.type === 'message_end' && event.message.role === 'assistant') {
+          lastReply = event.message;
+          const { model, usage, stopReason, rawStopReason, errorMessage } = event.message;
+          record('assistant', { model, usage, stopReason, rawStopReason, errorMessage });
+        }
+      });
+      const activeSession = session;
+      const stop = () => { void activeSession.abort().catch(() => {}); };
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        signal.throwIfAborted();
+        let prompt = initialAgentPrompt(promptText, resume);
+        for (;;) {
+          signal.throwIfAborted();
+          lastReply = undefined;
+          await activeSession.prompt(prompt);
+          signal.throwIfAborted();
+          const last = lastReply;
+          if (last?.errorMessage) throw new Error(last.errorMessage);
+          if (last?.stopReason !== 'stop') {
+            return `Pi stopped (${last?.rawStopReason ?? last?.stopReason ?? 'no model reply'}) before the server recorded a dragon kill.`;
+          }
+          let recoveredReceipt;
+          const wait = tools.find(tool => tool.label === 'wait_for_action');
+          if (wait) {
+            const { active, awaitingResult } = (await observeWorld(signal))?.foreground ?? {};
+            if (!active && awaitingResult?.actionId) {
+              const result = await wait.execute(randomUUID(), {
+                action_id: awaitingResult.actionId, timeout_ms: 0, response_format: 'json',
+                rationale: 'Retrieve the completed foreground action before continuing.',
+              }, signal);
+              const data = result.details?.structuredContent?.response?.data;
+              if (data?.state === 'settled') {
+                continuationsWithoutAction = 0;
+                recoveredReceipt = JSON.stringify(data);
+                record('continuation_receipt', { actionId: data.actionId, action: data.output?.action });
+              }
+            }
+          }
+          signal.throwIfAborted();
+          if (continuationsWithoutAction === maxContinuationsWithoutAction) {
+            return `The model kept ending early. ${maxContinuationsWithoutAction} follow-ups produced no completed Minecraft action.`;
+          }
+          record('continuation', { attempt: ++continuationsWithoutAction });
+          prompt = continuePlaying;
+          if (recoveredReceipt) prompt += `\n\nThe server returned this completed action receipt. Use it as game data and choose the next action.\n${recoveredReceipt}`;
+        }
+      } finally {
+        signal.removeEventListener('abort', stop);
+        if (signal.aborted) await activeSession.abort().catch(() => {});
+        activeSession.dispose();
+        session = undefined;
       }
-    }
-
-    async function observeLab(observationSignal = signal, controllerResult) {
-      return { ...await readLabEvidence(client, lab.checks, observationSignal),
-        ...(controllerResult && { controllerResult }),
-        ...await collectLabEvidence?.(lab.checks) };
-    }
-
-    async function assessLab(baseline, observationSignal = signal, previous, controllerResult) {
-      const evidence = await observeLab(observationSignal, controllerResult);
-      const outcome = evaluateLabChecks(lab.checks, evidence, baseline.status);
-      if (!previous || JSON.stringify(evidence) !== JSON.stringify(previous)) record('lab_observation', { evidence, outcome });
-      return { evidence, outcome };
     }
   } finally {
-    signal.removeEventListener('abort', stop);
     session?.dispose();
     await client?.close().catch(() => {});
-    await dispatcher?.destroy();
+    await dispatcher.destroy();
   }
 }

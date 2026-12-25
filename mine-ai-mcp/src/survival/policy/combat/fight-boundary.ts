@@ -3,7 +3,6 @@ import { decideCombatResponse } from "./decision.js";
 import { needsCombatRecovery, recoveryHealth } from "./health.js";
 import type { HostileDirective } from "./response.js";
 
-/** Facts about the refuge already owned by this fight, not permission to build another. */
 export interface FightProtection {
   readonly returnable: boolean;
   readonly atProtection: boolean;
@@ -16,7 +15,6 @@ export type FightBoundaryDecision =
   | { readonly kind: "recover"; readonly health: number }
   | { readonly kind: "respond"; readonly response: HostileDirective };
 
-/** A current refuge can execute recovery without giving up its position or body claim. */
 export function decideFightBoundary(
   facts: CombatDecisionFacts,
   purpose: Extract<CombatPurpose, { kind: "pursuit" | "contact_defence" }>,

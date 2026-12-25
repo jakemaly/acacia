@@ -45,6 +45,7 @@ import { attachFootingReflex } from "../survival/reflexes/footing.js";
 import { guardFooting } from "../survival/weapons/footing-guard.js";
 import { attachHostileReflex } from "../survival/reflexes/hostile.js";
 import { attachHungerReflex } from "../survival/reflexes/hunger.js";
+import { attachSuffocationReflex } from "../survival/reflexes/suffocation.js";
 import { FootingRecovery } from "../survival/responses/footing.js";
 import { attachSessionFrontier, type SessionFrontier, type SessionFrontierStatus } from "../bot-data/frontier.js";
 import { observeEquipmentEvents } from "./equipment-events.js";
@@ -54,6 +55,7 @@ import { observeReflexActivity } from "./reflex-activity.js";
 import { observeBotStatus } from "./bot-status.js";
 import { observePlayerEvents } from "./player-events.js";
 import { snapshotTools } from "../world/tool-tiers.js";
+import { installNormalizedDigTime } from "../world/normalized-dig-time.js";
 import type { ActionRunnerStatus } from "../session/body-owner.js";
 import { CombatPerception } from "../survival/perception/combat/observations.js";
 
@@ -61,19 +63,10 @@ export interface MinecraftRuntimeOptions {
   readonly botData: SqlBotDataOptions;
   readonly highlighter?: BlockHighlighter;
   readonly debugExecuteJavaScript?: boolean;
-  /**
-   * Move as the vanilla client does while an item is in use: a raised shield,
-   * food or a drawn bow slows the bot to a fifth of its speed and stops it
-   * sprinting. Off by default, because combat and fleeing were tuned while
-   * the bot kept full speed behind its shield.
-   */
   readonly vanillaItemUseMovement?: boolean;
   readonly onDisconnect?: (reason: string) => void;
-  /** A replacement receives the same perception, footing and budgets as every reflex. */
   readonly createCombatController?: typeof createCombatController;
-  /** Optional field replacement for controlled navigation comparisons. */
   readonly stepFieldProvider?: StepFieldProvider;
-  /** The host supplies process/source identity; scenario callers may select their artifact directory. */
   readonly incidents?: {
     readonly directory?: string;
     readonly provenance?: IncidentProvenance;
@@ -110,30 +103,22 @@ export interface MinecraftRuntime extends AsyncDisposable {
   readonly run: RuntimeRun;
   readRequestIncidents(requestId: number): IncidentReference[];
   captureIncident(): ReturnType<ReturnType<typeof observeIncidents>["capture"]>;
-  /** Developer/scenario synchronization; normal MCP replies never wait on diagnostic I/O. */
   flushIncidents(): Promise<void>;
-  /** Observe navigation without acquiring its physical controls. */
   readonly navigation: Pick<NavigationRuntime, "onEvent">;
   notificationSummary(): NotificationSummary;
   recordActionRequest(request: ActionRequestInput): number;
   recordActionResponse(response: ActionResponseInput): void;
-  /** The newest MCP calls, newest first, so an observer polling /health can show what the bot was asked and why. */
   recentCalls(): ActionCall[];
   status(): MinecraftRuntimeStatus;
   disconnect(reason: string): void;
   close(): Promise<void>;
 }
 
-/**
- * How many calls the runtime keeps for observers. Enough to read the run-up to
- * whatever is on screen; a session's full history belongs to the call log.
- */
 const RECENT_CALL_LIMIT = 8;
 
 export interface ActionCall {
   readonly requestId: number;
   readonly action: string;
-  /** The call's own arguments, without the rationale and response format every call carries. */
   readonly arguments: Record<string, unknown>;
   readonly rationale: string;
   readonly requestedAt: string;
@@ -155,7 +140,6 @@ class AttachedMinecraftRuntime implements MinecraftRuntime {
   readonly #runner: ActionRunner;
   readonly #resources: AsyncDisposableStack;
   #closePromise: Promise<void> | undefined;
-  /** Newest first, at most RECENT_CALL_LIMIT entries. */
   #recentCalls: ActionCall[] = [];
 
   constructor(
@@ -300,12 +284,12 @@ class AttachedMinecraftRuntime implements MinecraftRuntime {
   }
 }
 
-/** Own every long-lived facility attached to one connected Minecraft bot. */
 export async function createMinecraftRuntime(
   bot: Bot,
   options: MinecraftRuntimeOptions,
 ): Promise<MinecraftRuntime> {
   await using resources = new AsyncDisposableStack();
+  resources.defer(installNormalizedDigTime(bot));
   const botData = resources.use(SqlBotData.create(options.botData));
   const strongholdEyeFlights = resources.use(new StrongholdEyeFlights(bot));
   const runner = new ActionRunner({ highlighter: options.highlighter, tools: () => snapshotTools(bot), position: () => bot.entity?.position ? {
@@ -390,8 +374,6 @@ export async function createMinecraftRuntime(
         void incidents.recorder.capture("execution_slice_exhausted", requestId);
     }),
   );
-  // One originating request remains attached even after that caller returns
-  // while defence continues. The map is scoped to active engagements only.
   const engagementRequests = new Map<string, number | null>();
   resources.defer(
     combat.onDecision((event) => {
@@ -414,7 +396,7 @@ export async function createMinecraftRuntime(
     if (disconnected) return;
     disconnected = true;
     incidents.connectionLost(reason);
-    runner.disconnect(reason);
+    runner.disconnect("Minecraft connection ended.");
     void combat.policy
       .reset("Connection ended; defaults restored.")
       .catch((cause) => combat.policy.constrain(String(cause)));
@@ -459,15 +441,12 @@ export async function createMinecraftRuntime(
   resources.use(attachBreathReflex(bot, reflexes, navigation));
   resources.use(attachIdleWaterControl(bot, navigation, runner));
   resources.use(attachFireReflex(bot, reflexes, navigation.world));
+  resources.use(attachSuffocationReflex(bot, reflexes));
   resources.use(attachFootingReflex(reflexes, combat, footingRecovery, navigation.releaseForTakeover,
     { maintain: () => guardFooting(bot, combat.policy.combat), release: () => bot.deactivateItem() }));
   resources.use(attachDragonReflex(bot, reflexes, combat));
   resources.use(attachEndermanGazeControl(bot, () => combat.activeEngagement()));
   const hostiles = resources.use(attachHostileReflex(bot, reflexes, navigation, combat, perception));
-  // The one place that holds both the navigation runtime and combat's live view
-  // of who is a threat, so the one place that can join them. Every route the
-  // bot takes from here is priced to prefer going around a hostile; combat's
-  // own routes, which walk toward one on purpose, pass `stepField: null`.
   navigation.setStepFieldProvider(
     options.stepFieldProvider ?? createHostileStepFieldProvider(
       bot, hostiles.threats, hostiles.activeResponse, () => combat.policy.effective.navigation,

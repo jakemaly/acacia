@@ -13,7 +13,6 @@ import { runMeleeTurn } from "./melee-turn.js";
 import { runRangedTurn } from "./ranged-turn.js";
 import { meleeDistance, MELEE_RANGE } from "../../perception/combat/reach.js";
 import { selectRangedLoadout } from "../../weapons/equipment.js";
-/** Observe settlement, maintain protection, answer contact, then execute one attack turn. */
 export async function runFightTurn(
   scene: FightScene,
   weapons: FightWeapons,
@@ -39,8 +38,6 @@ export async function runFightTurn(
     roof.reportRoof("stopped", "The selected enderman left observation while the bot held its roof.");
     return scene.result("target_lost");
   }
-  // The quarry does not own facing while another shooter's arrow is due.
-  // Approach has already settled before this turn can hold the body.
   const defence = weapons.projectileDefence();
   if (tactic.kind === "guard" && defence) {
     scene.reportDecision({ kind: "response", evidence: {
@@ -50,12 +47,10 @@ export async function runFightTurn(
       impactInTicks: defence.projectiles.map(({ impactInTicks }) => impactInTicks),
       coversAll: defence.coversAll, aligned: defence.aligned,
     } });
+    if (await locomotion.advanceUnderGuard()) return null;
     if (!(await weapons.guardIncoming())) return scene.guardLimit();
     return null;
   }
-  // Melee imminence admits the same tactic without a projectile to face. There
-  // is nothing to aim the shield at but the attacker already in reach, so this
-  // raises the guard and returns; the next turn attacks with it up.
   if (tactic.kind === "guard" && weapons.currentLoadout().shield) {
     await weapons.raiseGuard();
     await weapons.holdFacing(1);
@@ -87,9 +82,15 @@ export async function runFightTurn(
     return positioned.outcome;
   }
   if (await weapons.defendContact()) return null;
-  // Establish landing room before committing to an exposed approach.
-  // Contact defence above remains immediate; a nearby sword target is
-  // never made to wait for construction.
+  if (scene.movement === "pursue" && scene.target === scene.requestedTarget &&
+    !scene.position.plan && !scene.holdsGround && !scene.heightLimitedTarget && isHostile(scene.target) &&
+    scene.execution.progress.pursuingWithoutClosure(meleeDistance(scene.bot, scene.target))) {
+    const progress = scene.execution.progress.snapshot();
+    return {
+      ...scene.result("unreachable"),
+      observation: `The exposed quarry had no new confirmed damage or closing progress during the pursuit window (${progress.confirmedTargetHits} total confirmed hits).`,
+    };
+  }
   if (
     !scene.heightLimitedTarget &&
     isHostile(scene.target) &&
@@ -111,7 +112,6 @@ export async function runFightTurn(
   const loadout = weapons.currentLoadout();
   await weapons.equip(loadout);
   const guarded = loadout.kind === "melee" && loadout.shield !== null;
-  // Bow admission owns lowering its guard, after checking the whole shot window.
   if (loadout.kind === "melee" && weapons.itemUse.shieldRaised && !guarded) weapons.itemUse.lowerShield();
   scene.stylesUsed.add(loadout.kind === "bow" ? "bow" : guarded ? "shielded_melee" : "melee");
   scene.weaponsUsed.add(loadout.weapon?.name ?? "hand");

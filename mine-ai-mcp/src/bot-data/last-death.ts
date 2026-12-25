@@ -8,7 +8,6 @@ export interface LastDeath {
   readonly cause: string|null;
 }
 
-/** Written by `recordEvent` with each `player_death` event, so the two cannot disagree. */
 export function readLastDeath(data: SqlBotData, botId: string): LastDeath|null {
   const row = data.read(
       'SELECT bot_id, dimension, x, y, z, observed_at, cause FROM bot_last_death WHERE bot_id = ?',

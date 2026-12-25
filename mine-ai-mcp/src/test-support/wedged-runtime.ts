@@ -2,12 +2,6 @@ import { createServer } from "node:http";
 import { reportRuntimeLiveness } from "../server/runtime-liveness.js";
 import { ExecutionScope } from "../execution/execution-scope.js";
 
-/**
- * The fixture's own waits, scaled by the test to the supervisor's shortened
- * liveness windows: how long a background action lives before wedging (longer
- * than the incident history), how long a slow request takes (longer than the
- * liveness window), and how long a pause blocks this loop.
- */
 const timing = JSON.parse(process.argv[2] ?? "") as {
   readonly wedgeAfterMs: number;
   readonly slowMs: number;
@@ -21,8 +15,6 @@ function spinForever(): never {
 process.once("disconnect", () => process.exit(0));
 const server = createServer(async (request, response) => {
   if (request.url === "/background") {
-    // The client has gone away and the entry transition will be older than the
-    // incident ring when a callback blocks. Attribution must outlive both.
     const execution = new ExecutionScope({
       bot: "WatchdogTest",
       operation: "navigate",
@@ -46,9 +38,13 @@ const server = createServer(async (request, response) => {
     setTimeout(() => response.end("finished"), timing.slowMs);
     return;
   }
-  if (request.url === "/pause") {
+  if (request.url === "/pause" || request.url === "/brief-pause") {
     response.end("accepted");
-    setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, timing.pauseMs), 100);
+    setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, request.url === "/pause" ? timing.pauseMs : 1_500), 100);
+    return;
+  }
+  if (request.url === "/http-reset") {
+    request.socket.destroy();
     return;
   }
   if (request.url === "/crash") {
@@ -60,13 +56,14 @@ const server = createServer(async (request, response) => {
   }
   using execution = new ExecutionScope({ bot: "WatchdogTest", operation: "fault_injection", targetId: null });
   await execution.run(request.url ?? "unknown", async () => {
+    if (request.url === "/blocking-hang") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     if (request.url === "/sync-hang") execution.runSync("deliberate_spin", () => spinForever());
     if (request.url === "/after-sync-hang") {
       execution.runSync("finished_before_spin", () => {});
       spinForever();
     }
     if (request.url === "/microtask") while (true) await Promise.resolve();
-    while (true) {} // Deliberately bypasses cooperative checkpoints.
+    while (true) {}
   });
 });
 server.listen(0, "127.0.0.1", () => {

@@ -5,7 +5,6 @@ import { formatEatFoodResult } from "./eat-food.js";
 import { INVENTORY_SETTLE_MS } from "../../world/watchers/inventory-count.js";
 import { eatFood, type EatFoodDependencies } from "../../world/procedures/eating.js";
 
-/** A hungry bot carrying one stack of the named item. */
 function hungryBot(name = "cooked_beef", count = 2) {
   const items: FakeStack[] = count > 0 ? [{ name, count }] : [];
   const bot = botFixture({ items }, { food: 10, foodSaturation: 2, consume: async () => undefined });
@@ -73,10 +72,6 @@ test("waits for consumption when Mineflayer resolves before the eating animation
   const dependencies: EatFoodDependencies = {
     equip: async () => {},
     consume: async () => {
-      // A held-item update resolved consume, but the server is still eating.
-      // The finish lands after the shared inventory window would have given
-      // up, so this proves eat-food waits on its own longer consumption window
-      // rather than that one. Real time, on purpose: about a third of a second.
       setTimeout(() => {
         items[0]!.count -= 1;
         bot.food = 18;

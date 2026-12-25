@@ -1,20 +1,4 @@
 import { bucketCheckpointSchema } from "../checkpoint-schemas.js";
-/**
- * `use_bucket`: scoop a source, or pour a full bucket into a cell.
- *
- * The server decides what a bucket hits by casting a ray from the eyes, so
- * the action's work is choosing what to look at. For a fill that is the
- * source block itself: an empty bucket's ray stops only at source liquid. For
- * a pour it is whatever `pourAim` says lands in the named cell, because a full
- * bucket's ray ignores liquid, stops at the first solid face, and pours into
- * the cell in front of it. Everything else is reach, confirmation, and
- * counting what the liquid did once it landed.
- *
- * Making obsidian is not here. Casting water onto lava is how obsidian is
- * obtained, so it belongs to the process that obtains blocks: the mine
- * process pours when it has nothing to mine and lava in range, and
- * `collect_block obsidian` is the one way to ask for it.
- */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import {
@@ -55,24 +39,10 @@ import {
   type UseBucketResult,
 } from "./contract.js";
 
-/**
- * How close a pour walks to its cell, feet cell to cell.
- *
- * Two, not the four the ray allows, because the ray is cast from the eye at a
- * face on the *far* side of the cell: from four blocks back the aim point is
- * over five away and the server refuses it before anything else is asked.
- */
 const POUR_APPROACH_RANGE = 2;
-/**
- * The engine a bucket use drives: the route, the item use, the source search
- * and the world navigation judges access through. Tests replace them with a
- * fake that changes the blocks, so the fill and pour decisions are proven
- * without a server.
- */
 export interface UseBucketDependencies {
   readonly navigate: Navigate;
   readonly useItem: typeof useItemAt;
-  /** The loaded scan with the mine process's exploration behind it: where every source is found. */
   readonly explore: typeof exploreForBlocks;
   readonly world: WorldView;
 }
@@ -104,12 +74,6 @@ interface SourceSearch {
   readonly explored: boolean;
 }
 
-/**
- * Source blocks of the liquid, nearest first, from the exploration primitive:
- * the loaded scan mining uses, then the walk mining takes when nothing is
- * loaded. A bound, not a promise: when it runs out the result says so and the
- * model decides where to look next.
- */
 async function findSources(
   bot: Bot,
   liquid: BucketLiquid,
@@ -135,7 +99,6 @@ async function approach(
   dependencies: UseBucketDependencies,
   range: number,
 ): Promise<NavigationResult | null> {
-  // Measured feet cell to cell, as `nearGoal` measures arrival, so the two agree.
   if (bot.entity.position.floored().distanceTo(target) <= range) return null;
   return dependencies.navigate({
     movements: createMovements(bot),
@@ -144,7 +107,6 @@ async function approach(
   });
 }
 
-/** Navigation owns the stance, route excavation, and sightline to any discovered source. */
 async function approachVisibleSource(
   bot: Bot,
   sources: readonly Vec3[],
@@ -204,22 +166,12 @@ function failure(bot: Bot, attempt: Attempt, error: string): UseBucketResult {
   return { status: "failed", error, bucket: evidence(bot, attempt) };
 }
 
-/**
- * Why a named cell cannot be what it was named for, asked before the walk.
- *
- * Run 10 named a flowing cell for a fill and the action walked five seconds to
- * it, digging with the pickaxe on the way, before reading the block and
- * refusing it. A cell that is already wrong is wrong now — and flowing liquid
- * is fed by a source, which a model naming a cell it saw the liquid in is
- * usually a few cells downstream of.
- */
 function namedCell(
   bot: Bot,
   request: Extract<UseBucketRequest, { action: "fill" | "pour" }>,
   target: Vec3,
 ): { readonly target: Vec3 } | { readonly error: string } {
   const block = bot.blockAt(target);
-  // Not loaded yet: the walk itself is what makes the cell readable.
   if (!block) return { target };
   if (request.action === "pour") {
     return isReplaceableForPlacement(block) ? { target } : { error: useBucketOutcomes.targetOccupied(block.name) };
@@ -233,7 +185,6 @@ type BucketTarget =
   | { readonly kind: "ready"; readonly target: Vec3; readonly explored: boolean }
   | { readonly kind: "failed"; readonly target: Vec3 | null; readonly explored: boolean; readonly error: string };
 
-/** Resolve coordinates or a discovery into the same visible, dry fill approach. */
 async function resolveBucketTarget(
   bot: Bot,
   request: UseBucketRequest,
@@ -275,7 +226,6 @@ async function resolveBucketTarget(
   }
 }
 
-/** Scoop a source or pour a full bucket, and report only what was observed. */
 export async function useBucket(
   bot: Bot,
   request: UseBucketRequest,
@@ -322,15 +272,10 @@ export async function useBucket(
     if (!isLiquidSource(bot, targetBlock, request.liquid)) {
       return failure(bot, placed, useBucketOutcomes.notASource(request.liquid, targetBlock.name));
     }
-    // Aim at the source's surface, not its centre: from four blocks back a
-    // ray to the centre dips into the shore block just before the water.
     use = await dependencies.useItem(bot, {
       item,
       lookAt: target.offset(0.5, 0.9, 0.5),
       expectedInventoryGain: { item: bucketFor(request.liquid, true), count: 1 },
-      // The inventory packet can beat the block update. Vanilla empties the
-      // cell in the same tick as the swap, and an infinite pool refills it
-      // only on a fluid tick five ticks later, so the cell is seen empty.
       expectedCells: [{ position: target, matches: (block) => !isLiquidSource(bot, block, request.liquid) }],
       signal: context.signal,
     });
@@ -338,8 +283,6 @@ export async function useBucket(
     if (!isReplaceableForPlacement(targetBlock)) {
       return failure(bot, placed, useBucketOutcomes.targetOccupied(targetBlock.name));
     }
-    // The same question the cast asks: where would a pour from here land? The
-    // named cell is the only answer this action accepts.
     const aim = pourAim(bot, (landing) => (landing.equals(target) ? 1 : null));
     if (!aim) return failure(bot, placed, useBucketOutcomes.noFace);
     placed.aimedAt = aim.surface;

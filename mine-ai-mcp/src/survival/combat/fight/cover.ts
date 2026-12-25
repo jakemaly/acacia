@@ -1,5 +1,6 @@
 import { isIncomingArrow } from "../../perception/combat/shield-projectiles.js";
 import { Vec3 } from "vec3";
+import { waitForPhysicsTicks } from "../../../utils/physics-ticks.js";
 import { hasExposedBody } from "../../../world/entity-visibility.js";
 import type { CombatOutcome } from "../contract.js";
 import { targetFacts } from "../../perception/combat/target.js";
@@ -19,25 +20,18 @@ import { meleeDistance, MELEE_RANGE } from "../../perception/combat/reach.js";
 import { isRangedAttacker } from "../../perception/combat/observations.js";
 import { BOW_DRAW_TICKS } from "../../weapons/equipment.js";
 
-/**
- * Optional cover searches one engagement may end in a row without trying a
- * refuge. A search that finds nothing, or that an incoming arrow cuts short,
- * is the same search the next time on the same ground: an archer strafing one
- * block or loosing another arrow does not put cover on open ground. A refuge
- * tried and rejected narrows the next search instead, so it is not counted.
- */
 export const FRUITLESS_COVER_SEARCH_LIMIT = 3;
+const COVER_CONTACT_NO_HIT_TICKS = 40;
+const COVER_CONTACT_CLEAR_TICKS = 2;
 
-/** The current fighting refuge and its complete maintenance/peek cycle. */
 export class CoverFight {
+  #contact: { lastProgressTick: number; hits: number; clearSince: number | null } | null = null;
   get recovering(): boolean {
     return this.scene.recoveryTarget !== null;
   }
   peekAttacks = 0;
   failedPeeks = 0;
-  /** Cover searches in a row that ended without trying a refuge, refused or interrupted. */
   fruitlessCoverSearches = 0;
-  /** Whether another optional cover search may take the body in this engagement. */
   get maySearchCover(): boolean {
     return this.scene.position.canEstablish && this.fruitlessCoverSearches < FRUITLESS_COVER_SEARCH_LIMIT;
   }
@@ -94,14 +88,11 @@ export class CoverFight {
       attackExposed:
         exposingThreats.length > 0 ||
         incomingProjectiles.length > 0 ||
-        // With a shield, the ordinary volley guard owns the target's
-        // windup. Returning on its flag before that guard runs makes the
-        // bot peek forever: a hidden shooter may retain its charged flag.
-        // Crossfire and incoming projectiles still require a return above.
         targetWindingUp,
     };
   };
   readonly returnToCover = () => {
+    if (this.#contact && this.#imminentIntruder()) return false;
     const facts = this.positionFacts();
     return facts !== null && !facts.atProtection && decideCombatPosition(facts) !== "attack";
   };
@@ -110,17 +101,31 @@ export class CoverFight {
     signal: AbortSignal,
   ): Promise<
     | {
-        kind: "arrived" | "fire_blocked";
+        kind: "arrived" | "fire_blocked" | "contact";
       }
     | {
         kind: "failed";
         reason: string;
       }
   > => {
-    // The refuge protects a destination, not every step through its opening.
-    // Carry a ready shield through the same walking handoff as an approach.
     if (this.weapons.currentLoadout().shield) await this.weapons.raiseGuard();
     else this.weapons.itemUse.lowerShield();
+    const contact = new AbortController();
+    const watch = () => {
+      if (signal.aborted || contact.signal.aborted) return;
+      const threat = this.#imminentIntruder();
+      if (!threat) return;
+      this.#contact = { lastProgressTick: this.scene.elapsedTicks,
+        hits: this.scene.execution.progress.snapshot().confirmedDefensiveHits, clearSince: null };
+      this.scene.reportDecision({ kind: "response", evidence: {
+        boundary: "cover_movement", stage: "contact_stop_requested", targetId: threat.entity.id,
+      } });
+      contact.abort("A nearby melee attacker needs combat facing.");
+      if (this.weapons.itemUse.shieldRaised) void this.weapons.face(threat.entity).catch((error: unknown) => {
+        if (!signal.aborted) this.scene.responseRequired.abort(error);
+      });
+    };
+    this.scene.bot.on("physicsTick", watch);
     try {
       const passage: Vec3[] = [];
       if (this.scene.position.plan && !this.scene.position.at(cell)) {
@@ -128,14 +133,17 @@ export class CoverFight {
         passage.push(...(cell.equals(plan.protected) ? [plan.entrance, plan.corner] : [plan.corner, plan.entrance]));
       }
       for (const step of [...passage, cell]) {
+        watch();
+        if (contact.signal.aborted) return { kind: "contact" };
         if ((await this.scene.position.extinguishFireAt(step, signal)) === "blocked") {
           await this.scene.execution.run("hold", () => this.weapons.holdFacing(1));
           return { kind: "fire_blocked" };
         }
-        const stopped = await this.scene.position.move(step, signal, this.locomotion.footing);
+        if (contact.signal.aborted) return { kind: "contact" };
+        const stopped = await this.scene.position.move(step, signal, this.locomotion.footing, contact.signal);
+        signal.throwIfAborted();
+        if (contact.signal.aborted) return { kind: "contact" };
         if (stopped) {
-          // A later impact can ignite the destination while its route is
-          // running. Re-enter maintenance instead of discarding this refuge.
           if (this.scene.position.fireAt(step) || this.scene.position.fireAt(step.offset(0, 1, 0))) {
             await this.scene.execution.run("hold", () => this.weapons.holdFacing(1));
             return { kind: "fire_blocked" };
@@ -145,9 +153,48 @@ export class CoverFight {
       }
       return { kind: "arrived" };
     } finally {
-      this.weapons.itemUse.invalidateShield();
+      this.scene.bot.off("physicsTick", watch);
+      if (!contact.signal.aborted || !this.scene.bot.usingHeldItem) this.weapons.itemUse.invalidateShield();
     }
   };
+  #imminentIntruder() {
+    return this.scene.perception.read()
+      .filter(({ entity, meleeImminent }) => entity !== this.scene.target && meleeImminent)
+      .sort((a, b) => a.distance - b.distance)[0];
+  }
+  async #continueContact(signal: AbortSignal) {
+    const contact = this.#contact;
+    if (!contact) return null;
+    signal.throwIfAborted();
+    const now = this.scene.elapsedTicks;
+    if (!this.#imminentIntruder()) {
+      contact.clearSince ??= now;
+      if (now - contact.clearSince >= COVER_CONTACT_CLEAR_TICKS) {
+        this.#contact = null;
+        return null;
+      }
+      await waitForPhysicsTicks(this.scene.bot, 1, signal);
+      return { kind: "continue" } as const;
+    }
+    contact.clearSince = null;
+    const hits = this.scene.execution.progress.snapshot().confirmedDefensiveHits;
+    if (hits > contact.hits) {
+      contact.hits = hits;
+      contact.lastProgressTick = now;
+    }
+    if (now - contact.lastProgressTick >= COVER_CONTACT_NO_HIT_TICKS) {
+      this.scene.position.rejectCover("No confirmed defensive hit while the close attacker interrupted this refuge.");
+      this.scene.protectedProgress.leave();
+      this.#contact = null;
+      return { kind: "proceed" } as const;
+    }
+    if (!(await this.weapons.defendContact())) {
+      await this.weapons.raiseGuard();
+      if (this.weapons.itemUse.shieldRaised) await this.weapons.faceGuard();
+      await waitForPhysicsTicks(this.scene.bot, 1, signal);
+    }
+    return { kind: "continue" } as const;
+  }
   readonly establishCover = async (signal: AbortSignal): Promise<ProtectionRefusal | null> =>
     this.scene.execution.run("establish", async () => {
       if (this.weapons.currentLoadout().shield) await this.weapons.raiseGuard();
@@ -161,7 +208,6 @@ export class CoverFight {
         this.weapons.itemUse.invalidateShield();
       }
     });
-  /** One counted cover search: fruitless unless it establishes or rejects a refuge. */
   readonly searchCover = async (signal: AbortSignal): Promise<ProtectionRefusal | null> => {
     const rejected = this.scene.position.rejectedCoverCount;
     let stopped: ProtectionRefusal | null | undefined;
@@ -187,17 +233,15 @@ export class CoverFight {
         outcome: CombatOutcome;
       }
   > => {
+    const contact = await this.#continueContact(signal);
+    if (contact) return contact;
     if (!this.scene.position.plan && this.scene.movement === "pursue") {
-      // A shooter can walk into melee as its old refuge loses cover. Contact
-      // defence must run before pricing a replacement building project.
       if (this.weapons.contact() || canMeleeTarget(this.scene.bot, this.scene.target)) return { kind: "proceed" };
       if (isRangedAttacker(this.scene.target)) this.scene.position.adoptExisting();
       const rays = positionWorld(this.scene.navigation.world);
       const exposed = this.scene.position
         .threats()
         .filter((threat) => threat.attack === "projectile" && positionExposed(rays, this.scene.bot.entity, threat));
-      // Crossfire cannot be answered by facing one shooter. A missing
-      // shield also removes the ordinary guarded approach.
       const shieldAnswersExposure = shieldAnswersThreats(this.scene.bot, this.weapons.currentLoadout().shield, exposed);
       if (
         !this.scene.position.plan &&
@@ -205,18 +249,11 @@ export class CoverFight {
         exposed.length > 0 &&
         !shieldAnswersExposure
       ) {
-        // Cover is optional protection, not admission to the whole fight.
-        // Price it before taking the body for construction; the ordinary
-        // shield/attack and health-boundary responses remain available.
         if (this.scene.position.planCover().kind === "materials_missing") return { kind: "proceed" };
         const stopped = await this.searchCover(signal);
         if (!stopped) return { kind: "continue" };
-        // Construction changed the world and left material for another
-        // arrangement. Reobserve it; an unchanged refusal cannot retry.
         if (stopped.kind === "materials_missing") return { kind: "proceed" };
         if (this.maySearchCover) return { kind: "continue" };
-        // The cover search remembers this refusal. It does not establish that
-        // the enemy is unreachable; ordinary approach and contact defence remain.
         this.scene.reportDecision({ kind: "response", evidence: {
           boundary: "optional_cover", stage: "unavailable", reason: stopped.reason,
         } });
@@ -242,8 +279,6 @@ export class CoverFight {
       return { kind: "continue" };
     }
     if ((await this.scene.position.extinguishFireAt(this.scene.bot.entity.position.floored(), signal)) === "blocked") {
-      // Keep the refuge and retry a temporary obstruction within the
-      // same protected-wait budget. Never navigate through the fire.
       await this.scene.execution.run("hold", () => this.weapons.holdFacing(1));
       return { kind: "continue" };
     }
@@ -253,12 +288,10 @@ export class CoverFight {
       this.scene.execution.progress.milestone("protection", plan.protected.toString());
     const decision = decideCombatPosition(facts);
     if (decision === "establish") {
-      this.scene.position.plan = null; // Dynamic exposure invalidates the position; never keep claiming it is safe.
+      this.scene.position.plan = null;
       return { kind: "proceed" };
     }
     if (decision === "return") {
-      if (this.scene.attacks === this.peekAttacks) this.failedPeeks++;
-      else this.failedPeeks = 0;
       this.scene.reportDecision({
         kind: "cover_return",
         targetId: this.scene.target.id,
@@ -269,6 +302,16 @@ export class CoverFight {
         canAttack: facts.canAttack,
         failedPeeks: this.failedPeeks,
       });
+      const moved = await this.scene.execution.run("return", () => this.moveWithinCover(plan.protected, signal));
+      if (moved.kind === "contact") return { kind: "continue" };
+      if (moved.kind === "failed") {
+        return {
+          kind: "outcome",
+          outcome: { ...this.scene.result("unreachable"), observation: `Return to cover stopped: ${moved.reason}` },
+        };
+      }
+      if (this.scene.attacks === this.peekAttacks) this.failedPeeks++;
+      else this.failedPeeks = 0;
       if (this.failedPeeks >= 3) {
         const candidates = this.scene.perception
           .read()
@@ -293,19 +336,9 @@ export class CoverFight {
         }
         this.failedPeeks = 0;
       }
-      const moved = await this.scene.execution.run("return", () => this.moveWithinCover(plan.protected, signal));
-      if (moved.kind === "failed") {
-        return {
-          kind: "outcome",
-          outcome: { ...this.scene.result("unreachable"), observation: `Return to cover stopped: ${moved.reason}` },
-        };
-      }
       return { kind: "continue" };
     }
     if (decision === "hold") {
-      // A blind refuge is still protection. Keep the engagement's wait
-      // budget until an attack opening is observed; discarding the plan
-      // neither finds a replacement nor consumes construction material.
       this.weapons.itemUse.lowerShield();
       const response = this.scene.boundaryDecision;
       if (response.kind === "recover") {
@@ -345,6 +378,7 @@ export class CoverFight {
     const moved = facts.protected
       ? await this.scene.execution.run("approach", () => this.moveWithinCover(plan.fighting, signal))
       : ({ kind: "arrived" } as const);
+    if (moved.kind === "contact") return { kind: "continue" };
     if (moved.kind === "failed") {
       return {
         kind: "outcome",
@@ -355,7 +389,6 @@ export class CoverFight {
       };
     }
     if (moved.kind === "fire_blocked") return { kind: "continue" };
-    // Only confirmed damage to the requested quarry renews this window.
     return { kind: "proceed" };
   };
 }

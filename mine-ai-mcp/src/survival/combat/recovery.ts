@@ -1,8 +1,11 @@
 import type { Bot } from "mineflayer";
 import type { NavigationRuntime } from "../../navigation/index.js";
-import { combatDecisionEvidence, decideCombatResponse } from "../policy/combat/decision.js";
+import { combatDecisionEvidence, decideCombatResponse, LOSING_GROUP } from "../policy/combat/decision.js";
 import { recoveryHealth } from "../policy/combat/health.js";
 import { contextPolicy, type ResponseContext } from "../perception/combat/context.js";
+import { losingGroupNearby } from "../perception/combat/losing-group.js";
+import { incomingFireball } from "../perception/combat/fireball.js";
+import { HOSTILE_OBSERVATION_RANGE } from "../perception/combat/threats.js";
 import { evade } from "../responses/evade.js";
 import { hideInPlace } from "../responses/hide.js";
 import type { EngagementRecovery } from "./engagement.js";
@@ -11,7 +14,29 @@ import { deflectWithinCombat } from "./respond.js";
 import { answeredResponses, responseScope } from "../responses/scopes/response.js";
 import type { Facts } from "../../utils/facts.js";
 
-/** Keep ownership while executing the shared recovery decision and its physical fallback. */
+export async function duringRecovery<T>(bot: Bot, parent: AbortSignal, allowed: (id: number) => boolean,
+  run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  parent.throwIfAborted();
+  const urgent = new AbortController();
+  const check = () => {
+    if (urgent.signal.aborted || parent.aborted) return;
+    const shot = incomingFireball(bot, HOSTILE_OBSERVATION_RANGE);
+    if (shot && allowed(shot.id)) urgent.abort();
+  };
+  bot.on("physicsTick", check);
+  try {
+    const result = await run(AbortSignal.any([parent, urgent.signal]));
+    parent.throwIfAborted();
+    return urgent.signal.aborted ? undefined : result;
+  } catch (error) {
+    parent.throwIfAborted();
+    if (!urgent.signal.aborted || (error !== urgent.signal.reason && !(error instanceof Error && error.name === "AbortError"))) throw error;
+    return undefined;
+  } finally {
+    bot.off("physicsTick", check);
+  }
+}
+
 export async function recoverCombatHealth(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -21,8 +46,6 @@ export async function recoverCombatHealth(
 ): Promise<EngagementRecovery> {
   const survival = context.survival;
   const policy = contextPolicy(context);
-  // One recovery attempt can relocate once after a failed construction. It cannot
-  // reopen its withdrawal budget by calling itself from a different route.
   const attempted = new Set<string>();
   const failures: string[] = [];
   const observed: ResponseContext = {
@@ -31,6 +54,11 @@ export async function recoverCombatHealth(
     get blockedResponses() {
       return new Set([...answeredResponses(bot, policy, survival), ...attempted]);
     },
+  };
+  const mayDeflect = (id: number) => {
+    if (!policy().combat.melee || context.blockedResponses?.has("deflect")) return false;
+    const scope = responseScope(bot, policy, "deflect", id);
+    return !survival.answered.find(scope.capability, scope.scope);
   };
   for (;;) {
     signal.throwIfAborted();
@@ -53,26 +81,26 @@ export async function recoverCombatHealth(
       };
     const scope = responseScope(bot, policy, response.kind);
     if (response.kind === "hide") {
-      const result = await hideInPlace(bot, {
-        signal,
+      const result = await duringRecovery(bot, signal, mayDeflect, recoverySignal => hideInPlace(bot, {
+        signal: recoverySignal,
         threatContext: observed,
         recoverTo: recoveryHealth(policy().combat),
         maximumMs: policy().combat.recovery_timeout_ms,
-      });
-      signal.throwIfAborted();
+        ...(losingGroupNearby(bot, observed, LOSING_GROUP) && { holdWhile: () => losingGroupNearby(bot, observed) }),
+      }));
+      if (!result) continue;
       if (result.kind === "recovered") return { kind: "recovered" };
       const why = result.error ?? `Recovery stopped at health ${bot.health}, hunger ${bot.food}.`;
       failures.push(why);
-      // A successful enclosure has its own exhausted recovery scope. It must not
-      // become a failed construction, or a fresh place to spend ninety seconds.
       if (result.kind === "held") return { kind: "blocked", observation: failures.join(" ") };
       survival.answered.remember(scope, { kind: "enclosure_failed", why });
       if (attempted.has("evade")) return { kind: "blocked", observation: failures.join(" ") };
     } else {
-      attempted.add("evade");
       const cell = bot.entity.position.floored();
-      const result = await evade(bot, navigation, response, observed, bot.health, signal);
-      signal.throwIfAborted();
+      const result = await duringRecovery(bot, signal, mayDeflect, recoverySignal =>
+        evade(bot, navigation, response, observed, bot.health, recoverySignal));
+      if (!result) continue;
+      attempted.add("evade");
       if (result.result.kind !== "separated" || cell.equals(bot.entity.position.floored())) {
         const why =
           "reason" in result.result ? result.result.reason : "Withdrawal did not establish a different recovery cell.";

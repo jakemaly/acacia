@@ -1,4 +1,3 @@
-/** Survival's public capabilities; runtime composition attaches its required lifetimes. */
 export type {
   CombatController,
   CombatDecision,

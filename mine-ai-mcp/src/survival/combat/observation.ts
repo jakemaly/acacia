@@ -25,7 +25,6 @@ function inContact(threat: HostileThreat, context: HostileContext): boolean {
   return threat.distance <= HOSTILE_CONTACT_RANGE || context.attackerIds.has(threat.id);
 }
 
-/** Read shared relationship, exposure and equipment once before deciding. */
 export function observeCombatDecision(bot: Bot, context: HostileContext = NO_CONTEXT): CombatDecisionFacts {
   const policy = context.policy ?? DEFAULT_COMBAT_POLICY;
   const canRecover = recoveryAvailable(bot, context.food ?? DEFAULT_FOOD_POLICY);
@@ -67,7 +66,6 @@ export function observeCombatDecision(bot: Bot, context: HostileContext = NO_CON
         return {
           ...threat,
           relationship: hostileRelationship(bot, entity, context),
-          // Exposed bow draws aimed at us are contact before their first projectile hits.
           inContact: inContact(threat, context) || bowDrawAimedAtBot(bot, entity),
           inReach: inDefensiveContact(bot, entity),
           defendsOnContact: defendsOnContact(entity),

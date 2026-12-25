@@ -1,9 +1,3 @@
-/**
- * Block occupancy of the live world around the cave descent on 2026-09-04,
- * exported after the bot had dug two parallel staircases beside an older one.
- * One line per y layer, `y|row/row/...` with rows for z 88..106 and one
- * character per x 86..104: `.` air, `#` solid, `w` water, `l` lava.
- */
 export const STAIRCASE_REGION = {
   x0: 86,
   z0: 88,

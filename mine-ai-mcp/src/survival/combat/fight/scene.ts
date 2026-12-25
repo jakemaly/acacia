@@ -5,7 +5,7 @@ import { type NavigationRuntime } from "../../../navigation/index.js";
 import { entityMetadata } from "../../../world/end-fight.js";
 import { selectPolicyFood } from "../../perception/food.js";
 import { ProtectedAttackProgress } from "../attack-progress.js";
-import type { CombatDecision, CombatOutcome, CombatResult } from "../contract.js";
+import type { CombatDecision, CombatOutcome, CombatResult, EngageOptions } from "../contract.js";
 import type { FightOutcome } from "../engagement.js";
 import { CombatExecution } from "../execution.js";
 import { CombatTactics } from "./tactics.js";
@@ -18,7 +18,6 @@ import { decideFightBoundary, type FightBoundaryDecision } from "../../policy/co
 import { CombatPosition } from "../../positioning/combat/position.js";
 import { SurvivalPolicyState } from "../../state/survival-policy.js";
 import { type SurvivalResources } from "../../state/resources.js";
-import type { Position3 } from "../../../utils/index.js";
 import { FootingRecovery } from "../../responses/footing.js";
 import { creeperEscape, creeperEscapeAdmits } from "../../policy/combat/tactics.js";
 import { CombatPerception } from "../../perception/combat/observations.js";
@@ -33,16 +32,13 @@ export interface FightEnvironment {
   readonly survival: SurvivalResources;
   readonly reportDecision: (event: CombatDecision) => void;
 }
-export interface FightRequest {
+export interface FightRequest extends EngageOptions {
   readonly target: Parameters<Bot["attack"]>[0];
   readonly movement: "pursue" | "hold";
   readonly signal: AbortSignal;
   readonly ownerSignal: AbortSignal;
   readonly minimumHealth: number;
-  /** Where a pursuing request began; see EngageOptions. */
-  readonly ground?: Position3;
 }
-/** The observed scene and evidence of one physical fight, shared by its tactics. */
 export class FightScene implements Disposable {
   readonly dragonDefense = new AbortController();
   readonly responseRequired = new AbortController();
@@ -68,7 +64,6 @@ export class FightScene implements Disposable {
   projectileGuards = 0;
   explosions = 0;
   elapsedTicks = 0;
-  /** When a hovering flier was first seen above sword reach in this fight. */
   hoverWaitStartedAt: number | null = null;
   constructor(
     readonly environment: FightEnvironment,
@@ -116,7 +111,6 @@ export class FightScene implements Disposable {
   get requestedTarget() {
     return this.request.target;
   }
-  /** A defensive focus changes physical mechanics, never the requested quarry. */
   focus(target: Parameters<Bot["attack"]>[0]): void {
     if (this.target === target) return;
     this.reportDecision({ kind: "retarget", from: this.target.id, to: target.id });
@@ -146,11 +140,8 @@ export class FightScene implements Disposable {
     explosions: this.explosions,
   });
   readonly failure = (observation: string): CombatOutcome => ({ ...this.result("failed"), observation });
-  /** Reconsider only at observed boundaries; a selected recovery keeps this refuge alive. */
   readonly observeBoundary = (): void => {
     if (this.settled() || this.tactics.lifetime.aborted) return;
-    // A health boundary cannot replace unresolved blast defence with an
-    // ordinary hunt/recovery decision. Reconsider that response after clearance.
     const creepers = this.perception.creeperClearance.observe(this.perception.tick, this.perception.resolvedIds);
     const blast = creeperEscape({ creepers, clearancePending: this.perception.creeperClearance.pending, stationaryCommitment: false });
     if (blast) {
@@ -169,7 +160,7 @@ export class FightScene implements Disposable {
     });
     const purpose =
       this.movement === "hold"
-        ? ({ kind: "contact_defence", targetId: this.targetId } as const)
+        ? ({ kind: "contact_defence", targetId: this.targetId, quarry: this.policy.quarry } as const)
         : ({
             kind: "pursuit",
             targetId: this.targetId,

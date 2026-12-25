@@ -141,6 +141,30 @@ test("an unseen attack during a failed escape is answered after that escape rele
   }
 });
 
+test("an unchanged failed escape does not reclaim the body for every hit in one volley", async () => {
+  let attempts = 0;
+  await using fixture = reflexFixture(async () => { throw new Error("No quarry is exposed."); }, async () => {
+    attempts++;
+    return { status: "stopped", reason: "search exhausted", failureKind: "search_limit", elapsedMs: 0 };
+  });
+  fixture.bot.world.raycast = (() => ({ position: new Vec3(3, 64, 0) })) as unknown as typeof fixture.bot.world.raycast;
+  const shooter = hostile(7, "blaze", 10);
+  fixture.bot.entities[7] = shooter;
+  const hit = () => { fixture.bot.emit("entityHurt", fixture.bot.entity, shooter); fixture.tick(); };
+  hit();
+  assert.ok(await until(() => fixture.recorded().length === 1 && !fixture.runner.status().busy));
+  hit();
+  assert.ok(await until(() => fixture.recorded().length === 2 && !fixture.runner.status().busy));
+  fixture.bot.entity.position.x -= 0.2;
+  hit();
+  for (let tick = 0; tick < 5; tick++) fixture.tick();
+  assert.equal(attempts, 2, "small knockback must not restart the unchanged search");
+  fixture.bot.entity.position.x -= 2;
+  hit();
+  assert.ok(await until(() => fixture.recorded().length === 3 && !fixture.runner.status().busy));
+  assert.equal(attempts, 3, "a materially different starting point may escape");
+});
+
 test("a new hit during a failed visible fight re-arms the fight after it releases", async () => {
   let attempts = 0;
   let release!: () => void;
@@ -209,6 +233,7 @@ test("an automatic target disappearing resumes the original request without clai
     fixture.bot.entities[targetId]!.isValid = false;
     return { ...died(targetId), kind: "target_lost", attacks: 0 };
   });
+  fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   fixture.bot.entities[7] = hostile(7, "blaze", 5);
   const { action, attempts } = interruptedRequest(fixture, "interrupted_collection", z.object({ count: z.number() }),
     (request) => assert.equal(request.count, 12));
@@ -223,8 +248,6 @@ function reflexFixture(
   engage: CombatController["engage"],
   navigate: NavigationRuntime["navigate"] = async () => ({ status: "completed", elapsedMs: 0 }),
 ) {
-  // Open air with nothing carried: a hide here can dig nothing and place
-  // nothing, which is the state the standing-down rule exists for.
   const bot = botFixture(
     { username: "ReflexBot", position: new Vec3(0, 64, 0), blocks: () => null },
     {
@@ -245,6 +268,7 @@ function reflexFixture(
     onEvent: () => () => {},
     active: false,
     cancel: () => undefined,
+    world: new MemoryWorld(),
     navigate,
   } as unknown as NavigationRuntime;
   const controller: CombatController = {
@@ -283,7 +307,6 @@ function reflexFixture(
       perception[Symbol.dispose]();
     },
   };
-  /** The outcome evidence of each recorded encounter, oldest first. */
   const outcomes = () =>
     data
       .read(
@@ -299,7 +322,6 @@ function reflexFixture(
     perception,
     data,
     outcomes,
-    /** The recorded encounters, oldest first, as `response -> outcome`. */
     recorded: (): string[] => outcomes().map((payload) => `${payload.response} -> ${payload.outcome}`),
     editPolicy: (changes: PolicyChanges, reason = "test") =>
       controller.policy.edit({
@@ -317,11 +339,6 @@ function reflexFixture(
   };
 }
 
-/**
- * Execute an observed directive outside the reflex driver and settle its
- * receipt. The callers observe at health 11, so the response is measured
- * from there.
- */
 async function respondDirectly(
   fixture: ReturnType<typeof reflexFixture>,
   directive: Parameters<typeof executeHostileResponse>[3],
@@ -343,7 +360,6 @@ async function respondDirectly(
   );
 }
 
-/** Every cell reads as stone: the bot is already enclosed, so a hide goes straight to its hold. */
 function sealIn(bot: Bot) {
   bot.blockAt = (() => ({
     name: "stone",
@@ -354,11 +370,6 @@ function sealIn(bot: Bot) {
   })) as unknown as Bot["blockAt"];
 }
 
-/**
- * A resumable request whose first attempt ticks the reflex and waits to be
- * interrupted; any resumed attempt succeeds. `check` sees every attempt's
- * request, so a resume proves the original input survived.
- */
 function interruptedRequest<Shape extends z.ZodRawShape>(
   fixture: { tick(): void },
   name: string,
@@ -482,8 +493,6 @@ for (const kind of ["mob", "end"] as const) {
       }
       releaseCleanup();
       const output = await pending;
-      // The End fight is taken by the reflex and handed back unfinished; the
-      // ordinary fight is cancelled by the model.
       assert.equal(output.result.status, kind === "end" ? "failed" : "cancelled");
       if (kind === "end") assert.ok(await until(() => fixture.recorded().length === 1));
       assert.equal(defenses, kind === "end" ? 1 : 0);
@@ -498,6 +507,7 @@ for (const kind of ["mob", "end"] as const) {
 
 test("an incoming blaze projectile starts combat before damage beyond observation range", async () => {
   await using fixture = reflexFixture(async (id) => died(id));
+  fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   fixture.bot.entities[7] = hostile(7, "blaze", 26);
   fixture.bot.entities[8] = Object.assign(hostile(8, "small_fireball", 20), {
     kind: "Projectiles",
@@ -538,7 +548,6 @@ test("a blaze shot travelling away does not attribute another victim's combat to
   assert.equal(fixture.observer.threats.attackerIds.size, 0);
 });
 
-/** Let the claimed response run to its recorded event, or give up after a bounded number of turns. */
 async function until(condition: () => boolean, turns = 50): Promise<boolean> {
   for (let turn = 0; turn < turns; turn += 1) {
     if (condition()) return true;
@@ -790,10 +799,6 @@ test("melee contact ending releases the reflex without marking the target unreac
 });
 
 test("the fight holds its guard while the pair's other attacker is still in reach", async () => {
-  // The 2026-10-20 crossing: the fight's wither skeleton stepped to 3.44
-  // blocks while its partner stood at 1.83. The fight ended, the shield came
-  // down, and the partner's swing landed three ticks into the next fight's
-  // guard, two before a raised shield blocks.
   let engaging = false;
   await using fixture = reflexFixture(
     (targetId, signal) =>
@@ -816,10 +821,6 @@ test("the fight holds its guard while the pair's other attacker is still in reac
 });
 
 test("a kill answers the response's next attacker in reach without handing the body back", async () => {
-  // The 2026-10-20 crossing: one wither skeleton died with its partner 2.7
-  // blocks off. The response settled, the resumed hunt's preparation lowered
-  // the shield, and the reflex's next fight raised it four ticks before the
-  // partner's swing: one short of a block.
   const engaged: number[] = [];
   await using fixture = reflexFixture(async (targetId) => {
     engaged.push(targetId);
@@ -836,17 +837,13 @@ test("a kill answers the response's next attacker in reach without handing the b
 });
 
 test("a kill answers the response's next shooter drawing at the bot without handing the body back", async () => {
-  // skeleton-arena-crossfire, xfire-fix1 2026-10-22T02-33-59-604Z (t00007):
-  // the fight killed skeleton #191 while #189, eleven blocks off, drew at the
-  // bot. Beyond contact range and with no hit yet, #189 was not owed a fight,
-  // so the response handed the body back and the resumed navigate sprinted
-  // with its shield lowered. #189 released a tick later and hit it from behind.
   const engaged: number[] = [];
   await using fixture = reflexFixture(async (targetId) => {
     engaged.push(targetId);
     fixture.bot.entities[targetId]!.isValid = false;
     return died(targetId);
   });
+  fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   const shooter = (id: number, x: number, drawing: boolean) =>
     Object.assign(hostile(id, "skeleton", x), {
       heldItem: { name: "bow" }, metadata: { 8: drawing ? 1 : 0 },
@@ -938,12 +935,10 @@ test("one evade retains its first threat and records a new contact encountered a
         assert.match(revised.revision, /entity:7:/);
         assert.match(revised.revision, /entity:8:/);
       }
-      // Away from the first threat alone is not enough to report safe separation.
       fixture.bot.entity.position = new Vec3(-40, 64, 0);
       return { status: "completed", elapsedMs: 0 };
     },
   );
-  // Admit guarded retreat; these assertions concern its contact bookkeeping.
   fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   fixture.bot.health = 11;
   fixture.bot.entities[7] = hostile(7, "blaze", 4);
@@ -960,12 +955,6 @@ test("one evade retains its first threat and records a new contact encountered a
   assert.equal(fixture.bot.listenerCount("physicsTick"), listeners);
 });
 
-/**
- * The livelock of 2026-09-04, at the observer: a hide that could do nothing was
- * chosen again every second, and each choice claimed the body and cancelled
- * whatever the model had started. Eighty-four notifications in half a minute,
- * and a bot that did not move a block in a hundred and sixty ticks.
- */
 test("a hide that could not be built is recorded once and then the reflex stands down", async () => {
   await using fixture = reflexFixture(async (targetId) => died(targetId));
   await fixture.editPolicy({ combat: { retreat: false, melee: false, shield: false } });
@@ -976,8 +965,6 @@ test("a hide that could not be built is recorded once and then the reflex stands
   assert.ok(await until(() => fixture.recorded().length === 1));
 
   assert.deepEqual(fixture.recorded(), ["hide -> capability_limit"]);
-  // The memory is what stops the next decision, and it is keyed on the state
-  // the hide failed in rather than on a cooldown that expires.
   fixture.tick();
   assert.equal(fixture.runner.status().busy, false, "the body stays with the model");
   assert.ok(fixture.observer.threats.blockedResponses?.has("hide"));
@@ -1110,7 +1097,6 @@ for (const cleanup of ["returns", "throws"] as const) {
     fixture.bot.entities[7] = hostile(7, "zombie", 15);
     fixture.bot.entity.position = new Vec3(12, 70, 9);
     fixture.bot.entities[7].position = new Vec3(15, 70, 9);
-    // Real player-events cancellation happens on death, before cleanup settles.
     const cancelOnDeath = () => {
       fixture.runner.cancelActive("bot died");
     };
@@ -1147,7 +1133,6 @@ test("safe separation answers old distant attack contact, while later damage re-
       return { status: "completed", elapsedMs: 0 };
     },
   );
-  // Admit guarded retreat; these assertions concern its contact bookkeeping.
   fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   fixture.bot.health = 11;
   const shooter = hostile(7, "blaze", 28);
@@ -1176,7 +1161,6 @@ test("safe separation cannot erase a new attack observed during the response", a
       return { status: "completed", elapsedMs: 0 };
     },
   );
-  // Admit guarded retreat; these assertions concern its contact bookkeeping.
   fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
   fixture.bot.health = 11;
   fixture.bot.entities[7] = hostile(7, "blaze", 28);
@@ -1225,11 +1209,6 @@ test("evade refreshes a completed route when a newly observed cube is still in c
   assert.ok(result.finalDistances.every((entry) => entry.distance >= 36));
 });
 
-/**
- * Plays `[body, hostile]` x/z pairs one physics tick each through the first
- * route of an evade from the CubeEvade pen, and records whether that route was
- * stopped for the hostile and at which pair.
- */
 async function evadeThrough(
   name: string,
   start: { x: number; z: number },
@@ -1253,7 +1232,6 @@ async function evadeThrough(
         }
         stops.push("not stopped");
       }
-      // The next search, pricing the hostile where it now is, leads away.
       fixture.bot.entity.position = new Vec3(260, 64, 4.5);
       return { status: "completed", elapsedMs: 1 };
     },
@@ -1268,10 +1246,6 @@ async function evadeThrough(
 }
 
 test("an evade stops and searches again before it runs into a cube knocked along its route", async () => {
-  // combat/evade, CubeEvade, cube-ab-base 2026-10-22T03-38 (t00012), every
-  // other tick from 1.87 s: sprinting east with the small cube, knocked onto
-  // the route and along it by the retreat strikes, sliding to rest ahead. It
-  // struck the body at 1.8 blocks 33 ms after the last of these.
   const { stops, outcome } = await evadeThrough("magma_cube", { x: 204.5, z: 0.5 }, [
     [208.17, -4.52, 210.69, -3.87],
     [208.73, -4.52, 211.13, -3.82],
@@ -1284,9 +1258,6 @@ test("an evade stops and searches again before it runs into a cube knocked along
 });
 
 test("an evade does not stop for a walker coming at it from ahead", async () => {
-  // Stopping beside a closing wither skeleton stood WitherEvade still for a
-  // second until it was struck to death (cube-proof3 t00004). Running on is
-  // the defence there.
   const { stops, outcome } = await evadeThrough(
     "wither_skeleton",
     { x: 211.2, z: -4.0 },
@@ -1321,24 +1292,13 @@ test("a cube killed during retreat does not fail separation against its last pos
   assert.deepEqual(result.finalDistances, []);
 });
 
-/**
- * The 2026-09-09 livelock, at the observer: a withdrawal interrupted by a hide
- * that left the bot under the hide bar was resumed, dug out of its own box into
- * the same sight line, and was hidden again - seven times, with the model
- * never told. The hide must hand the body back to the model instead.
- */
 test("a hide that leaves the bot under the hide bar does not resume a withdrawal", async () => {
   await using fixture = reflexFixture(async () => {
     throw new Error("A hide must not engage");
   });
-  // Already sealed in, so the hide goes straight to the hold; two health with
-  // hunger below the regeneration bar and nothing to eat, so the hold has
-  // nothing to wait for and ends at once.
   sealIn(fixture.bot);
   fixture.bot.health = 2;
   fixture.bot.food = 10;
-  // In sight and inside observation range, outside the contact range: under the
-  // hide bar that is contact, and the answer is a hide.
   fixture.bot.entities[7] = hostile(7, "zombie", 12);
   const { action, attempts } = interruptedRequest(fixture, "withdraw_test", z.object({}));
   await fixture.editPolicy({ combat: { engagement: "defend_only", hide: "when_exposed" } });
@@ -1387,7 +1347,6 @@ for (const inUse of [false, true]) {
       fixture.bot.inventory.slots[45] = shield;
     };
     fixture.tick();
-    // The same bounded wait proves both the equip and its absence.
     assert.equal(await until(() => equips === 1), !inUse);
     fixture.tick();
     assert.equal(equips, inUse ? 0 : 1);
@@ -1397,11 +1356,6 @@ for (const inUse of [false, true]) {
 
 for (const engagement of ["respond_to_threats", "defend_only"] as const) {
   test(`a fight ${engagement === "defend_only" ? "under defend_only ends with its target" : "carries on to the rest of the group it answered"} after the bot was carried out of contact`, async () => {
-    // combat-diag2 19-57-59-928Z: a bow fight killed one creeper of a pair
-    // after a retreat that left the other 21.8 blocks off, past the sixteen-
-    // block observation horizon. Having lost the bot, that creeper never came
-    // back, and no later decision saw it. Blazes stand in for the pair here:
-    // like creepers, they are fought where they are rather than awaited.
     const engaged: number[] = [];
     await using fixture = reflexFixture(async (targetId) => {
       engaged.push(targetId);
@@ -1410,6 +1364,7 @@ for (const engagement of ["respond_to_threats", "defend_only"] as const) {
       fixture.bot.entities[targetId]!.isValid = false;
       return died(targetId);
     });
+    fixture.bot.inventory.slots[45] = { name: "shield", count: 1 } as Item;
     if (engagement === "defend_only") await fixture.editPolicy({ combat: { engagement } });
     fixture.bot.entities[7] = hostile(7, "blaze", engagement === "defend_only" ? 2 : 5);
     fixture.bot.entities[8] = hostile(8, "blaze", 6);
@@ -1424,10 +1379,6 @@ for (const engagement of ["respond_to_threats", "defend_only"] as const) {
 }
 
 test("an emergency retreat does not route through blocks its carried tools cannot harvest", async () => {
-  // combat-proof6 2026-10-20T23-08-08-401Z: the Cave pen of
-  // creeper-navigation, at 9 health with only a sword and cornered at its
-  // tunnel's end, routed its escape through the stone wall and was blown up
-  // while swinging at it. Stone without a pickaxe takes 7.5 s to break.
   let refused: string | null = null;
   await using fixture = reflexFixture(
     async (targetId) => died(targetId),
@@ -1450,10 +1401,6 @@ test("an emergency retreat does not route through blocks its carried tools canno
 });
 
 test("under defend_only a blaze fought in reach releases the body when it rises out of reach", async () => {
-  // r3-a 2026-10-21T04-34-32-648Z, Blazes pen of withdraw-navigation: told
-  // to stop fighting and leave, the bot defended against a blaze that had
-  // dropped into reach, then guarded on the spot for two minutes while it
-  // hovered out of reach and shot, until it burned to death.
   let engaging = false;
   await using fixture = reflexFixture(
     (targetId, signal) =>

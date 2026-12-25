@@ -1,4 +1,3 @@
-/** Combat against Endermen: roof admission, protected waits, teleport returns and anger attribution. */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
@@ -186,8 +185,6 @@ test("an existing roof admits melee provocation when the target's eyes are occlu
 
 test("an explicitly requested angry Enderman can commit its roof without head-gaze attribution", async () => {
   const fixture = protectedEndermanFixture();
-  // The elevated quarry's angry flag is observed, but its quantized head look
-  // does not intersect this bot. That cannot authorize an automatic attack.
   using perception = new CombatPerception(fixture.bot);
   assert.equal(perception.attackerIds.has(7), false);
   fixture.script.onWait = () => {
@@ -222,11 +219,6 @@ test("an explicitly pursued angry Enderman in reach is guarded and hit before se
 });
 
 test("a hunt out of blocks returns to the roof it built instead of reporting missing material", () => {
-  // The 2026-10-20 ShelterPair pen: eleven cobblestone roofed cell 200,0;
-  // the first kill ended at 204.21,-2.19, seven steps from that roof, with the
-  // second enderman at 210,-5. The local six-step search found no roof, and
-  // with no blocks left the hunt stopped on [COMBAT_BUILD_MATERIALS_MISSING]
-  // although the roof still stood and its gaze to the quarry was clear.
   const { bot, target, navigation, world } = blazePreflightFixture(["diamond_sword", "shield"]);
   target.name = "enderman";
   target.height = 2.9;
@@ -410,11 +402,6 @@ test("an angry enderman behind a wall keeps its protected return wait", async ()
 });
 
 test("a quarry stalled behind the roof's own wall is baited out around it", async () => {
-  // The 2026-10-20 Alcove pen: the bot held its nook at 0.46,0.51 and the
-  // enderman, pathing to the bot's cell, stopped behind the nook's north wall
-  // at 0.57,-1.6: from the bot's cell that node ties with the open mouth. No
-  // footing was nearer the quarry, so no bait was walked, the 300-tick roof
-  // wait ran out, and with no blocks for another roof the hunt gave up.
   const fixture = protectedEndermanFixture();
   const { bot, target } = fixture;
   const world = openArena(new MemoryWorld(), 6, 68);
@@ -493,7 +480,6 @@ test("a roof approach yields its facing when another attacker enters reach", asy
   target.height = 2.9;
   target.metadata = [];
   stack(bot, "cobblestone").count = 64;
-  // No usable local roof on this layer; navigation must seek another platform.
   world.load({ x: 0, y: 63, z: 0 }, { stateId: 0 });
   const attacker = Object.assign({}, target, { id: 8, name: "zombie", height: 1.8, position: new Vec3(-1, 64, 0) });
   let approaches = 0;

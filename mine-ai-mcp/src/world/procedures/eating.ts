@@ -2,12 +2,10 @@ import type { Bot } from "mineflayer";
 import { recordCombatResourceReceipt } from "../../execution/combat-resource-receipts.js";
 import { carriedCount, settledNow, settleInventoryCount, type SettledInventoryCount } from "../watchers/inventory-count.js";
 
-/** What eating one item observably changed. */
 export interface EatingEvidence {
   readonly food: string;
   readonly inventoryBefore: number;
   readonly inventoryAfter: number;
-  /** Whether `inventoryAfter` is the count expected; false when the server had not sent it in time. */
   readonly confirmed: boolean;
   readonly hungerBefore: number;
   readonly hungerAfter: number;
@@ -29,15 +27,11 @@ export const eatFoodOutcomes = {
     `[EAT_REJECTED] Mineflayer could not consume the selected food: ${cause instanceof Error ? cause.message : String(cause)}`,
 } as const;
 
-// Mineflayer can resolve consume on a held-item update before eating finishes.
-// Its own 2.5-second consume allowance covers the normal 1.6-second bite plus
-// server latency; use that allowance to observe the actual inventory decrease.
 const CONSUMPTION_SETTLE_MS = 2_500;
 
 export interface EatFoodDependencies {
   readonly equip: Bot["equip"];
   readonly consume: Bot["consume"];
-  /** How long the server gets to show the eaten item leaving the inventory. */
   readonly settleMs?: number;
 }
 
@@ -52,7 +46,6 @@ function evidence(
   request: { readonly foodName: string },
   before: EatingBefore,
   consumed: boolean,
-  /** The settled count, on the one path that ate. */
   after: SettledInventoryCount = settledNow(bot, request.foodName),
 ): EatingEvidence {
   return {
@@ -68,7 +61,6 @@ function evidence(
   };
 }
 
-/** Equip and consume exactly one named carried food item. */
 export async function eatFood(
   bot: Bot,
   request: { readonly foodName: string },
@@ -110,17 +102,11 @@ export async function eatFood(
     cancelWait?.(context.signal?.reason);
   };
   context.signal?.addEventListener("abort", stopConsumption, { once: true });
-  // Mineflayer may resolve consume before the bite actually finishes. Keep
-  // cancellation attached through inventory confirmation as well.
   resources.defer(() => context.signal?.removeEventListener("abort", stopConsumption));
   try {
     await dependencies.equip(item, "hand");
     context.signal?.throwIfAborted();
     consuming = true;
-    // Mineflayer's deactivateItem releases the hand, but leaves consume's
-    // completion promise pending until its 2.5-second timeout. Once released,
-    // defence must not wait on that bookkeeping promise. Its late rejection
-    // remains handled by the race; it performs no further body effects.
     const cancelled = new Promise<never>((_resolve, reject) => { cancelWait = reject; });
     await Promise.race([dependencies.consume(), cancelled]);
     cancelWait = null;

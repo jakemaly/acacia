@@ -13,7 +13,6 @@ import { eatFood } from "../../world/procedures/eating.js";
 export type CoveredRecovery =
   | { readonly kind: "recovered"; readonly ate: string | null }
   | { readonly kind: "exposed"; readonly ate: string | null }
-  /** Health is still short, and the hold has said why it stopped waiting. */
   | {
       readonly kind: "held";
       readonly ate: string | null;
@@ -21,17 +20,6 @@ export type CoveredRecovery =
       readonly reason: string;
     };
 
-/**
- * Eat and recover only while the owning position remains usable. Construction
- * and weapons belong to callers.
- *
- * A hold ends the moment it can no longer change the health bar. Below
- * eighteen hunger vanilla regenerates nothing, so a bot with nothing to eat is
- * waiting for nothing; on 2026-09-09 seven such holds cost a bot at two health
- * ninety seconds apiece, ten minutes in which the model heard nothing and
- * could do nothing. Saying so at once hands the body back sealed in, which is
- * the only thing the hold had left to offer.
- */
 export async function recoverUnderCover(
   bot: Bot,
   options: {
@@ -39,10 +27,8 @@ export async function recoverUnderCover(
     readonly recoverTo: number;
     readonly maximumMs: number;
     readonly isProtected: () => boolean;
-    /** A shelter can contain knockback without making it safe to open yet. */
     readonly holdWhile?: () => boolean;
     readonly defendIntruder: () => Promise<void>;
-    /** Intruder defence may have raised a shield since this hold began. */
     readonly releaseItemUse: () => void;
     readonly wait: (ticks: number) => Promise<void>;
     readonly survival: SurvivalResources;
@@ -78,9 +64,6 @@ export async function recoverUnderCover(
     options.signal.throwIfAborted();
     await options.defendIntruder();
     if (!usable()) return { kind: "exposed", ate };
-    // Defensive cover can finish without healing. Keep the shell closed
-    // through the attack, then hand back only if the caller's health floor is
-    // met; never eat or wait for regeneration against an explicit prohibition.
     if (policy().combat.recover === "never") {
       if (options.holdWhile?.()) { await options.wait(1); continue; }
       return bot.health >= options.recoverTo
@@ -108,7 +91,6 @@ export async function recoverUnderCover(
       const observe = () => {
         if (!usable() && !exposed.signal.aborted) {
           exposed.abort("Recovery position became unsafe while eating.");
-          // This owner must stop the bite before returning to shield or contact defence.
           if (bot.usingHeldItem) bot.deactivateItem();
         }
       };
@@ -125,7 +107,6 @@ export async function recoverUnderCover(
       } catch (cause) {
         options.signal.throwIfAborted();
         if (!exposed.signal.aborted) throw cause;
-        // Consumption can be observed in the same packet turn as lost cover.
         if (carriedCount(bot, food.name) < beforeEating) ate = food.name;
       } finally {
         bot.off("physicsTick", observe);

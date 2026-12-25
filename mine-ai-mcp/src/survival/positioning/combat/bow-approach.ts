@@ -6,7 +6,6 @@ import { STANDING_EYE_HEIGHT } from "../../../world/block-visibility.js";
 import { bowTrajectory, clearBowTrajectory } from "./bow-trajectory.js";
 import { standingCell } from "./geometry.js";
 
-/** Reach an actual firing line; a hovering target need not have a melee stance. */
 export function bowApproachGoal(bot: Bot, targetId: number, aim: () => Vec3): Goal {
   return {
     resolve() {
@@ -16,7 +15,6 @@ export function bowApproachGoal(bot: Bot, targetId: number, aim: () => Vec3): Go
       return {
         kind: "active",
         revision: `bow:${targetId}:${target}`,
-        // Search the nearest usable opening rather than closing to sword reach.
         heuristic: () => 0,
         isSatisfied({ feet }, world) {
           const cell = new Vec3(feet.x, feet.y, feet.z);

@@ -1,4 +1,3 @@
-/** Cover against ranged shooters: material admission, construction, passage fire and the cover engagement cycle. */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
@@ -181,8 +180,6 @@ test("an unproductive refuge is rejected instead of terminating the engagement",
   const { world, plan } = blazeCoverArena(fixture, -8);
   const navigation = navigationFixture();
   const cancelled = new AbortController();
-  // The production protected-wait budget is 300 ticks. Allow the release
-  // handoff, but reject both a reset and the former ninety-second wait.
   script.onWait = () => {
     if (clock.tick > 400) cancelled.abort();
   };
@@ -275,8 +272,6 @@ for (const interruption of [
         assert.ok(destination, "cover must never pursue beyond its three supported cells");
         bot.entity.position = destination.offset(0.5, 0, 0.5);
         if (interruption === "closing shooter" && destination.equals(plan.fighting)) {
-          // A native route ends slightly off the plan's exact centre. The
-          // approaching shooter is now a reachable sword target from here.
           bot.entity.position.x += 0.03;
           target.position = bot.entity.position.offset(0, 0, -1.5);
         }
@@ -302,8 +297,6 @@ for (const interruption of [
       const atFight = bot.entity.position.distanceTo(plan.fighting.offset(0.5, 0, 0.5)) < 0.1;
       if (interruption === "closing shooter" || knocksDuringPosition) return;
       if (interruption === "charge requires sight" || interruption === "known charge without shield") {
-        // A hidden shooter's charged flag does not clear just because we wait
-        // in the refuge. The firing position must hold the visible windup.
         blaze.tick(atFight);
         Reflect.set(target.metadata, flag, blaze.charging ? 1 : 0);
         if (atFight) visibleChargeTicks++;
@@ -327,7 +320,7 @@ for (const interruption of [
     };
     script.onShot = () => {
       assert.notEqual(interruption, "closing shooter", "actual melee contact must select the shielded sword");
-      if (interruption === "known charge without shield") {
+      if (interruption === "known charge without shield" || interruption === "charge requires sight") {
         assert.equal(blaze.charging, true);
         assert.equal(blaze.shots, 0, "finish one shot during the observed first charge instead of abandoning it");
       }
@@ -337,7 +330,7 @@ for (const interruption of [
     const result = await controller.engage(target.id, signal.signal, "pursue");
     assert.equal(result.kind, interruption === "cancel" ? "cancelled" : "died", JSON.stringify(result));
     if (interruption === "charge requires sight") {
-      assert.ok(visibleChargeTicks >= 60, "hold the shield through the visible windup before shooting");
+      assert.ok(visibleChargeTicks > 0 && visibleChargeTicks < 60, "a positively observed first charge leaves time to shoot and raise the shield");
       assert.ok(protectedArrivals < 20);
     } else if (interruption === "closing shooter") {
       assert.deepEqual(result.stylesUsed, ["shielded_melee"]);
@@ -394,13 +387,6 @@ test("an optional cover route failure leaves ordinary combat available", async (
 });
 
 test("arrows on open ground cannot keep restarting a cover search that finds nothing", async () => {
-  // Recorded in hunt/skeleton-hunts (BoneGatherer, t00007): the bot stood at
-  // (70.5, -60, -9.5) on a superflat field with skeletons at (77.8, -19.7),
-  // (64.4, -16.5) and (58.5, -4.5). No cell within 32 blocks shelters it from
-  // all three, so every cover search either exhausted its 4225 nodes or was
-  // cut short by the next arrow, and each restart cost a blocked arrow until
-  // the shield broke. A strafing archer or another arrow does not put cover
-  // on open ground; after a few fruitless searches the guarded approach runs.
   const { CoverFight, FRUITLESS_COVER_SEARCH_LIMIT } = await import("./fight/cover.js");
   const fixture = blazePreflightFixture(["iron_sword", "shield"]);
   const { bot, target } = fixture;
@@ -430,8 +416,6 @@ test("arrows on open ground cannot keep restarting a cover search that finds not
   const cover = new CoverFight(scene, weapons, {} as ConstructorParameters<typeof CoverFight>[2]);
   Object.assign(cover, { establishCover: async () => {
     searches++;
-    // Odd searches are cut short by an arrow; even ones exhaust the search,
-    // whose refusal the archer's one-block strafe reopens at once.
     if (searches % 2 === 1) throw new DOMException("Incoming projectile interrupted the combat position effect.", "AbortError");
     return { kind: "unreachable", reason: "Cover position approach stopped: search radius limit 32 blocks reached" };
   } });

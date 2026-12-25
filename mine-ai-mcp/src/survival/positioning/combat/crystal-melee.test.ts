@@ -39,7 +39,6 @@ function fixture(pedestal: string | null = "bedrock") {
   return { bot, blocks, rays, slots };
 }
 
-/** The top obsidian layer of a native tower sits one block below its bedrock pedestal. */
 function tower(blocks: Map<string, string>, radius: number) {
   for (let x = -radius; x <= radius; x++)
     for (let z = -radius; z <= radius; z++)
@@ -52,7 +51,6 @@ test("native pedestal cover blocks every standing-player explosion sample from a
     for (const z of [-2.5, 3.5]) {
       const feet = new Vec3(x, 81, z);
       assert.equal(crystalBlastCovered(bot, crystal, feet), true);
-      // Independently cast Minecraft's 45 body-exposure rays toward the blast.
       const horizontalStep = 1 / (0.6 * 2 + 1),
         verticalStep = 1 / (1.8 * 2 + 1);
       const offset = (1 - Math.floor(1 / horizontalStep) * horizontalStep) / 2;
@@ -90,9 +88,7 @@ test("on the tower top the pedestal still shields the lower body, and armor deci
   assert.ok(crystalMeleeAim(bot, crystal), "the crystal is within reach from the rim of the top layer");
   const bare = crystalBlastEstimate(bot, crystal, feet);
   assert.equal(bare.covered, false);
-  // Two of the five sample rows sit above the pedestal's top face: 18 of 45 rays reach the body.
   assert.ok(Math.abs(bare.exposure - 0.4) < 0.001, `exposure ${bare.exposure}`);
-  // sqrt(19) blocks from the blast centre over a radius of twelve, then the server's damage curve.
   const impact = (1 - Math.sqrt(19) / 12) * 0.4;
   assert.equal(bare.rawDamage, Math.floor(((impact * impact + impact) / 2) * 7 * 12 + 1));
   assert.equal(bare.rawDamage, 14);
@@ -101,7 +97,6 @@ test("on the tower top the pedestal still shields the lower body, and armor deci
     slots[slot] = { name };
   const armored = crystalBlastEstimate(bot, crystal, feet);
   assert.equal(armored.rawDamage, 14);
-  // Twenty armor points, toughness eight: 20 - 14 / (2 + 2) = 16.5 points, 66% off.
   assert.ok(Math.abs(armored.damage - 14 * (1 - 16.5 / 25)) < 0.001, `damage ${armored.damage}`);
 });
 
@@ -125,14 +120,6 @@ test("melee requires an exposed ray within three blocks after the cage cell is e
   assert.equal(crystalMeleeAimFrom(bot, crystal, new Vec3(4.5, 82.62, 1.5)), null, "four blocks out on an axis does not");
 });
 
-/**
- * The tower at 33.5,89,-24.5 on seed 8675309, moved so its crystal sits at
- * 0.5,83,0.5. The dragon came by as the bot stepped onto the rim stance, and
- * the shelter walled and capped that cell in end stone. Released, the bot
- * stood at 35.42,87,-27.52 with the staircase complete, and every request
- * after was refused in milliseconds: the shelter, not the tower, stood
- * between the eye and the crystal.
- */
 test("a dragon shelter left on the stance is dug out of the attack line, and nothing native is", () => {
   const { bot, blocks } = fixture();
   tower(blocks, 3);

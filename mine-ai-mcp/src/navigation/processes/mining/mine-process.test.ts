@@ -110,7 +110,6 @@ function fakeBot(options: {
       if (obsidian.has(at)) return block("obsidian", 5, "block");
       if (lava.has(at)) return block("lava", 3, "empty", false);
       if (water.has(at)) return block("water", 4, "empty", false);
-      // Any state above the source's is flow.
       if (flowing.has(at)) return block("water", 6, "empty", false);
       return block("air", 0, "empty");
     },
@@ -126,7 +125,6 @@ function fakeBot(options: {
   } as unknown as FakeWorld;
 }
 
-/** The world mutators a test uses to play the server's side of a break or a cast. */
 type FakeWorld = Bot & {
   addBlock(cell: Vec3): void;
   removeBlock(cell: Vec3): void;
@@ -167,7 +165,6 @@ function request(bot: Bot, overrides: Partial<MineRequest> = {}): MineRequest {
   };
 }
 
-/** `goal` resolved where the bot now stands, failing the test unless it is still active. */
 function activeGoal(bot: Bot, goal: Goal, expected = "an active mining goal") {
   const resolved = goal.resolve({ position: bot.entity.position, entities: new Map() } as never);
   assert.equal(resolved.kind, "active", expected);
@@ -175,7 +172,6 @@ function activeGoal(bot: Bot, goal: Goal, expected = "an active mining goal") {
   return resolved;
 }
 
-/** The route reaching the current goal where the bot now stands. */
 function arrivalAt(bot: Bot): NavigationArrival {
   return {
     goalRevision: "test",
@@ -185,7 +181,6 @@ function arrivalAt(bot: Bot): NavigationArrival {
   };
 }
 
-/** A one-node search that found no path and ended at `closest`, observed where the bot now stands. */
 function noPath(bot: Bot, closest: BlockPosition = { x: 0, y: 64, z: 0 }): NavigationCalculationFailureEvent {
   return {
     failure: {
@@ -198,11 +193,6 @@ function noPath(bot: Bot, closest: BlockPosition = { x: 0, y: 64, z: 0 }): Navig
   };
 }
 
-/**
- * A clock for the request's `now`, which times the target refresh interval and
- * every drop deadline, so a test skips those waits by advancing it instead of
- * sleeping through them. Real time still runs underneath the offset.
- */
 function testClock(): { now(): number; advance(ms: number): void } {
   let offset = 0;
   return {
@@ -334,13 +324,6 @@ test("a newly observed ore target replaces the branch goal in the same route", a
 });
 
 test("a route that sees only refused blocks left does not turn into exploring", async () => {
-  // collect/waterfall-oak, NoMaterial, 2026-10-22: with no dirt, the logs
-  // under the waterfall are refused for want of isolation material. The last
-  // dry log's drop was taken while its pickup route was still running, and
-  // that route's next look found only the two refused logs. It switched to
-  // the exploration goal, which the process itself refuses while matching
-  // blocks are refused, and walked off for two minutes instead of reporting
-  // the partial collection beside the tree.
   const clock = testClock();
   const refused = new Vec3(5, 64, 0);
   const bot = fakeBot({ blocks: [refused], drops: [new Vec3(2.5, 64, 0.5)] });
@@ -406,7 +389,6 @@ test("an anticipated drop follows Mineflayer's item entity before its metadata a
   assert.equal(result.status, "satisfied");
 });
 
-/** What a drop-arrival script can do between ticks: play the server, the clock, or the inventory. */
 interface DropArrivalWorld {
   readonly bot: FakeWorld;
   readonly cell: Vec3;
@@ -415,25 +397,16 @@ interface DropArrivalWorld {
   satisfy(): void;
 }
 
-/**
- * The bot stands in the cell of a drop and the route reports arrival there,
- * again and again. Each arrival waits a tick for the server, then reads the
- * cell afresh; `script` plays what happens on each tick, and `arrivals` is
- * what each successive arrival must answer.
- */
 const DROP_ARRIVALS: readonly {
   readonly name: string;
   readonly drops: number;
-  /** Give the item its pickup box, for rows judged on overlap with the body. */
   readonly pickupBox?: boolean;
   readonly script?: (tick: number, world: DropArrivalWorld) => void;
   readonly arrivals: readonly ("continue" | "completed")[];
-  /** Whether the route has what it came for once its arrivals are answered. */
   readonly thenSatisfied: boolean;
   readonly ticks: number | null;
   readonly status: "satisfied" | "unreachable";
   readonly reason?: RegExp;
-  /** The drops the last announcement named, as `kind:entityId`. */
   readonly lastAnnounced?: readonly string[];
 }[] = [
   {
@@ -499,17 +472,9 @@ const DROP_ARRIVALS: readonly {
     ticks: 2,
     status: "satisfied",
   },
-  /**
-   * The five-minute stand: an item the inventory cannot take stays a live drop
-   * target, the pickup goal is satisfied where the bot stands, and nothing ends
-   * the arrival until the server despawns the item. The overlap itself is the
-   * evidence: past vanilla's pickup delay, an item still under the bot is not
-   * coming in.
-   */
   {
     name: "a drop the bot stands in without gaining anything is given up before the server despawns it",
     drops: 1,
-    // The overlap is judged against the item's pickup box, which the fake must carry.
     pickupBox: true,
     script: (tick, { clock }) => {
       if (tick === 1) clock.advance(DROP_PICKUP_TIMEOUT_MS + 50);
@@ -608,7 +573,6 @@ test("a vanished route target does not blacklist a different live item", async (
 });
 
 test("a drop that vanished before its inventory packet is waited for where the bot stands, not searched for", async () => {
-  // The item was last seen above the bot's head, a cell it cannot stand in.
   const clock = testClock();
   let satisfied = false;
   let routes = 0;
@@ -644,7 +608,6 @@ test("a drop that vanished before its inventory packet is waited for where the b
 
 test("standing on a drop in its pickup delay, the blocks beside the bot are mined without moving", async () => {
   const floor = new Vec3(4, 64, 0);
-  // The touched drop rests on this block; breaking it would drop the item out of reach.
   const support = new Vec3(5, 65, 0);
   const beside = new Vec3(3, 65, 0);
   const besideHead = new Vec3(3, 66, 0);
@@ -670,11 +633,6 @@ test("standing on a drop in its pickup delay, the blocks beside the bot are mine
 });
 
 test("drops already enough for the request are waited for, not mined beside", async () => {
-  // collect/netherrack-bank, 2026-10-21: breaking beside touched drops while
-  // they sat out their pickup delay ran on after those drops already covered
-  // the request. The 32nd netherrack arrived with three more lying beside the
-  // bot and all 36 breaks spent, so a single drop lost on a ledge ended a run
-  // at 31 of 32 with [DROP_RECOVERY_EXHAUSTED] and nothing left to mine with.
   const beside = new Vec3(3, 65, 0);
   const bot = fakeBot({ blocks: [new Vec3(4, 64, 0), new Vec3(5, 65, 0), beside], drops: [new Vec3(5.5, 66, 0.5)], feet: new Vec3(4.5, 65, 0.5) });
   Object.assign(bot.entities[0]!, { width: 0.25, height: 0.25 });
@@ -818,20 +776,13 @@ test("rejection reasons are counted separately so one bad tool does not hide a l
   );
 
   assert.equal(result.status, "unreachable");
-  // The numbers, not "the movement policy": this is what the model reads.
   assert.equal(
     result.reason,
     "3 loaded matching block(s) cannot be mined: 2 lava faces, 0 blocks carried (×2); no carried tool can harvest this block",
   );
-  // Observed but unmineable is reported without a route being walked to any of them.
   assert.equal(routes, 0);
 });
 
-/**
- * The whole point of the seal step: a target the route may not break is walked
- * to, its lava faces are closed with carried blocks, and only then is it broken
- * where the bot stands.
- */
 test("a target the route may not break is sealed and broken in place", async () => {
   const target = new Vec3(1, 64, 0);
   const bot = fakeBot({ blocks: [target], lava: [new Vec3(2, 64, 0)], feet: new Vec3(0.5, 64, 0.5) });
@@ -892,7 +843,6 @@ test("a wet target already in reach can be mined while floating", async () => {
 test("an in-place break waits for a bot dropping out of drained water to land before swinging", async () => {
   const target = new Vec3(1, 64, 0);
   const bot = fakeBot({ blocks: [target], feet: new Vec3(0.5, 64.3, 0.5), onGround: false });
-  // In water when the break is chosen; the cell drains before the swing.
   let wet = true;
   Object.defineProperty(bot.entity, "isInWater", {
     get: () => {
@@ -1031,11 +981,6 @@ test("a collected item disappearing from a route does not blacklist its remainin
   assert.deepEqual(result.broken, [target]);
 });
 
-/**
- * A target the route may not break is worked from a cell that touches it. The
- * cells *below* it are not offered: for a slab under standing water the
- * cheapest of them is a flooded pit the bot digs itself into.
- */
 test("a target the route may not break is approached from the cells that touch it", async () => {
   const target = new Vec3(1, 64, 0);
   const bot = fakeBot({ blocks: [target], feet: new Vec3(5.5, 64, 5.5) });
@@ -1057,13 +1002,6 @@ test("a target the route may not break is approached from the cells that touch i
   );
 });
 
-/**
- * A shore beside a pool level with its own floor, which is what both flat cast
- * fixtures and every generated pool look like: the bot stands on 0,64,0, the
- * lava fills 1..2,64,0 and its floor is the layer under it. The pour is aimed
- * at that floor *through* the near source, so the water lands in the source
- * cell itself and the source beside it turns to obsidian.
- */
 function castShore(carrying: { name: string }[]): FakeWorld {
   return fakeBot({
     lava: [new Vec3(1, 64, 0), new Vec3(2, 64, 0)],
@@ -1125,16 +1063,6 @@ test("liquid-adjacent mining leaves the pickup hole before a submerged dig", asy
 });
 
 test("a route goes on from a mined cell under water only once the water has flowed into it", async () => {
-  // collect/underwater-sand, 2026-10-22 (uw-tip t00005, and 49678c6's
-  // uw-base t00006), shifted 125 up: standing on the pool's floor at
-  // 2.528,-60,0.5 with water to its head, the bot broke the sand at 3,-61,0
-  // beside its feet. The drop lay at 3.369,-60.801,0.303 in the hole, below
-  // the reach of a body on the floor. The pickup route was planned 60 ms after
-  // the break, while the hole was still air under the source above it, and a
-  // planner that swims only through water found no way down into it: it left
-  // the pool over a rim it could not climb back, tunnelled under the floor for
-  // the drop, and never reached the last sand. Water arrived 240 ms after the
-  // break.
   const hole = new Vec3(3, 64, 0);
   const bot = fakeBot({
     blocks: [hole],
@@ -1143,13 +1071,10 @@ test("a route goes on from a mined cell under water only once the water has flow
     isInWater: true,
     onWaitForTicks: () => {
       if (bot.blockAt(hole)?.name !== "air") return;
-      // Vanilla water flows into an opened cell five ticks after the update.
       if (++ticksOpen >= 5) bot.addFlowingWater(hole);
     },
   });
   let ticksOpen = 0;
-  // Read as Mineflayer does, by the cell a point lies in, and with water
-  // levels: the pool's sources are level 0, the flow falling into the hole 8.
   const plain = bot.blockAt.bind(bot);
   Object.assign(bot, {
     blockAt: (point: Vec3) => {
@@ -1163,7 +1088,6 @@ test("a route goes on from a mined cell under water only once the water has flow
     bot,
     request(bot, {
       canMine: () => ({ kind: "mineable", routeMayBreak: false }),
-      // A submerged stance is a working cell only for a swimmer whose dig fits a breath.
       movements: {
         allowSwimming: true,
         evaluateBreak: () => ({ decision: { kind: "allowed" }, tool: null }),
@@ -1219,11 +1143,6 @@ test("an unusable pour stance leaves the pool available from another stance", as
   assert.equal(inspected, true);
 });
 
-/**
- * Obsidian is the one block a bot can manufacture, so a pool is a target like
- * any other: the route walks to its lip, the loop pours where it arrives, and
- * what forms is mined by the same loop that mines ore.
- */
 test("a pool is poured on where the route left the bot, and what forms is mined", async () => {
   const carrying = [{ name: "water_bucket" }];
   const bot = castShore(carrying);
@@ -1246,7 +1165,6 @@ test("a pool is poured on where the route left the bot, and what forms is mined"
             assert.notEqual(bot.blockAt(waterLanding)?.name, "lava", "casting must not replace its raw material");
             world.addWater(waterLanding);
           }
-          // The source beside the water is what turns to obsidian.
           world.removeLava(new Vec3(2, 64, 0));
           world.addObsidian(new Vec3(2, 64, 0));
         } else {
@@ -1257,7 +1175,6 @@ test("a pool is poured on where the route left the bot, and what forms is mined"
         return { kind: "used" };
       },
       route: async () => {
-        // Mining is pathing: the route breaks the target on its way into it.
         if (bot.blockAt(new Vec3(2, 64, 0))?.name === "obsidian") {
           world.removeObsidian(new Vec3(2, 64, 0));
           broken += 1;
@@ -1268,7 +1185,6 @@ test("a pool is poured on where the route left the bot, and what forms is mined"
   );
 
   assert.equal(result.status, "satisfied");
-  // The pour, then the scoop that gets the bucket back.
   assert.deepEqual(uses, ["water_bucket", "bucket"]);
   assert.equal(broken, 1);
   assert.deepEqual(carrying, [{ name: "water_bucket" }]);
@@ -1297,8 +1213,6 @@ test("a scoop is confirmed by the poured source leaving the world, not by the bu
           world.addObsidian(new Vec3(2, 64, 0));
           return { kind: "used" };
         }
-        // The inventory packet can arrive before the block update: the hand
-        // already holds water while the source still stands in the world.
         carrying[0] = { name: "water_bucket" };
         const expected = use.expectedCells?.find((cell) => landing!.equals(new Vec3(cell.position.x, cell.position.y, cell.position.z)));
         assert.ok(expected, "the scoop names the poured cell");
@@ -1343,7 +1257,6 @@ test("a failed scoop is recovered before mining the cast obsidian", async () => 
           scoops += 1;
           assert.equal(broken, 0, "recover water before mining resumes");
           if (scoops <= 2) {
-            // The source can remain visible above the feet after the pour.
             bot.entity.position = new Vec3(0.5, 63, 0.5);
             bot.world.raycast = () => null;
             return { kind: "failed", error: "the original scoop ray missed" };
@@ -1367,12 +1280,6 @@ test("a failed scoop is recovered before mining the cast obsidian", async () => 
 });
 
 test("a scooped cast's leftover flow drains before what it formed is judged", async () => {
-  // collect/obsidian-in-rock, LevelCaster, 2026-10-22: a caster with no
-  // building block poured on a level pool on arrival and scooped its water
-  // back. The flow it left stood on all six new obsidian blocks for a moment,
-  // so the next look refused every one for want of isolation material, and
-  // the request failed 2.5 s in with the bucket full. The same six were
-  // mineable 0.3 s later.
   const carrying = [{ name: "water_bucket" }];
   const pool = [new Vec3(1, 64, 0), new Vec3(2, 64, 0)];
   const spread = pool.map((cell) => cell.offset(0, 1, 0));
@@ -1385,7 +1292,6 @@ test("a scooped cast's leftover flow drains before what it formed is judged", as
     onWaitForTicks: () => {
       if (ticksSinceScoop === null) return;
       ticksSinceScoop += 1;
-      // An unfed flow recedes on its own scheduled updates.
       if (ticksSinceScoop === 8) for (const cell of spread) bot.removeFlowingWater(cell);
     },
   });
@@ -1420,7 +1326,6 @@ test("a scooped cast's leftover flow drains before what it formed is judged", as
         return { kind: "used" };
       },
       route: async (options) => {
-        // The route arrives at the pool's lip, and the arrival pours.
         bot.entity.position = new Vec3(0.5, 65, 0.5);
         await options.onArrival?.(arrivalAt(bot));
         assert.equal(carrying[0]?.name, "water_bucket", "the arrival poured and scooped");
@@ -1451,7 +1356,7 @@ test("an unrecoverable cast source cannot be hidden by reaching the inventory qu
           carrying[0] = { name: "bucket" };
           world.removeLava(new Vec3(2, 64, 0));
           world.addObsidian(new Vec3(2, 64, 0));
-          enough = true; // An incidental pickup can satisfy quantity during preparation.
+          enough = true;
           return { kind: "used" };
         }
         return { kind: "failed", error: "source vanished" };
@@ -1555,7 +1460,6 @@ test("a lava face that will not close blacklists the target instead of breaking 
   assert.match(result.reason ?? "", /the lava at 2,64,0 could not be closed: no carried item is a full block/);
 });
 
-/** Obsidian beside an unconverted lava source, with the bot on the working cell west of it. */
 function obsidianBesideSource(carrying: { name: string }[]): FakeWorld {
   const world = fakeBot({
     lava: [new Vec3(2, 64, 0)],
@@ -1748,11 +1652,6 @@ test("a quantity already in hand is not mined for", async () => {
   assert.equal(routes, 0);
 });
 
-/**
- * The stall that failed every mining scenario. A route that reports arrival
- * without changing the world must not be asked the same question again — a
- * target the bot occupies has to be given up so the run can end.
- */
 test("a route that arrives without breaking anything cannot loop forever", async () => {
   const bot = fakeBot({ blocks: [new Vec3(5, 64, 0)] });
   let routes = 0;
@@ -1899,12 +1798,6 @@ test("an unreachable drop is blacklisted without delaying the remaining block ta
   assert.equal(ticks, 0);
 });
 
-/**
- * A pickup search that found no path, for one drop in three states. Only a
- * drop falling through air is waited for, because where it lands decides
- * whether it is reachable; a resting drop, or one sinking through lava, is
- * judged at once rather than loitered over.
- */
 const FAILED_PICKUP_SEARCHES = [
   {
     name: "an unreachable live drop does not wait forever for a packet transition",
@@ -1922,7 +1815,6 @@ const FAILED_PICKUP_SEARCHES = [
     falling: true,
     lava: false,
     floor: [3, 63, 0],
-    // Three ticks of fall, then it rests on the floor, reachable.
     landing: { ticks: 3, y: 64 },
     resolution: "continue",
     status: "satisfied",
@@ -2049,7 +1941,6 @@ test("mining stops once the requested quantity arrives mid-route", async () => {
 
   assert.equal(result.status, "satisfied");
 });
-
 
 test("target observers see block removal and pickup during a route without an arrival callback", async () => {
   const clock = testClock();

@@ -1,12 +1,3 @@
-/**
- * The per-bot navigation runtime: one construction, one owner, one disposal.
- *
- * The session builds this once for a connected bot and hands the result to
- * whoever needs to move it. There is no registry and no lookup — if you hold a
- * runtime you have navigation, and if you do not, you cannot reach it.
- *
- * This is not the caller-facing boundary — `src/navigation/index.ts` is.
- */
 import { ExecutionScope } from "../execution/execution-scope.js";
 import { Diving } from "./diving.js";
 import type { Bot } from "mineflayer";
@@ -24,33 +15,15 @@ import type { StepFieldProvider } from "./step-field.js";
 import type { NavigationEvent, TelemetrySink } from "./telemetry/index.js";
 import type { HorizontalSteeringOutcome, HorizontalSteeringRequest } from "./execution/local-steering.js";
 
-/**
- * Everything one connected bot's navigation offers.
- *
- * Route execution and in-place excavation share the same world and bot adapter.
- */
 export interface NavigationRuntime extends AsyncDisposable {
-  /** Remaining-air floor while navigation owns a verified dive, otherwise null. */
   diveBackstop?(): number | null;
-  /** The world as navigation observes it, for callers that judge blocks the way routes do. */
   readonly world: WorldView;
   readonly navigate: Navigate;
-  /** Locally align a supported body through navigation's existing movement owner. */
   steer(request: HorizontalSteeringRequest): Promise<HorizontalSteeringOutcome>;
   readonly breakBlockInPlace: BreakBlockInPlace;
-  /**
-   * Register the one provider every search asks for its step field.
-   *
-   * The session calls this once, from the one place that holds both this
-   * runtime and whatever knows which cells are worth avoiding. Every route
-   * then gets the field by default, and a route that must not have it passes
-   * `stepField: null`.
-   */
   setStepFieldProvider(provider: StepFieldProvider): void;
-  /** Whether a route currently owns the bot. */
   readonly active: boolean;
   cancel(reason?: string): void;
-  /** An admitted recovery owner will steer the airborne body after this route releases its controls. */
   releaseForTakeover(reason: string): void;
   onEvent(listener: (event: NavigationEvent) => void): () => void;
   close(): Promise<void>;
@@ -62,12 +35,6 @@ export function createMovements(bot: Bot, options?: MineflayerMovementPolicyOpti
 
 const JUMPS: ReadonlySet<MovementKind> = new Set(["step_up", "pillar", "jump", "sprint_jump", "parkour"]);
 
-/**
- * `movements`, refusing any step that stands, or any jump that rises, deeper
- * in observed dragon breath than the route's `start` already does. A cloud
- * lying on the tread above can clear a standing head by a fraction of a block
- * while the step-up to that cell lifts the head into it.
- */
 export function avoidingObservedBreath(movements: MovementPolicy, clouds: readonly DragonCloud[], start: Position3): MovementPolicy {
   const initialExposure = new Map(clouds.map((c) => [c.id, cloudExposure(c, start)]));
   const deeper = (feet: Position3, clearance = 0) =>
@@ -96,10 +63,28 @@ export function avoidingObservedBreath(movements: MovementPolicy, clouds: readon
   };
 }
 
-/** Build the navigation runtime for one connected Mineflayer bot. */
+export function penalizingObservedBreath(movements: MovementPolicy, clouds: readonly DragonCloud[], start: Position3): MovementPolicy {
+  const initialExposure = new Map(clouds.map((c) => [c.id, cloudExposure(c, start)]));
+  const deeper = (feet: Position3, clearance = 0) =>
+    clouds.some((cloud) => cloudExposure(cloud, feet, clearance) > (initialExposure.get(cloud.id) ?? 0));
+  return {
+    ...movements,
+    get scaffold() {
+      return movements.scaffold;
+    },
+    decideStep(x, y, z, view) {
+      const base = movements.decideStep(x, y, z, view);
+      if (base.kind === "prohibited") return base;
+      if (deeper({ x: x + 0.5, y, z: z + 0.5 })) {
+        const prior = base.kind === "penalized" ? base.cost : 0;
+        return { kind: "penalized", reason: "Observed dragon breath during escape", cost: prior + 25 };
+      }
+      return base;
+    },
+  };
+}
+
 export function createNavigationRuntime(bot: Bot): NavigationRuntime {
-  // Built in dependency order: the world view, the bot port over it, and the
-  // navigator that looks at and acts on the bot through that port.
   const world = new MineflayerWorldView(bot);
   const diving = new Diving(bot, world, (state) => telemetry.emit({ kind: "dive", runId: "dive", atMs: Date.now(), state }));
   let selectedTool: ((itemType: number | null) => void) | undefined;
@@ -129,9 +114,6 @@ export function createNavigationRuntime(bot: Bot): NavigationRuntime {
     navigator.terminateActive("bot died");
   };
   bot.on("death", botDied);
-  // Crossing a portal is a respawn into another dimension: every chunk
-  // unloads and the position jumps, so a route in flight has nothing left
-  // to stand on. Mineflayer already reports the new dimension by then.
   let dimension = bot.game.dimension;
   const botRespawned = () => {
     if (bot.game.dimension === dimension) return;
@@ -191,15 +173,14 @@ export function createNavigationRuntime(bot: Bot): NavigationRuntime {
       for (;;) {
         await execution.checkpoint(options.signal);
         requireOpen();
-        // Goals and movement share the same fixed perch radius / eventual
-        // fireball radius. Ordinary cloud growth must not cancel each step.
         const clouds = readDragonCloudHazards(bot);
         const start = bot.entity.position.floored().offset(0.5, 0, 0.5);
         const movements: MovementPolicy =
-          clouds.length === 0 ? options.movements : avoidingObservedBreath(options.movements, clouds, start);
-        // Cloud appearance, removal, or growth changes safety without a block change. Rebuild
-        // this same requested route after physical release, unless its caller
-        // stopped it or a defensive takeover cancelled the action.
+          clouds.length === 0
+            ? options.movements
+            : options.allowBreathEscape
+              ? penalizingObservedBreath(options.movements, clouds, start)
+              : avoidingObservedBreath(options.movements, clouds, start);
         const changed = new AbortController();
         const known = new Map(clouds.map((c) => [c.id, c.radius]));
         const watchClouds = () => {

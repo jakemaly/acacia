@@ -5,8 +5,6 @@ const position = z.strictObject({ x: z.number(), y: z.number(), z: z.number() })
 const phase = z.string();
 const count = z.number();
 
-// Each action opts into its checkpoint contract. These schemas describe observed
-// evidence, not a universal percentage or a new completion policy.
 export const navigateCheckpointSchema = z.strictObject({
   destination: position.nullable(), remainingDistance: count.nullable(), dimension: z.string(),
   positionedDimension: z.string(), died: z.boolean(),
@@ -17,7 +15,8 @@ export const pickupCheckpointSchema = z.strictObject({
   observed: count, collected: count, currentTargetId: count.nullable(), currentTargetDistance: count.nullable(),
 });
 export const huntCheckpointSchema = z.strictObject({
-  phase, selectedTargetId: count.nullable(), attacks: count, targetDeathsObserved: count, inventory: count, gained: count,
+  phase, selectedTargetId: count.nullable(), selectedTargetDistance: z.number().finite().nonnegative().nullable(),
+  attacks: count, targetDeathsObserved: count, inventory: count, gained: count,
   requested: count, observationStartedAt: count.nullable(), observationUntil: count.nullable(),
   camp: z.strictObject({ position: position.nullable(), dimension: z.string(), phase,
     returnAfter: count.nullable(), observationUntil: count.nullable() }).nullable(),

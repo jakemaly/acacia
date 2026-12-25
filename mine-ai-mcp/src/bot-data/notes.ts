@@ -9,9 +9,6 @@ export const botNoteSchema = z.strictObject({
   rememberedAt: z.iso.datetime(),
   dimension: z.string().min(1),
   position: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }),
-  // Keep the raw world clock. If personal playtime is needed later, a view can
-  // sum connected intervals using world-age ticks captured at connect/disconnect
-  // events, then calculate bot time at each note without changing stored notes.
   worldAgeTicks: z
     .number()
     .int()
@@ -26,7 +23,6 @@ export const botNoteSchema = z.strictObject({
 
 export type BotNote = z.output<typeof botNoteSchema>;
 
-/** Parse the persisted note once at the SQLite boundary. */
 export function parseBotNote(row: SqlBotDataRow): BotNote {
   return botNoteSchema.parse({
     noteId: row.note_id,

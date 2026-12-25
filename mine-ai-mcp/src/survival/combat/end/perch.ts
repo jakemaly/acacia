@@ -18,7 +18,8 @@ import { distanceToBody, meleeDistance } from "../../perception/combat/reach.js"
 import { equipCombatLoadout, readCombatItems, selectMeleeLoadout } from "../../weapons/equipment.js";
 import { EndCore, type EndCombatResult, type EndMoveResult } from "./core.js";
 
-/** Prepares for and fights the dragon's perch: the approach, the window, and the withdrawal. */
+const UNSEEN_STRAFE_TICKS = 600;
+
 export class PerchAttack {
   constructor(private readonly end: EndCore) {}
 
@@ -26,8 +27,6 @@ export class PerchAttack {
     return this.end.phase("wait_perch", () => this.perchWindow(targetId, signal, observation));
   }
 
-  /** Preparation is useful on its own: give the caller its turn back when the
-   * passage is ready or the dragon commits to landing. Never swing here. */
   async preparePerch(targetId: number, signal: AbortSignal, observation: PerchObservation): Promise<EndCombatResult> {
     this.end.perchPreparation.restore(observation);
     const dragon = this.end.bot.entities[targetId];
@@ -74,7 +73,6 @@ export class PerchAttack {
       : null;
   }
 
-  /** Prepare during flight only. Active head pursuit and withdrawal never call this excavation. */
   private async prepareApproach(
     observation: PerchObservation,
     signal: AbortSignal,
@@ -104,16 +102,11 @@ export class PerchAttack {
     const center = observedDragonLandingCenter(this.end.bot);
     if (!center)
       return { kind: "failed", reason: "[END_FOUNTAIN_NOT_OBSERVED] The exit fountain left loaded view before its staging sightline was opened." };
-    // Open the small rim above the notch, including one extra row toward the
-    // fountain. Native avoidance shifted the bot across that inner edge before
-    // first scan; the adjacent roof then hid an otherwise prepared stance.
     const notch = observation.preparationTarget;
     const innerX = Math.sign(Math.floor(center.x) - notch.x);
     const innerZ = Math.sign(Math.floor(center.z) - notch.z);
     const outwardX = -innerX, outwardZ = -innerZ;
     const travel = this.perchMovements(clouds);
-    // Cut from the surface downward, leaving the preceding tread available
-    // for escape instead of dropping into a shaft before building its exit.
     const stairs = [3, 2, 1, 0].map(step => notch.offset(outwardX * step, step, outwardZ * step));
     const descent = stairs.every(cell => standingCell(this.end.navigation.world, cell)) ? [notch] : stairs;
     for (const destination of descent) {
@@ -134,19 +127,14 @@ export class PerchAttack {
           return cleared.kind === "arrived" ? { kind: "changed" } : cleared;
         }
     const eye = this.end.bot.entity.position.offset(0, observedEyeHeight(this.end.bot.entity), 0);
-    // Open a small arrival window, including lower/higher body-eye positions.
-    // Visibility is observable; a native unseen-player cache is not.
     for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) for (const dz of [-1, 0, 1]) {
       const parentEye = center.offset(dx, 6.8 + dy, dz);
       const ray = parentEye.minus(eye);
       if (this.end.bot.world.raycast(eye, ray.scaled(1 / ray.norm()), ray.norm()) === null) continue;
       observation.blockedBy = "Opening the staging sightline across the dragon's landing tolerance before its first scanning phase.";
       const cleared = await this.clearPerchSightline(parentEye, signal, changed);
-      // One dig is not readiness. Observe the whole window again afterward.
       return cleared.kind === "arrived" ? { kind: "changed" } : cleared;
     }
-    // Create an outward staircase from the low notch to head height. A shaft
-    // with a viewing opening alone does not provide a reusable sword approach.
     for (let step = 1; step <= 3; step++) {
       observation.blockedBy = "Preparing the short ascent from the staging notch.";
       const destination = notch.offset(outwardX * step, step, outwardZ * step);
@@ -174,7 +162,6 @@ export class PerchAttack {
     return { kind: "arrived" };
   }
 
-  /** Perch structures must also be usable as dragon-resistant shelter. */
   private perchMovements(clouds: ReturnType<typeof readDragonBreathHazards> = []): MovementPolicy {
     const base = this.end.movements(clouds);
     const resistant = createMovements(this.end.bot, {
@@ -199,9 +186,6 @@ export class PerchAttack {
 
   private surfaceEntrance(pocket: Vec3): Vec3 | null {
     const candidates: Vec3[] = [];
-    // Preparation can leave an open vertical shaft. Its centre no longer has
-    // a surface block; inspect the adjoining lip instead of accepting the
-    // underground pocket as its own entrance.
     for (let x = pocket.x - 2; x <= pocket.x + 2; x++)
       for (let z = pocket.z - 2; z <= pocket.z + 2; z++)
         for (let y = pocket.y + 16; y > pocket.y; y--) {
@@ -216,8 +200,6 @@ export class PerchAttack {
     return candidates[0] ?? null;
   }
 
-  /** Excavating a sightline must yield just like walking when breath, falling
-   * or the observed perch pose makes the current block unsafe to work on. */
   private async clearPerchSightline(point: Vec3, signal: AbortSignal, changed: () => boolean): Promise<EndMoveResult> {
     await this.end.bot.lookAt(point, true);
     const eye = this.end.bot.entity.position.offset(0, observedEyeHeight(this.end.bot.entity), 0);
@@ -226,10 +208,6 @@ export class PerchAttack {
     if (length === 0) return { kind: "changed" };
     const obstruction = this.end.bot.world.raycast(eye, ray.scaled(1 / length), length);
     if (!obstruction) return { kind: "changed" };
-    // prismarine-world's declaration describes a bare coordinate result, but
-    // WorldSync.raycast returns the loaded Block augmented with `intersect`.
-    // Keep that runtime boundary explicit instead of reading its nonexistent
-    // declared x/y/z fields.
     const hit = obstruction as typeof obstruction & { position?: Vec3; intersect?: Vec3 };
     if (!hit.position || !hit.intersect)
       return { kind: "failed", reason: "[PERCH_RAYCAST_INVALID] The sightline ray did not identify a loaded block position and intersection; reload the staging terrain before digging." };
@@ -258,18 +236,6 @@ export class PerchAttack {
     }
   }
 
-  // TODO(dragon combat): revisit after the 2026-09-14 qualification (one full
-  // win, one 20-minute timeout with 32 dragon HP; evidence in
-  // private/dragon-end-to-end-20260914/REVIEW.md). Start with decision telemetry:
-  // identify native perch windows across request retries and record changed
-  // reasons for not swinging (reach, stance height, visibility, cooldown,
-  // hazards, route failure), with the observed facts and estimated head pose.
-  // Then extract sense -> pure typed decision -> interruptible effect from
-  // this loop, keeping native dragon phase separate from bot activity. Reuse
-  // CombatExecution/reporting and existing movement/building primitives; feed
-  // observed dragon damage into shared progress. Preserve behavior first,
-  // then use the evidence to improve staging/head approach and verify native
-  // full fights. Avoid a new general state-machine framework or crystal rewrite.
   private async perchWindow(
     targetId: number,
     signal: AbortSignal,
@@ -285,6 +251,7 @@ export class PerchAttack {
     let waitingRouteRevision: string | null = null;
     const targeting: { blockedHeadRoute: { head: Vec3; clouds: string; reason: string } | null } = { blockedHeadRoute: null };
     let blockedBodyRoute: string | null = null;
+    let unseenStrafeTicks = 0;
     let selectedPart: Parameters<Bot["attack"]>[0] | null = null;
     observation.refresh();
     if (observation.died) return finish("dragon_died");
@@ -292,8 +259,6 @@ export class PerchAttack {
       return finish("stopped", "Dimension changed during this perch request.");
     if (!dragon?.isValid || dragon.name !== "ender_dragon" || dragon !== observation.target)
       return finish("stopped", "Selected dragon is not loaded");
-    // Report branch decisions, plus a heartbeat while an awaited route/dig is
-    // pending. These observations never participate in movement decisions.
     let diagnostic = { reason: "starting", decidedAtMs: Date.now(), details: {} as Facts };
     let reportedReason: string | null = null, reportedAt = 0;
     const point = (p: Vec3) => ({ x: p.x, y: p.y, z: p.z });
@@ -335,8 +300,6 @@ export class PerchAttack {
           return finish("stopped", "Dimension changed during this perch request.");
         if (observation.ended) {
           report("takeoff_withdrawal");
-          // Takeoff is an event, not a safe physical handoff. Retain ownership
-          // while the existing escape moves below or clear of observed contact.
           const withdrawn = await this.withdrawPerch(observation, signal);
           return withdrawn === null ? finish("perch_ended") : finish("stopped", withdrawn);
         }
@@ -366,9 +329,6 @@ export class PerchAttack {
           const heldBefore = bot.heldItem?.name;
           await equipCombatLoadout(bot, loadout);
           if (heldBefore !== bot.heldItem?.name) observation.resetReadiness(loadout.cooldownTicks);
-          // The native final glide can overshoot and reverse its facing. Keep
-          // the open low notch until the head is observed; chasing that yaw
-          // sent the bot back onto the surface in front of the landing body.
           const belowHead = observation.preparationTarget?.offset(0.5, 0, 0.5);
           const routeRevision = `${dragonPhase(bot, dragon)}:${JSON.stringify(readDragonBreathHazards(bot))}`;
           if (dragonPhase(bot, dragon) !== 1 && belowHead && observation.preparedPosition &&
@@ -382,10 +342,6 @@ export class PerchAttack {
               observation.blockedBy = `[PERCH_ACCESS_BLOCKED] Cannot return along the prepared passage: ${moved.reason}`;
             }
           }
-          // Native strafing does not finish until the dragon can see its
-          // target and fire. Remaining in a roofed waiting pocket stalled the
-          // physical fight indefinitely. Reuse its surface entrance for this
-          // phase, retaining ordinary fireball evasion and the low passage.
           if (dragonPhase(bot, dragon) === 1 && observation.preparationTarget) {
             const entrance = this.surfaceEntrance(observation.preparationTarget);
             if (!entrance) return finish("stopped", "[PERCH_ENTRANCE_NOT_OBSERVED] No loaded surface entrance beside the prepared passage; move to an exposed position so the strafing dragon can see you.");
@@ -398,6 +354,9 @@ export class PerchAttack {
             if (moved.kind === "failed") return finish("stopped", `Cannot reach the passage entrance to end the dragon's strafe: ${moved.reason}`);
           }
           report("waiting_for_perched_head");
+          unseenStrafeTicks = dragonPhase(bot, dragon) === 1 ? unseenStrafeTicks + 1 : 0;
+          if (unseenStrafeTicks >= UNSEEN_STRAFE_TICKS)
+            return finish("stopped", "[STRAFE_UNRESOLVED] The strafing dragon has not fired for 30 seconds, so it cannot see this position and will not land. Move to open island surface away from the fountain, let it fire, evade the fireball, then attack the next perch.");
           await this.end.tick(signal);
           continue;
         }
@@ -412,9 +371,6 @@ export class PerchAttack {
           targeting.blockedHeadRoute = { head: head.position.clone(), clouds: routeCloudRevision, reason };
           blockedBodyRoute = null;
         };
-        // Keep the same low approach and escape clearance for every part.
-        // A blocked head is reconsidered when its pose or cloud geometry changes,
-        // not on every step of the fallback route.
         const maximumStrikeY = head.position.y - 2.8;
         const parts = targeting.blockedHeadRoute ? perchedDragonBodyParts(bot, dragon) : [head];
         const contact = observeDragonEscape(bot);
@@ -426,9 +382,6 @@ export class PerchAttack {
           return current === null || current.position.distanceTo(head.position) > 0.5;
         };
         const cloudsChanged = () => JSON.stringify(readDragonBreathHazards(bot)) !== routeCloudRevision;
-        // Prefer an exposed part already in reach; otherwise navigation searches
-        // the union of safe endpoints, so an unreachable nearest part cannot
-        // prevent it reaching another part.
         const target = [...parts].sort((a, b) =>
           Number(canMeleeTarget(bot, b)) - Number(canMeleeTarget(bot, a)) || meleeDistance(bot, a) - meleeDistance(bot, b))[0]!;
         selectedPart = target;
@@ -549,7 +502,6 @@ export class PerchAttack {
     }
   }
 
-  /** A takeoff packet starts withdrawal; a supported, hazard-free interval ends it. */
   private async withdrawPerch(observation: PerchObservation, signal: AbortSignal): Promise<string | null> {
     observation.stage = "withdrawing";
     const deadline = Date.now() + this.end.policy().combat.evade_timeout_ms;

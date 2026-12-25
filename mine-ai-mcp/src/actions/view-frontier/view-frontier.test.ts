@@ -137,8 +137,6 @@ test("renders a bot-centred biome map with a derived frontier boundary", (t) => 
     },
   ]);
 
-  // The bot's own chunk is derived from its block position, and an unobserved
-  // frontier inside that chunk is the nearest one.
   const fromBlock18 = viewFrontier(
     data,
     botStatus(18, 2),
@@ -188,12 +186,9 @@ test("renders one perspective, every perspective together, and zooms by aggregat
 test("auto-zooms when chunks_per_cell is omitted", (t) => {
   const data = dataFixture(t);
 
-  // In dataFixture, chunks are at (-1,-1), (0,0), (1,0).
-  // For width 5, height 5 (halfWidth=2, halfHeight=2), scale 1 fits maxSpan=1 <= 1*2.
   const scale1 = determineAutoZoom(data, "overworld", 0, 0, 5, 5);
   assert.equal(scale1, 1);
 
-  // Add distant chunk at (20, 20)
   data.transaction((database) => {
     database
       .prepare(
@@ -205,12 +200,9 @@ test("auto-zooms when chunks_per_cell is omitted", (t) => {
       .run();
   });
 
-  // Now maxSpan from (0,0) is 20.
-  // With width 5, height 5 (halfWidth=2), scale needed is >= 20 / 2 = 10 -> scale 16.
   const scale16 = determineAutoZoom(data, "overworld", 0, 0, 5, 5);
   assert.equal(scale16, 16);
 
-  // With default width 61, height 31 (halfWidth=30, halfHeight=15), scale 2 (2*15=30 >= 20) fits.
   const scaleDefault = determineAutoZoom(data, "overworld", 0, 0, 61, 31);
   assert.equal(scaleDefault, 2);
 });

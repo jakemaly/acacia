@@ -15,7 +15,6 @@ export const DROP_ITEM_DESCRIPTION =
   "reach, when carrying the items to one is not worth the trip, or when the items are genuinely rubbish. " +
   "Does not craft, fetch, or place containers.";
 
-/** Worn armour is never tossed: losing it mid-fight costs the run, and re-equipping is not this action's job. */
 export const NEVER_DROPPED_SLOTS = ["head", "torso", "legs", "feet", "off-hand"] as const;
 
 export const dropItemInputSchema = z
@@ -73,7 +72,6 @@ export function parseDropItemRequest(input: unknown): DropItemRequest {
 
 export const droppedItemSchema = z.strictObject({
   item: z.string(),
-  /** How many the caller asked for; null when they asked for every stack. */
   requested: z.number().int().nullable(),
   carriedBefore: z.number().int(),
   carriedAfter: z.number().int(),
@@ -83,19 +81,14 @@ export const droppedItemSchema = z.strictObject({
 
 export const dropRecipientSchema = z.strictObject({
   name: z.string(),
-  /** Distance from the bot to the player at the moment the items were tossed. */
   distance: z.number(),
   position: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }),
 });
 
 export const holeClosureSchema = z.strictObject({
-  /** Carried block used to plug the hole, never one being dropped; null when nothing placeable was carried. */
   item: z.string().nullable(),
-  /** Blocks placed into the hole's shaft above the discards. */
   placed: z.number().int(),
-  /** Horizontal distance from the hole's column once the bot stepped back. */
   distance: z.number(),
-  /** Why the hole stayed open or the bot stayed beside it. */
   error: z.string().optional(),
 });
 
@@ -103,12 +96,9 @@ export const dropItemEvidenceSchema = z.strictObject({
   dropped: z.array(droppedItemSchema),
   freeSlotsBefore: z.number().int(),
   freeSlotsAfter: z.number().int(),
-  /** Where the bot stood when it tossed, so the drops can be walked back to. */
   droppedAt: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }),
   recipient: dropRecipientSchema.nullable(),
-  /** Bottom air cell of the two-block-deep disposal hole, when requested. */
   hole: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }).nullable(),
-  /** How the hole was closed after the toss, so the bot does not walk back into it. */
   holeClosure: holeClosureSchema.nullable(),
 });
 

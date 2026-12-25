@@ -5,20 +5,14 @@ import { z } from "zod";
 import { damageSourceName } from "../../../world/watchers/damage-registry.js";
 import type { Facts } from "../../../utils/facts.js";
 
-/** The tower a crystal attack builds, and where it swings from. */
 export interface CrystalStaircase {
   readonly cells: readonly BuildCell[];
-  /** Feet cell of the swing: on the covered rim below the pedestal when reach allows, else on top of the tower. */
   readonly stance: Vec3;
-  /** Whether the stance keeps the whole body under the pedestal's top face. */
   readonly covered: boolean;
   readonly pedestal: Vec3;
-  /** The tower's top layers; routes to and from the stance must not mine them. */
   readonly tower: readonly Vec3[];
-  /** Scaffold blocks a straight pillar from the island to the stance needs, for the alternative approach. */
   readonly pillarBlocks: number;
 }
-
 
 export type CrystalWeapon = "auto" | "bow" | "melee";
 export type CrystalApproach = "staircase" | "pillar";
@@ -33,14 +27,10 @@ export interface CrystalMeleeEvidence extends Readonly<Record<string, Facts>> {
   readonly highestFeetY: number;
   readonly swingFromPlannedStance: boolean | null;
   readonly swingDistance: number | null;
-  /** The pedestal shielding the whole body, or null when the swing came from the exposed tower top. */
   readonly blastCoverCell: { readonly x: number; readonly y: number; readonly z: number } | null;
-  /** Fraction of the server's body-sample rays the blast could reach from the swing stance. */
   readonly blastExposure: number | null;
-  /** Pre-swing estimate of the explosion's damage after worn armor, without enchantments. */
   readonly estimatedBlastDamage: number | null;
   readonly explosionHealthLost: number | null;
-  /** Back on supported ground within four blocks of where the climb began. */
   readonly returnedToGround: boolean;
   readonly returnTimeMs: number | null;
   readonly abortReason: CrystalAbortReason | null;
@@ -54,7 +44,6 @@ export interface CrystalEvidence extends Readonly<Record<string, Facts>> {
   readonly melee: CrystalMeleeEvidence;
 }
 
-/** Receipts belong to the admitted request, including time spent in a reflex. */
 export class CrystalObservation implements Disposable {
   destroyed = false;
   attacks = 0;
@@ -192,9 +181,6 @@ export class CrystalObservation implements Disposable {
   private time = () => {
     const shot = this.shot;
     if (!shot) return;
-    // Client physics can outrun a lagging server. Start from the first server
-    // clock receipt AFTER release, then allow the predicted flight and two
-    // server ticks for the impact/removal packets. Removal alone is not a kill.
     shot.firstServerAge ??= this.bot.time.age;
     shot.settled = this.bot.time.age - shot.firstServerAge >= shot.flightTicks + 2;
   };

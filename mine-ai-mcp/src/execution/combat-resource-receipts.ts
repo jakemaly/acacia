@@ -5,7 +5,6 @@ export type CombatResourceReceipt =
 
 const listeners = new WeakMap<object, Set<(receipt: CombatResourceReceipt) => void>>();
 
-/** Publish an owned effect at the production boundary that physically verified it. */
 export function recordCombatResourceReceipt(bot: object, receipt: CombatResourceReceipt): void {
   for (const listener of listeners.get(bot) ?? []) listener(receipt);
 }

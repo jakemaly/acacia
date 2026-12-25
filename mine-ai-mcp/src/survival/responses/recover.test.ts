@@ -248,11 +248,6 @@ test("eating releases a shield raised by intruder defence during the same recove
   assert.equal(bot.inventory.items()[0]!.count, 1);
 });
 
-/**
- * A hunt's raw drops were eaten inside the shelter as readily as a cooked
- * meal. Above the policy's health floor the hold now ends at once, naming
- * the meat and the floor, instead of spending it.
- */
 test("covered recovery keeps uncooked meat for cooking above the raw_food health floor and says so", async () => {
   const bot = botFixture(
     { items: [{ name: "beef", count: 4 }] },

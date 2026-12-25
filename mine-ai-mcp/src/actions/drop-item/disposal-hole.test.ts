@@ -9,7 +9,6 @@ import { blockClass } from "../../world/block-class.js";
 
 const Block = blockClass({ registry } as Pick<Bot, "registry">);
 
-/** Dirt below y 64 and air above, as real Prismarine blocks, with every cell the test changes by name. */
 function ground(carried: FakeStack[] = []) {
   const changed = new Map<string, string>();
   const bot = botFixture({
@@ -22,7 +21,6 @@ function ground(carried: FakeStack[] = []) {
   return { bot, changed };
 }
 
-/** A placement that fills the cell with the chosen item and spends one of it. */
 function fakePlacement(changed: Map<string, string>, placed: { cell: Vec3; item: string }[]) {
   return (async (bot: Bot, cell: { x: number; y: number; z: number }, item: { name: string; count: number } | null) => {
     if (!item) return { kind: "failed" as const, error: "no item" };
@@ -30,7 +28,6 @@ function fakePlacement(changed: Map<string, string>, placed: { cell: Vec3; item:
     placed.push({ cell: position, item: item.name });
     changed.set(position.toString(), item.name);
     item.count -= 1;
-    // Mineflayer drops a spent stack from the inventory rather than listing it at zero.
     const carried = bot.inventory.items() as unknown as { count: number }[];
     if (item.count === 0) carried.splice(carried.indexOf(item), 1);
     return { kind: "placed" as const, block: bot.blockAt(position)! };
@@ -93,11 +90,6 @@ test("an empty hand leaves the hole open without failing the drop", async () => 
 });
 
 test("the plug never spends the item the request is discarding", async () => {
-  // disposal-holes, Full: with all 36 slots full, the hole's stone spoil
-  // cannot be picked up while digging. Whether it is in hand by the plug is a
-  // race with the toss that frees slots; seven of eight trials plugged with
-  // netherrack instead, and ended one or two short of the 2048 the request
-  // left carried.
   const { bot, changed } = ground([
     { name: "diamond_pickaxe", count: 1 },
     { name: "netherrack", count: 64 },

@@ -8,7 +8,7 @@ import { recoverEyeDrop } from "./recover-eye.js";
 function fixture() {
   const eyes = { name: "ender_eye", count: 15, stackSize: 64 };
   const bot = botFixture({ position: { x: 0, y: 64, z: 0 }, items: [eyes] });
-  createMovements(bot); // Install the runtime inventory observer before measuring pickup cleanup.
+  createMovements(bot);
   const inventoryListeners = bot.inventory.listenerCount("updateSlot");
   const item = { id: 90, position: new Vec3(12, 64, 0), getDroppedItem: () => ({ name: "ender_eye" }) };
   const addDrop = () => { bot.entities[item.id] = item as never; bot.emit("itemDrop", item as never); };
@@ -16,7 +16,6 @@ function fixture() {
   return { bot, item, addDrop, collect, inventoryListeners, count: () => eyes.count };
 }
 const endpoint = new Vec3(12, 72, 0);
-/** Settle windows short enough that a test can let them lapse for real. */
 const settleMs = { drop: 20, itemGone: 20, pickup: 20 };
 
 test("recovers delayed native item metadata and requires inventory gain", async () => {
@@ -38,7 +37,6 @@ test("a shattered eye or unrelated distant drop does not start a route", async (
   const f = fixture();
   f.item.position = new Vec3(28, 64, 0); f.addDrop();
   const nav = { navigate: async () => { assert.fail("No matching drop exists."); } } as unknown as NavigationRuntime;
-  // The drop's metadata may still arrive; recovery gives it the drop window before leaving.
   const recovery = recoverEyeDrop(f.bot, nav, endpoint, undefined, settleMs);
   assert.equal(await recovery, undefined);
   assert.equal(f.count(), 15);

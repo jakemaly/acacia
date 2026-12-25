@@ -4,9 +4,6 @@ import type { NavigationRuntime } from "../navigation/index.js";
 import { botFixture } from "../test-support/bot.js";
 import { prepareBotForMovement } from "./prepare-body.js";
 
-// A body left holding a key, a drawn item, an open window, a vehicle or a bed
-// cannot walk; preparation leaves none of them, and stops any route still
-// running, whatever order it undoes them in.
 test("movement preparation returns the bot to a neutral state", async () => {
   const held = new Set(["forward", "sprint"]);
   let usingItem = true, cancelled: string | null = null;

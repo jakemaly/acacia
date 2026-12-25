@@ -31,7 +31,6 @@ function gameplayEvent(summary: string): BotEventInput {
     payload: { from: "overworld", to: "the_nether", position: { x: 0, y: 64, z: 0 } } };
 }
 
-/** A store on disk that this test writes, closes, and reopens under the same identity. */
 test("events and their cursors survive a restart", (t) => {
   const storage = persistentBotData(t);
   const open = () => storage.open("world");

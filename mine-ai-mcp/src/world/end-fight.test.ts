@@ -11,16 +11,23 @@ import {
   incomingDragonFireballs,
   observeDragonEscape,
   perchedDragonContact,
+  protectDragonBedStance,
   readDragonCloudHazards,
   readDragonClouds,
 } from "./dragon-hazards.js";
-import { dragonPhase, entityHealth, perchAttackCell, perchedDragonHead, perchedDragonBodyParts } from "./end-fight.js";
+import { dragonPhase, entityHealth, observedDragonLandingCenter, perchAttackCell, perchedDragonHead, perchedDragonBodyParts, trackDragonBedHead } from "./end-fight.js";
 
 const registry = minecraftData("1.21.4");
 
+test("an unloaded fountain does not cause repeated broad block scans", () => {
+  let searches = 0;
+  const bot = botFixture({ dimension: "the_end", blocks: () => null }, { findBlocks: () => { searches++; return []; } });
+  for (let tick = 0; tick < 60; tick++) assert.equal(observedDragonLandingCenter(bot), null);
+  assert.equal(searches, 1);
+});
+
 type Dragon = ReturnType<typeof dragonEntity>;
 
-/** One observed dragon. Phase 5 is the perch; 6 and 7 are the breath sequence. */
 function dragonEntity(fields: { id?: number; position?: Vec3; velocity?: Vec3; phase?: number; health?: number } = {}) {
   return {
     id: fields.id ?? 42,
@@ -33,12 +40,10 @@ function dragonEntity(fields: { id?: number; position?: Vec3; velocity?: Vec3; p
   };
 }
 
-/** One area-effect cloud, of the dragon's breath unless another type is named. */
 function cloudEntity(id: number, position: Vec3, radius: number, type = "dragon_breath") {
   return { id, isValid: true, name: "area_effect_cloud", position, metadata: { 8: radius, 10: { type } } };
 }
 
-/** A bot that sees the named entities from `feet`, standing on a floor at y 63. */
 function endBot(entities: Record<number, unknown>, feet = new Vec3(0, 64, 0)): Bot {
   return {
     registry,
@@ -47,6 +52,25 @@ function endBot(entities: Record<number, unknown>, feet = new Vec3(0, 64, 0)): B
     blockAt: (p: Vec3) => ({ boundingBox: p.y <= 63 ? "block" : "empty" }),
   } as unknown as Bot;
 }
+
+test("the bed head estimate follows the landing pitch before the dragon sits", () => {
+  const dragon = dragonEntity({ position: new Vec3(0, 70, 0), phase: 3 });
+  const bot = botFixture();
+  const head = trackDragonBedHead(bot, dragon as unknown as Parameters<Bot["attack"]>[0]);
+  for (let tick = 1; tick <= 10; tick++) {
+    dragon.position.y = 70 - tick / 5;
+    bot.emit("physicsTick");
+  }
+  const landing = head.position()!;
+  assert.ok(Math.abs(landing.y - (69.5 - 6.5 * Math.sin(Math.PI / 18))) < 1e-6);
+  assert.ok(Math.abs(landing.z - 6.5 * Math.cos(Math.PI / 18)) < 1e-6);
+  dragon.metadata[16] = 4;
+  assert.deepEqual(head.position(), landing);
+  dragon.metadata[16] = 0;
+  assert.equal(head.position(), null);
+  head.dispose();
+  assert.equal(bot.listenerCount("physicsTick"), 0);
+});
 
 test("1.21.4 Mineflayer dragon particle names identify breath without classifying potion clouds", () => {
   const bot = endBot({
@@ -139,7 +163,31 @@ test("a turning landing keeps the observed fountain unsafe until touchdown, whil
     assert.equal(geometry.clearAt(new Vec3(6.5,61,0.5)), true, "do not block low head preparation");
     assert.equal(geometry.contactAt(bot.entity.position), false, "future landing must not prohibit every adjacent escape step");
   }
-  assert.equal(searches, 1, "reuse the observed indestructible fountain instead of scanning chunks every physics tick");
+  assert.equal(searches, 0, "discover and reuse the native centre without scanning the wider island");
+  const bed = new AbortController();
+  let verifiedStance = true;
+  let trackedHead: Vec3 | null = null;
+  protectDragonBedStance(bot, { dragon: bot.entities[42]!, verified: () => verifiedStance, head: () => trackedHead }, bed.signal);
+  assert.equal(dragonDanger(bot), true, "a nearby dragon with unknown hitbox height interrupts the stance");
+  dragon.position.set(3.206, 70.741, -2.180);
+  trackedHead = new Vec3(4, 71, -3);
+  assert.equal(dragonDanger(bot), false, "the body can stay below both the wing and the neck damage box");
+  trackedHead = new Vec3(4, 69, -3);
+  assert.equal(dragonDanger(bot), true, "a low neck may threaten the same stance under the wings");
+  trackedHead = new Vec3(4, 71, -3);
+  dragon.position.set(3.206, 68.741, -2.180);
+  assert.equal(dragonDanger(bot), true, "a low wing may threaten the same stance below the neck");
+  dragon.position.set(6.356, 95, -3.975);
+  assert.equal(dragonDanger(bot), false, "the verified stance can hold against the fountain forecast alone");
+  assert.equal(observeDragonEscape(bot).clearAt(bot.entity.position), false, "navigation still avoids the projected landing");
+  bot.entities[88] = cloudEntity(88, bot.entity.position.clone(), 5) as unknown as Bot["entity"];
+  assert.equal(dragonDanger(bot), true, "breath still interrupts the waiting stance");
+  delete bot.entities[88];
+  verifiedStance = false;
+  assert.equal(dragonDanger(bot), true, "losing the verified stance restores the forecast danger");
+  verifiedStance = true;
+  bed.abort();
+  assert.equal(dragonDanger(bot), true, "the exemption ends with the bed action");
   dragon.position.set(0.37,68.44,-0.08);
   dragon.metadata[16] = 6;
   assert.equal(observeDragonEscape(bot).clearAt(new Vec3(0.5,64,6.5)), true, "observed settled contact permits the actual low strike stance");
@@ -201,7 +249,6 @@ test("the observed roar warns of breath before any cloud exists and remains unsa
 test("native fireball growth keeps one planned radius while perched clouds keep head reach", () => {
   const cloud = cloudEntity(1, new Vec3(0, 64, 0), 3);
   const bot = endBot({ 1: cloud });
-  // Native DragonFireball sets radius 3, duration 600 and float growth (7-3)/600.
   const growth = Math.fround(4 / 600);
   for (let tick = 0; tick < 600; tick++) {
     assert.equal(readDragonCloudHazards(bot)[0]!.radius, 7);
@@ -211,7 +258,6 @@ test("native fireball growth keeps one planned radius while perched clouds keep 
   cloud.metadata[8] = 5;
   assert.equal(readDragonCloudHazards(bot)[0]!.radius, 5);
 });
-
 
 test("perched body adapters preserve native IDs and orthogonal wing geometry", () => {
   const dragon = dragonEntity({ phase: 6 });

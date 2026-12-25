@@ -4,7 +4,6 @@ import type { BlockPosition, Position3 } from "../utils/geometry.js";
 
 type ObservedEntity = Parameters<Bot["attack"]>[0];
 
-/** Decode the registry-owned metadata layout at the Mineflayer boundary. */
 export function entityMetadata(bot: Bot, entity: ObservedEntity, key: string): unknown {
   const index = bot.registry.entitiesByName[entity.name ?? ""]?.metadataKeys?.indexOf(key) ?? -1;
   return index < 0 ? undefined : entity.metadata[index];
@@ -28,61 +27,96 @@ export function isDragonLanding(phase: number | null): boolean {
   return phase === 2 || phase === 3;
 }
 
-const landingCenters = new WeakMap<Bot, { dimension: string; position: Vec3 }>();
+export const dragonTakeoffPhase = 4;
 
-/** Recognise the loaded fountain's pillar and rim, not a seed-specific height
- * or the bedrock pedestal on a crystal tower. The heightmap landing target is
- * the bottom centre of the block above the four-block central pillar. */
+const landingCenters = new WeakMap<Bot, { dimension: string; position: Vec3 }>();
+const landingProbes = new WeakMap<Bot, { dimension: string; nextColumn: number; nextSearch: number }>();
+const fountainRim = [[3, 0], [-3, 0], [0, 3], [0, -3]] as const;
+
 export function observedDragonLandingCenter(bot: Bot): Vec3 | null {
   const fountainAt = (base: Vec3) =>
     [0, 1, 2, 3].every(y => bot.blockAt(base.offset(0, y, 0))?.name === "bedrock") &&
-    [[3, 0], [-3, 0], [0, 3], [0, -3]].every(
-      ([x, z]) => bot.blockAt(base.offset(x!, 0, z!))?.name === "bedrock",
-    );
-  const cached = landingCenters.get(bot);
-  if (cached?.dimension === bot.game.dimension &&
+    fountainRim.every(([x, z]) => bot.blockAt(base.offset(x, 0, z))?.name === "bedrock");
+  const dimension = bot.game.dimension, cached = landingCenters.get(bot);
+  if (cached?.dimension === dimension &&
       fountainAt(cached.position.offset(-0.5, -4, -0.5)))
     return cached.position.clone();
   landingCenters.delete(bot);
-  const bedrock = bot.registry.blocksByName.bedrock;
-  if (!bedrock) return null;
-  for (const base of bot.findBlocks({ matching: bedrock.id, maxDistance: 128, count: 256 })) {
-    if (fountainAt(base)) {
-      const position = base.offset(0.5, 4, 0.5);
-      landingCenters.set(bot, { dimension: bot.game.dimension, position });
-      return position.clone();
+  const remember = (base: Vec3) => {
+    const position = base.offset(0.5, 4, 0.5);
+    landingCenters.set(bot, { dimension, position });
+    return position.clone();
+  };
+  const last = landingProbes.get(bot);
+  const probe = last?.dimension === dimension ? last : { dimension, nextColumn: 0, nextSearch: 0 };
+  if (probe !== last) landingProbes.set(bot, probe);
+  const now = performance.now();
+  if (now >= probe.nextColumn && dimension?.replace(/^minecraft:/, "") === "the_end") {
+    const { minY = 0, height = 256 } = bot.game as Bot["game"] & { minY?: number; height?: number };
+    const origin = new Vec3(0, minY + Math.floor(height / 2), 0);
+    if (bot.blockAt(origin) && fountainRim.every(([x, z]) => bot.blockAt(origin.offset(x, 0, z)))) {
+      probe.nextColumn = now + 250;
+      for (let y = minY + height - 4; y >= minY; y--) {
+        const base = new Vec3(0, y, 0);
+        if (fountainAt(base)) return remember(base);
+      }
     }
   }
+  if (now < probe.nextSearch) return null;
+  probe.nextSearch = now + 2_000;
+  const bedrock = bot.registry.blocksByName.bedrock;
+  if (!bedrock) return null;
+  for (const base of bot.findBlocks({ matching: bedrock.id, maxDistance: 128, count: 128 }))
+    if (fountainAt(base)) return remember(base);
   return null;
 }
 
-/** The landing target is known terrain; head direction can still change while
- * scanning. This is a preparation hint, never a melee or collision target. */
 export function predictedLandingHeadPosition(bot: Bot, dragon: ObservedEntity): Vec3 | null {
   if (!isDragonLanding(dragonPhase(bot, dragon))) return null;
   return observedDragonLandingCenter(bot)?.offset(Math.sin(dragon.yaw) * 6.5, -1, Math.cos(dragon.yaw) * 6.5) ?? null;
 }
 
-/** Keep the eyes within melee reach and the standing body below head contact.
- * Rounding downward put fractional native perches outside reach in the full fight. */
 export function perchAttackCell(head: Position3): BlockPosition {
   return { x: Math.floor(head.x), y: Math.ceil(head.y) - 4, z: Math.floor(head.z) };
 }
 
-/** Position-only geometry is also used in navigation; it does not manufacture an attack entity. */
 export function perchedDragonHeadPosition(bot: Bot, dragon: ObservedEntity): Vec3 | null {
   if (!isDragonPerched(dragonPhase(bot, dragon))) return null;
   return dragon.position.offset(Math.sin(dragon.yaw) * 6.5, -1, Math.cos(dragon.yaw) * 6.5);
 }
 
-/**
- * Mineflayer does not instantiate dragon parts. Vanilla 1.21.4 assigns the head
- * parent ID + 1. A settled sitting dragon places it 6.5 blocks along its facing
- * axis and one block below its origin (EnderDragon.tickPart/getHeadYOffset).
- * This is a perch-only estimate, not flight geometry: the server's turn/history
- * terms are not transmitted. Callers must leave reach margin and observe damage.
- * Remove this adapter when Mineflayer owns multipart entity observations.
- */
+export function trackDragonBedHead(bot: Bot, dragon: ObservedEntity) {
+  const history: { y: number; yaw: number }[] = [];
+  const record = () => {
+    history.unshift({ y: dragon.position.y, yaw: dragon.yaw });
+    if (history.length > 11) history.pop();
+  };
+  record();
+  bot.on("physicsTick", record);
+  const sample = (ticksAgo: number) => history[Math.min(ticksAgo, history.length - 1)]!;
+  return {
+    position(): Vec3 | null {
+      const phase = dragonPhase(bot, dragon);
+      const sitting = isDragonPerched(phase);
+      if (!sitting && phase !== dragonTakeoffPhase && !isDragonLanding(phase)) return null;
+      const { position, yaw } = dragon;
+      const tilt = (sample(5).y - sample(10).y) * Math.PI / 18;
+      const turnSampleTicks = 3;
+      const delta = yaw - sample(turnSampleTicks).yaw;
+      const yawDegreesPerTick = Math.atan2(Math.sin(delta), Math.cos(delta)) * 180 / Math.PI / turnSampleTicks;
+      const turn = yawDegreesPerTick * 0.1;
+      const forward = yaw - (sitting ? 0 : turn);
+      const reach = 6.5 * Math.cos(tilt);
+      const height = sitting ? -1 : sample(5).y - position.y;
+      return position.offset(Math.sin(forward) * reach, height + 6.5 * Math.sin(tilt) + 0.5,
+        Math.cos(forward) * reach);
+    },
+    dispose() {
+      bot.off("physicsTick", record);
+    },
+  };
+}
+
 export function perchedDragonHead(bot: Bot, dragon: ObservedEntity): ObservedEntity | null {
   const position = perchedDragonHeadPosition(bot, dragon);
   if (position === null) return null;
@@ -96,10 +130,6 @@ export function perchedDragonHead(bot: Bot, dragon: ObservedEntity): ObservedEnt
   return head;
 }
 
-/** Sitting multipart geometry from vanilla 1.21.4 EnderDragon.tickPart.
- * Tails require unsent flight history, so do not offer them as route endpoints.
- * Like the head, these are estimates: retain reach margin and damage receipts.
- */
 export function perchedDragonBodyParts(bot: Bot, dragon: ObservedEntity): ObservedEntity[] {
   if (!isDragonPerched(dragonPhase(bot, dragon))) return [];
   const forwardX = Math.sin(dragon.yaw), forwardZ = Math.cos(dragon.yaw);

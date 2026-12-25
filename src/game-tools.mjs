@@ -1,23 +1,37 @@
 const foregroundMetadata = ['submission_id', 'wait_timeout_ms', 'execution_timeout_ms', 'response_format'];
 const asyncDescription = ' Submits foreground work asynchronously.';
 
+export function hostileWithdrawalHint(response, { hasPolicy, objectiveHarness } = {}) {
+  const data = response?.data;
+  if (!hasPolicy || data?.state !== 'refused' || data.code !== 'ACTION_BUSY' || data.activeActionId != null ||
+      data.error !== 'No new action started; body owner: hostile_reflex. Wait for physical ownership to become available.') return;
+  const policy = objectiveHarness
+    ? 'discover_skill for set_survival_policy, then use_skill'
+    : 'set_survival_policy';
+  return 'If trying to withdraw, use view_status with response_format=json to read live threats and get expected_revision ' +
+    `from response.data.survivalPolicy.revision. You can use ${policy} to set combat.engagement to defend_only ` +
+    'and combat.retreat to true for combat-controlled withdrawal. Keep existing shield, melee, and bow permissions. ' +
+    'Check status for separation and available movement before resuming your route.';
+}
+
 function variant(tool, name, description, { omit, require = [], defaults, operations }) {
   const properties = { ...tool.inputSchema.properties };
   for (const key of omit) delete properties[key];
-  if (operations) properties.operation = { ...properties.operation, enum: operations };
+  if (operations) {
+    const { default: _default, ...operation } = properties.operation;
+    properties.operation = { ...operation, enum: operations };
+  }
   return {
     ...tool, name, description, target: tool.name, defaults,
     inputSchema: {
       ...tool.inputSchema, properties,
-      required: [...(tool.inputSchema.required ?? []).filter(key => !omit.includes(key)), ...require],
+      required: [...new Set([...(tool.inputSchema.required ?? []).filter(key => !omit.includes(key)), ...require])],
     },
   };
 }
 
 export function gameTools(catalogue) {
-  // Arbitrary bot JavaScript can inspect online players and bypass privacy.
-  return catalogue.filter(tool => tool.name !== 'debug_execute_javascript').map(tool => {
-    // Mine AI adds these two fields only when registering a foreground action.
+  return catalogue.filter(tool => !tool.name.startsWith('debug_') && tool.name !== 'send_message').map(tool => {
     const schema = tool.inputSchema;
     if (!schema.required?.includes('submission_id') || !schema.properties?.wait_timeout_ms) return tool;
     const properties = { ...schema.properties };
@@ -34,7 +48,7 @@ export function gameTools(catalogue) {
 function gameVariants(tool) {
   if (tool.name === 'collect_block' && tool.inputSchema.properties?.x) return [
     variant(tool, 'collect_block',
-      'Gather item drops from matching blocks. Give the block name and how many drops you need (up to 32). The bot selects reachable targets, equips a tool, mines, and picks up the drops.',
+      'Gather item drops from matching blocks. Give the block name and how many drops you need (up to 32). To count only a specific product, set item_name, for example flint from gravel. The bot selects reachable targets, equips a tool, mines, and picks up the drops.',
       { omit: ['x', 'y', 'z'], require: ['count'] }),
     variant(tool, 'collect_exact_block',
       'Mine and collect one specific block at these exact coordinates, such as a workstation or an obstruction.',
@@ -49,13 +63,31 @@ function gameVariants(tool) {
       { omit: ['blocks'], require: ['portal_frame'] }),
   ];
   if (tool.name === 'use_container') return [
+    variant(tool, 'inspect_container',
+      'Inspect the contents of a chest at these block coordinates.',
+      { omit: ['operation', 'items', 'item_order'], defaults: { operation: 'inspect' } }),
     variant(tool, 'use_container',
-      'Inspect a chest or transfer a batch of items. Use items only for deposit or withdraw. Specify the container block position.',
-      { omit: ['item_order'], operations: ['inspect', 'deposit', 'withdraw'] }),
+      'Deposit or withdraw a batch of items at the container block coordinates.',
+      { omit: ['item_order'], require: ['operation', 'items'], operations: ['deposit', 'withdraw'] }),
     variant(tool, 'organize_container',
       'Compact a chest and sort it by item_order. List every distinct item exactly once.',
       { omit: ['operation', 'items'], require: ['item_order'], defaults: { operation: 'organize' } }),
   ];
+  if (tool.name === 'raw_action' && tool.inputSchema.properties?.operation) {
+    const modes = [
+      ['raw_look_at', 'look', ['x', 'y', 'z'], ['x', 'y', 'z'], 'Look toward a point.'],
+      ['raw_look_angles', 'look', ['yaw', 'pitch'], ['yaw', 'pitch'], 'Look using yaw and pitch in radians.'],
+      ['raw_dig', 'dig', ['x', 'y', 'z'], ['x', 'y', 'z'], 'Attempt to dig one reachable block.'],
+      ['raw_place', 'place', ['block_name', 'x', 'y', 'z', 'face'], ['block_name', 'x', 'y', 'z', 'face'], 'Attempt to place one block against a reachable face.'],
+      ['raw_swing', 'swing', ['entity_id'], [], 'Swing once, optionally at an entity.'],
+      ['raw_use_item', 'use_item', ['hand'], [], 'Use the held item once.'],
+      ['raw_control', 'control', ['state', 'ticks'], ['state', 'ticks'], 'Hold one movement control for at most 40 ticks.'],
+    ];
+    const actionFields = ['operation', 'x', 'y', 'z', 'yaw', 'pitch', 'block_name', 'face', 'entity_id', 'hand', 'state', 'ticks'];
+    return modes.map(([name, operation, fields, required, description]) => variant(tool, name,
+      `${description} Emergency use only: bypasses ordinary route and terrain planning.`,
+      { omit: actionFields.filter(field => !fields.includes(field)), require: required, defaults: { operation } }));
+  }
   if (tool.name === 'smelt_item' && tool.inputSchema.properties?.temporary_workstation) return [
     variant(tool, 'smelt_item', 'Smelt a batch in a carried furnace. The bot places and recovers the furnace.',
       { omit: ['temporary_workstation', 'x', 'y', 'z'], defaults: { temporary_workstation: true } }),
@@ -86,7 +118,7 @@ export function gameArguments(tool, args) {
   return detail !== 'full' && input.response_format !== 'json' ? { ...input, response_format: 'json' } : input;
 }
 
-export function statusContent(payload) {
+export function statusContent(payload, { brief = false } = {}) {
   const snapshot = payload?.response?.data?.result;
   if (snapshot?.status !== 'succeeded' || !snapshot.situation) return;
   const { dimension, gameMode, position, vitals, inventory, mobility, nearby, activity, clock, observedAt, endFight } = snapshot.situation;
@@ -100,7 +132,8 @@ export function statusContent(payload) {
       ? ` (${stack.durability.remaining}/${stack.durability.maximum})` : ''}`);
   const { active, awaitingResult, storageError } = payload.foreground ?? {};
   const action = active ?? awaitingResult;
-  const threats = nearby.hostiles.map(threat => `${threat.name} ${threat.distance} blocks at ${at(threat.position)}`);
+  const threats = nearby.hostiles.slice(0, brief ? 4 : undefined)
+    .map(threat => `${threat.name} ${threat.distance} blocks at ${at(threat.position)}`);
   const lines = [
     `${dimension} (${gameMode}) at ${at(position)} · ${observedAt}`,
     `Health ${vitals.health}/20 · Hunger ${vitals.food}/20 · Saturation ${vitals.saturation} · Air ${vitals.airSupplyTicks ?? 'unknown'} ticks`,
@@ -113,8 +146,7 @@ export function statusContent(payload) {
     `Scaffold: ${mobility.scaffold.item ?? 'none'} × ${mobility.scaffold.blocks} · Free slots ${inventory.freeSlots}`,
     `Equipped: ${gear.join(', ') || 'none'}`,
     `Carried: ${[...counts].map(([name, count]) => `${name} × ${count}`).join(', ') || 'nothing'}`,
-    dimension === 'the_end' ? `Loaded End fight: ${JSON.stringify(endFight)}` : null,
-    payload.notifications?.unreadCount ? `Unread events: ${payload.notifications.unreadCount}. ${payload.notifications.recentPreview?.join(' · ') ?? ''}` : null,
+    !brief && dimension === 'the_end' ? `Loaded End fight: ${JSON.stringify(endFight)}` : null,
   ];
   return [{ type: 'text', text: lines.filter(Boolean).join('\n') }];
 }

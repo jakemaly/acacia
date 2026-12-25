@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Navigation's section of the survival policy: what routes may place, drop and avoid. */
 export const DEFAULT_SCAFFOLD_BLOCKS = Object.freeze([
   "dirt",
   "cobblestone",

@@ -7,7 +7,6 @@ export function permitsHide(policy: Readonly<CombatPolicy>, recoveryAvailable: b
   );
 }
 
-/** Keep weapon eligibility identical in ordinary, prepared, and retreat combat. */
 export function permittedCombatItems<Item extends { name: string }>(
   items: readonly Item[],
   policy: Readonly<CombatPolicy>,
@@ -15,7 +14,6 @@ export function permittedCombatItems<Item extends { name: string }>(
   return items.filter((item) => (item.name === "bow" ? policy.bow : item.name === "shield" ? policy.shield : true));
 }
 
-/** Only changed permissions consumed by this response require physical reconciliation. */
 export function responsePolicyChanged(
   before: Readonly<CombatPolicy>,
   after: Readonly<CombatPolicy>,
@@ -24,7 +22,6 @@ export function responsePolicyChanged(
   return !isDeepStrictEqual(responsePermissions(before, response), responsePermissions(after, response));
 }
 
-/** The same projection governs active settlement and failed-scope invalidation. */
 export function responsePermissions(policy: Readonly<CombatPolicy>, response: "fight" | "hide" | "evade" | "deflect") {
   if (response === "deflect") return { melee: policy.melee };
   const terrain = { melee: policy.melee, dig: policy.terrain.dig, place: policy.terrain.place };

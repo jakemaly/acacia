@@ -9,7 +9,6 @@ import { BOT_STATUS_COALESCE_MS, BOT_STATUS_HEARTBEAT_MS, observeBotStatus } fro
 type Stack = { slot: number; name: string; count: number };
 type Window = EventEmitter & { inventoryStart: number; items(): Stack[] };
 
-/** A bot whose carried items are exactly the occupied window slots a test writes. */
 function fixture() {
   const base = botFixture({ username: "StreamBot" }, { currentWindow: null, quickBarSlot: 0 });
   const inventory = base.inventory as unknown as EventEmitter & { slots: Array<Stack | null>; items(): Stack[] };
@@ -19,19 +18,11 @@ function fixture() {
   return { bot, inventory };
 }
 
-/**
- * The observer coalesces changes briefly and refreshes idle status on a
- * heartbeat, both at their production values here. Mocked timers step past
- * either without sleeping through it, and the mocked clock gives each refresh
- * a distinct `updated_at`.
- */
 function mockClock(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const pastCoalescing = () => t.mock.timers.tick(BOT_STATUS_COALESCE_MS + 50);
   return {
     pastCoalescing,
-    // A timer armed inside a tick is not run by that same tick, so the
-    // heartbeat's own coalesced refresh needs the second step.
     pastHeartbeat: () => {
       t.mock.timers.tick(BOT_STATUS_HEARTBEAT_MS);
       pastCoalescing();

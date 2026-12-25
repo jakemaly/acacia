@@ -7,7 +7,6 @@ import { isInWater } from "../perception/body.js";
 import type { ReflexDriver } from "../control/driver.js";
 import type { SurvivalStatus } from "./contract.js";
 
-/** A view of independent lifetimes; no cached summary or second state machine. */
 export class SurvivalObserver implements Disposable {
   #physicsObservedAt: number | null = null;
   readonly #tick = () => {
@@ -93,7 +92,6 @@ export class SurvivalObserver implements Disposable {
       observations: { missing, stale },
       policy: this.combat.policy.snapshot(),
       vitals: { health: this.bot.health, food: this.bot.food, air: air === null ? null : air / 15, inWater: isInWater(this.bot) },
-      // The external supervisor detects a stopped process. This timestamp says only when this process answered.
       runtime: {
         liveness: owner.connected ? "observed_in_process" : "disconnected",
         observedAt: Date.now(),

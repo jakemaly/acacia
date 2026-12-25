@@ -7,14 +7,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WELL_FED, observation, planningStart } from "../../test-support/navigation.js";
 
-/**
- * Solid rock with one diagonal staircase already cut through it: tread `i`
- * has its feet at (i, 64 - i, 0) with three open cells above the floor, the
- * shape every descent leaves behind. Observed live on 2026-09-04: from the top
- * tread the planner dug the floor out from under every tread instead of
- * walking the free staircase, once three blocks beneath an older staircase
- * and once one block beneath its own.
- */
 function activeGoal(goal: Goal, from: { x: number; y: number; z: number }): Extract<ResolvedGoal, { kind: "active" }> {
   const resolved = goal.resolve(observation(from.x, from.y, from.z));
   if (resolved.kind !== "active") throw new Error(resolved.observation);
@@ -33,7 +25,6 @@ function rockWithStaircase(treads: number): MemoryWorld {
   return world;
 }
 
-/** Cobblestone in the pockets: every placement edge is on offer, which is the live case. */
 const CARRIED_SCAFFOLD = { scaffold: { itemType: 35, stateId: 14 }, remainingScaffolds: 207 } as const;
 
 function planDown(
@@ -77,8 +68,6 @@ for (const [pockets, label] of [
   });
 }
 
-// ── Replay of the live geometry ─────────────────────────────────────────────────────────
-
 import { DEFAULT_SEARCH_LIMITS } from "../navigate.js";
 import { STAIRCASE_REGION } from "./fixtures/staircase-region.js";
 import { createMovementCatalogue } from "../movements/catalogue.js";
@@ -111,7 +100,6 @@ function regionWorld(): MemoryWorld {
   return world;
 }
 
-/** The live policy's prices: a diamond pickaxe on deepslate plus the terrain break penalty, cobblestone carried. */
 const livePrices = createMovementPolicy({
   scaffold: CARRIED_SCAFFOLD.scaffold,
   placementPenalty: 20,

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Vec3 } from "vec3";
+import { setNavigationPolicyProvider } from "../../navigation/mineflayer/navigation-policy.js";
+import { DEFAULT_NAVIGATION_POLICY } from "../../navigation/policy.js";
 import { structureWorld } from "../../test-support/structure-world.js";
 import { parseBuildStructureRequest, portalFrameCells, type StructureCell } from "./contract.js";
-import { formatBuildStructureResult, buildStructure } from "./build-structure.js";
+import { formatBuildStructureResult, buildStructure, createBuildStructureAction } from "./build-structure.js";
 
 function cells(list: [number, number, number][], blockName = "cobblestone"): StructureCell[] {
   return list.map(([x, y, z]) => ({ x, y, z, blockName }));
@@ -62,6 +64,12 @@ test("the portal preset uses ten obsidian, four corner supports and six interior
     x, y, z, block_name: blockName === "cobblestone" ? "obsidian" : blockName,
   }));
   assert.equal(parseBuildStructureRequest({ blocks: custom }).cells.filter(cell => cell.blockName === "obsidian").length, 14);
+  const withExactCorner = parseBuildStructureRequest({
+    portal_frame: { x: 5, y: 64, z: 0 },
+    blocks: [{ x: 4, y: 63, z: 0, block_name: "cobblestone" }],
+  });
+  assert.deepEqual(withExactCorner.cells.find((cell) => cell.x === 4 && cell.y === 63),
+    { x: 4, y: 63, z: 0, blockName: "cobblestone" });
 });
 
 test("a finished structure is reported complete with what was placed", async () => {
@@ -83,6 +91,57 @@ test("a finished structure is reported complete with what was placed", async () 
   assert.equal(result.structure.placed, 2);
   assert.deepEqual(result.structure.left, []);
   assert.match(formatBuildStructureResult(result), /Every cell of the structure holds its block \(2 cells\)/);
+});
+
+const netherFrame = { x: 4, y: 64, z: 0 };
+
+function netherPortalBuilder(carried: Record<string, number>) {
+  const world = structureWorld({ feet: new Vec3(4, 64, 1), carried });
+  const { bot, put, physics } = world;
+  bot.game.dimension = "the_nether";
+  for (let x = 3; x <= 6; x += 1) {
+    put(new Vec3(x, 63, 0), "air");
+    put(new Vec3(x, 62, 0), "stone");
+  }
+  const action = createBuildStructureAction(bot, {} as never, physics);
+  return { ...world, action };
+}
+
+test("a portal built in the Nether uses carried netherrack when there is no cobblestone", async () => {
+  const { bot, blocks, action } = netherPortalBuilder({ obsidian: 10, netherrack: 4 });
+  const result = await action.execute(action.parse({ portal_frame: netherFrame }), {});
+  assert.equal(result.status, "succeeded", formatBuildStructureResult(result));
+  assert.equal(result.structure?.placed, 14);
+  for (const x of [3, 6]) for (const y of [63, 67])
+    assert.equal(blocks.get(`${x},${y},0`)?.name, "netherrack");
+  assert.equal([...blocks.values()].filter((block) => block.name === "obsidian").length, 10);
+  assert.deepEqual(bot.inventory.items(), []);
+});
+
+test("portal corner selection preserves existing supports and reserves explicit stock before following policy", async () => {
+  const { bot, blocks, put, action } = netherPortalBuilder({ obsidian: 10, netherrack: 2, basalt: 2, sand: 16 });
+  put(new Vec3(3, 63, 0), "cobblestone");
+  put(new Vec3(3, 67, 0), "netherrack");
+  setNavigationPolicyProvider(bot, () => ({ ...DEFAULT_NAVIGATION_POLICY, scaffold_blocks: ["sand", "netherrack", "basalt"] }));
+  const request = action.parse({
+    portal_frame: netherFrame,
+    blocks: [{ x: 2, y: 64, z: 0, block_name: "netherrack" }],
+    remove_wrong_blocks: true,
+  });
+  const result = await action.execute(request, {});
+  assert.equal(result.status, "succeeded", formatBuildStructureResult(result));
+  assert.equal(result.structure?.dug, 0);
+  assert.deepEqual(["3,63,0", "3,67,0", "6,63,0", "6,67,0", "2,64,0"].map((key) => blocks.get(key)?.name),
+    ["cobblestone", "netherrack", "basalt", "basalt", "netherrack"]);
+});
+
+test("a portal support shortage reports the best stock before spending any obsidian", async () => {
+  const { bot, placements, action } = netherPortalBuilder({ obsidian: 14, netherrack: 2, basalt: 1 });
+  const result = await action.execute(action.parse({ portal_frame: netherFrame }), {});
+  assert.equal(result.status, "failed");
+  assert.match(formatBuildStructureResult(result), /Need 4 safe full scaffold blocks.*Best available is 2 netherrack\. Add 2 more/);
+  assert.deepEqual(placements, []);
+  assert.equal(bot.inventory.items().find((item) => item.name === "obsidian")?.count, 14);
 });
 
 test("the audit says why each wrong cell was left, naming the block in the way and the shortfall", async () => {

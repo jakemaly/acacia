@@ -1,10 +1,3 @@
-/**
- * A world for building in without a server: a stone floor under air, a bot
- * that carries what it is told, and physical effects that edit the map. Every
- * stall the build process has had was a disagreement between what the world
- * offered and what the loop did about it, which a fake answers in a
- * millisecond rather than a thirty-second fixture.
- */
 import { Vec3 } from "vec3";
 import type { BuildRequest } from "../navigation/processes/building/build-process.js";
 import { botFixture } from "./bot.js";
@@ -15,13 +8,11 @@ const key = (position: { x: number; y: number; z: number }) => `${position.x},${
 export interface StructureWorldOptions {
   readonly feet?: Vec3;
   readonly carried?: Record<string, number>;
-  /** Cells beyond this many blocks from the bot read as unloaded. */
   readonly loadedRadius?: number;
 }
 
 export type StructurePhysics = Pick<BuildRequest, "movements" | "route" | "breakInPlace" | "canSeeDig" | "place">;
 
-/** A stone floor at y 63 under air, a bot standing at `feet`, and the log of what the physics did. */
 export function structureWorld(options: StructureWorldOptions = {}) {
   const blocks = new Map<string, { name: string; boundingBox: "block" | "empty"; position: Vec3 }>();
   const put = (position: Vec3, name: string) =>
@@ -37,7 +28,6 @@ export function structureWorld(options: StructureWorldOptions = {}) {
       },
     },
   );
-  // What the bot carries is the tally placement spends from.
   bot.inventory.items = () =>
     [...carried].filter(([, count]) => count > 0).map(([name, count]) => ({ name, count })) as never;
   const placements: string[] = [];
@@ -50,9 +40,6 @@ export function structureWorld(options: StructureWorldOptions = {}) {
       return {} as never;
     },
     route: async ({ goal, onArrival }) => {
-      // Arrive next to whatever the goal asks for first: two blocks toward the
-      // origin side of it. Then let the process work there and, if it asks to
-      // continue, walk on to the next thing the revised goal names.
       for (let legs = 0; legs < 64; legs += 1) {
         const resolved = goal.resolve(observation());
         if (resolved.kind !== "active") return { status: "stopped", reason: resolved.observation, elapsedMs: 0 };

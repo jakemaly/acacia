@@ -1,14 +1,6 @@
 import { z } from "zod";
 import { combatPolicySchema, DEFAULT_COMBAT_POLICY } from "./combat/contract.js";
 import { DEFAULT_NAVIGATION_POLICY, navigationPolicySchema } from "../../navigation/policy.js";
-/**
- * The survival policy: the rules every automatic response follows when the
- * model is not driving the body, grouped by the domain each rule governs.
- *
- * Reflexes are the model's only way to influence what the bot does on its
- * own, so this one object is the whole surface. New reflex knobs join an
- * existing group or add one; nothing tunable lives anywhere else.
- */
 export const foodPolicySchema = z.strictObject({
   raw: z
     .strictObject({
@@ -37,11 +29,8 @@ export const foodPolicySchema = z.strictObject({
 });
 export type FoodPolicy = z.infer<typeof foodPolicySchema>;
 export const DEFAULT_FOOD_POLICY: Readonly<FoodPolicy> = Object.freeze({
-  // Sprinting stops at six hunger; ten is half health, where the fight and
-  // hide decisions already treat the bot as in trouble.
   raw: Object.freeze({ allow: "emergency_only", hunger_at_most: 6, health_below: 10 }),
 });
-
 
 export const survivalPolicySchema = z.strictObject({
   navigation: navigationPolicySchema.describe("Threat avoidance when choosing routes."),
@@ -57,7 +46,6 @@ export const DEFAULT_SURVIVAL_POLICY: Readonly<SurvivalPolicy> = Object.freeze({
   food: DEFAULT_FOOD_POLICY,
 });
 
-/** A deep partial of the policy: name only the fields being set. */
 export const changesSchema = z
   .strictObject({
     navigation: navigationPolicySchema.partial().optional(),
@@ -80,7 +68,6 @@ export const conditionSchema = z.discriminatedUnion("kind", [
 ]);
 export type PolicyCondition = z.infer<typeof conditionSchema>;
 
-/** Every override says how long it lasts; nothing the model sets persists by accident. */
 export const policyLifetimeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("session") }).describe("Until reset, death, dimension change, or disconnect."),
   z
@@ -131,13 +118,11 @@ export const policyValueSchema = z.union([z.string(), z.number(), z.boolean(), z
 export type PolicyValue = z.infer<typeof policyValueSchema>;
 
 export const policyOverrideSchema = z.strictObject({
-  /** Dotted path to the field, such as combat.terrain.dig. */
   path: z.string(),
   value: policyValueSchema,
   lifetime: policyLifetimeSchema,
   reason: z.string(),
   since: z.number(),
-  /** When a timed lifetime ends, as epoch milliseconds; null for the other kinds. */
   expiresAt: z.number().nullable(),
 });
 export type PolicyOverride = z.infer<typeof policyOverrideSchema>;
@@ -146,7 +131,6 @@ export const policySnapshotSchema = z.strictObject({
   revision: z.string(),
   defaults: survivalPolicySchema,
   effective: survivalPolicySchema,
-  /** Every live override, one per field, sorted by path. */
   overrides: z.array(policyOverrideSchema),
   encounter: z.string().nullable(),
   response: z
@@ -162,7 +146,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The scalar fields of a (partial) policy as dotted paths, in declaration order. */
 export function flattenPolicyLeaves(value: unknown, prefix = ""): [string, PolicyValue][] {
   if (!isPlainObject(value)) return [];
   const leaves: [string, PolicyValue][] = [];
@@ -175,7 +158,6 @@ export function flattenPolicyLeaves(value: unknown, prefix = ""): [string, Polic
   return leaves;
 }
 
-/** Every path an override may name. */
 export const SURVIVAL_POLICY_PATHS: ReadonlySet<string> = new Set(
   flattenPolicyLeaves(DEFAULT_SURVIVAL_POLICY).map(([path]) => path),
 );

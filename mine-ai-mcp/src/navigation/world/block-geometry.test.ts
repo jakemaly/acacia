@@ -3,7 +3,6 @@ import test from "node:test";
 import { MemoryWorld } from "./memory-world.js";
 import { isSafeSupport } from "./block-geometry.js";
 
-/** A big dripleaf's flat leaf: full width, an eighth short of full height, so a tread by shape alone. */
 const LEAF_SHAPE = [{ minX: 0, minY: 0.6875, minZ: 0, maxX: 1, maxY: 0.9375, maxZ: 1 }];
 
 test("a yielding tread is not support, though the same shape is", () => {

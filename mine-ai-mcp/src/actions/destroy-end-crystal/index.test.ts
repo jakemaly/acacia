@@ -7,9 +7,6 @@ import { botFixture } from "../../test-support/bot.js";
 import { createDestroyEndCrystalAction } from "./index.js";
 import type { CrystalObservation } from "../../survival/perception/combat/crystal.js";
 
-// The legacy End caller (a scenario driver since retired) moved on to the next
-// tower when a crystal request failed its walk back but its evidence had
-// observed the destruction: a failed descent does not resurrect the crystal.
 test("a destroyed crystal stays observed when the walk back to the ground fails", async (t) => {
   const crystal = { id: 42, name: "end_crystal", isValid: true, metadata: [], position: new Vec3(30, 80, 0) };
   const bot = botFixture({ position: new Vec3(12.5, 64, 0.5), dimension: "the_end", entities: { 42: crystal } });

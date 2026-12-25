@@ -7,7 +7,6 @@ import { horizontalControlsToward } from "../execution/local-steering.js";
 import { blockReader } from "./world.js";
 import { waitForPhysicsTicks } from "../../utils/physics-ticks.js";
 import { observedEyeHeight } from "../../world/block-visibility.js";
-/** Stop waiting for an unavailable server; every continuation rechecks ownership before issuing another effect. */
 function whileOwned<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -34,9 +33,7 @@ const outcomes = new WeakMap<Bot, {
   waterRecovered: number;
 }>();
 export function bucketDropTotals(bot: Bot) { return { ...(outcomes.get(bot) ?? { count: 0, waterRecovered: 0 }) }; }
-/** The dimensions a poured source survives in; the Nether evaporates it before anything can land in it. */
 export const WATER_LANDING_DIMENSIONS: readonly string[] = ["overworld", "the_end"];
-/** What a water landing needs, counted once so the movement policy and the status report never disagree about why one is unavailable. */
 export function waterLandingSupply(bot: Bot): { readonly waterBuckets: number; readonly dimensionHoldsWater: boolean } {
   return {
     waterBuckets: bot.inventory.items().filter(item => item.name === "water_bucket").reduce((total, item) => total + item.count, 0),
@@ -50,7 +47,6 @@ export function bucketAvailable(bot: Bot): boolean {
 function view(bot: Bot): Pick<WorldView, "blockAt"> {
   return { blockAt: blockReader(bot) };
 }
-/** One already-admitted body owner owns equip, aim, controls, placement and recovery through settlement. */
 export async function saveWaterLanding(bot: Bot, options: {
   signal: AbortSignal;
   permitted: () => boolean;
@@ -106,9 +102,6 @@ export async function saveWaterLanding(bot: Bot, options: {
       return;
     }
     if (item.slot < 9 || item.slot > 35) throw new Error("The bucket is outside carried storage or the hotbar.");
-    // Unlike equip -> moveSlotItem, this is one atomic number-key swap.
-    // The pinned Mineflayer clickWindow writes storage-slot clicks before its
-    // first await, so cancellation cannot leave queued follow-up clicks.
     await whileOwned(() => bot.clickWindow(item.slot, bot.quickBarSlot, 2), signal);
     check();
     bot.updateHeldItem();
@@ -118,8 +111,6 @@ export async function saveWaterLanding(bot: Bot, options: {
     try {
       await whileOwned(() => bot.lookAt(new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5), true), signal);
       check();
-      // physicsTick fires before Mineflayer sends position. This microtask runs
-      // after that packet, so the server's bucket ray starts at the observed eye.
       const latest = predictWaterLanding(bot.entity.position, bot.entity.velocity, world);
       if (bot.heldItem?.name !== "water_bucket" || !waterableLanding(world, cell) || !latest || latest.ticks > 2 ||
         latest.cell.x !== cell.x || latest.cell.y !== cell.y || latest.cell.z !== cell.z)
@@ -143,11 +134,6 @@ export async function saveWaterLanding(bot: Bot, options: {
     const block = bot.blockAt(new Vec3(cell.x, cell.y, cell.z));
     return block?.name === "water" && Number(block.getProperties().level) === 0;
   };
-  // A bucket's ray stops on the outline of grass or a flower in the landing
-  // cell, and the server puts the water into the cell beside the face it hit:
-  // above it from overhead, beside it from an angle. The water still flows
-  // down over the plant and protects the landing, so the pour is wherever a
-  // new source stands among those cells, and that is the one to recover.
   const pourCells = (cell: BlockPosition): BlockPosition[] =>
     [[0, 0, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => ({ x: cell.x + x!, y: cell.y + y!, z: cell.z + z! }));
   const cellKey = (cell: BlockPosition) => `${cell.x},${cell.y},${cell.z}`;
@@ -171,9 +157,6 @@ export async function saveWaterLanding(bot: Bot, options: {
       const inReach = () => bot.entity.position.offset(0, observedEyeHeight(bot.entity), 0).distanceTo(point()) <= 4.5;
       if (!inReach()) throw new Error("A new launch stranded the placed water outside recoverable reach.");
       if (!acknowledged()) {
-        // Inventory can acknowledge a pour before its block packet. A native
-        // failure released this owner seven milliseconds before the source
-        // arrived, although the body still had reach until the next step.
         await new Promise<void>((resolve, reject) => {
           let settled = false, ticks = 0;
           const finish = (error?: unknown) => {
@@ -205,8 +188,6 @@ export async function saveWaterLanding(bot: Bot, options: {
           observe();
         });
       }
-      // The incoming velocity is known before the next position step. Scoop
-      // only our confirmed source while the launched body is still in reach.
       await whileOwned(() => bot.lookAt(point(), true), signal);
       check();
       if (!inReach()) throw new Error("The launched body lost reach of its water source.");
@@ -235,19 +216,13 @@ export async function saveWaterLanding(bot: Bot, options: {
   const launched = (packet: { entityId?: number; velocity?: { y?: number } }) => {
     if (signal.aborted || reclaiming || packet.entityId !== bot.entity.id ||
       typeof packet.velocity?.y !== "number" || !Number.isFinite(packet.velocity.y)) return;
-    // Before the pour, any hit can displace a planned landing, including a
-    // downward or horizontal shove. Forecast its actual destination afresh.
     if (!issued) { redirected = true; return; }
-    // Reclaiming an already issued source in flight still needs upward motion.
     if (packet.velocity.y <= 4000) return;
     redirected = true;
     if (!evidence.cell) return;
-    // Only a confirmed landing can already have completed its ordinary scoop.
-    // Before that, missing receipts still belong to the issued pour.
     if (evidence.phase === "landed" && waterCount() === fullBefore && !sourceAt(pouredAt(evidence.cell))) return;
     usePending = whileOwned(() => reclaimAfterLaunch(evidence.cell!), signal).catch(error => {
       issueError = error;
-      // A missing physics stream must not extend the acknowledgment deadline.
       lifetime.abort(error);
     });
   };
@@ -308,7 +283,6 @@ export async function saveWaterLanding(bot: Bot, options: {
           const landingEpoch = recoveryEpoch;
           evidence.phase = "landed";
           publish();
-          // Never scoop midfall: wet feet alone do not prove fall distance was reset on the server.
           await waitForPhysicsTicks(bot, 2, signal);
           check();
           if (landingEpoch !== recoveryEpoch) continue;

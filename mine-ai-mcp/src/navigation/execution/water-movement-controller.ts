@@ -11,7 +11,6 @@ import type {
   MovementTick,
 } from "./movement-controller.js";
 
-/** Water has its own drag and lift; land braking cannot hold a swimming body. */
 export class WaterMovementController implements MovementController {
   cancel() {
     return "stopped" as const;
@@ -37,18 +36,12 @@ export class WaterMovementController implements MovementController {
 
   #steer(snapshot: MovementSnapshot): Extract<MovementTick, { kind: "running" }> {
     const { position, velocity } = snapshot;
-    // Prismarine water drag is 0.8: released horizontal speed coasts for
-    // 0.8 / (1 - 0.8) ticks. Steer against that drift before reaching a corner.
     const coastTicks = snapshot.isInWater ? 4 : COAST_TICKS;
     const steeringTarget = {
       x: this.#target.x - velocity.x * coastTicks,
       y: this.#target.y,
       z: this.#target.z - velocity.z * coastTicks,
     };
-    // Keep forward travel and current correction in the same steering vector.
-    // A full-cell forward error overwhelms sideways correction; alternating
-    // pure sideways alignment with forward travel can instead stall against
-    // a diagonal current. Limit forward error to the body's corridor clearance.
     const clearance = 0.5 - PLAYER_HALF_WIDTH;
     if (this.step.from.z === this.step.to.z)
       steeringTarget.x = position.x + Math.max(-clearance, Math.min(clearance, steeringTarget.x - position.x));
@@ -59,18 +52,11 @@ export class WaterMovementController implements MovementController {
       !snapshot.isInWater &&
       Math.hypot(position.x - this.#target.x, position.z - this.#target.z) <= 0.2;
     const offset = Math.hypot(steeringTarget.x - position.x, steeringTarget.z - position.z);
-    // Surface only as far as the destination ceiling permits. Lifting into
-    // its edge pins a swimmer in the adjoining falling column indefinitely.
-    // At a solid ledge, release once the feet clear it to avoid a second hop.
     const jump = this.execution.swimDepth === undefined
       ? position.y < this.#target.y + (this.step.kind === "step_up" ? 0 : this.waterRise)
       : this.execution.swimGrounded && position.y >= this.execution.swimDepth - 0.05
         ? false : holdSwimDepth(position.y, velocity.y, this.execution.swimDepth);
     const released = { forward: false, back: false, left: false, right: false, sprint: false, sneak: false, jump };
-    // A body resting on the landing has nowhere left to swim, and a swimmer
-    // already within its own width of the point is holding a column, not
-    // crossing water. Facing the residual from there turned the head every
-    // tick; hold the heading and strafe against it instead.
     if (restingAtLanding) return { kind: "running", controls: released };
     if (offset <= PLAYER_HALF_WIDTH)
       return {

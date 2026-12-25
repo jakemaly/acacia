@@ -1,5 +1,3 @@
-/** The stationary retreat guard under a live controller fixture. Which way a
- * shield faces a given set of projectiles is tested in shield-projectiles.test.ts. */
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import { Vec3 } from "vec3";

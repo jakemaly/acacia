@@ -7,11 +7,9 @@ import { DEFAULT_SURVIVAL_POLICY } from "../survival/policy/contract.js";
 
 type Snapshot = ReturnType<RequestProgress["snapshot"]>;
 
-/** A quiet wait over `progress`: no time, travel or change beyond what the snapshot carries. */
 const wait = (progress: Snapshot) => ({ from: progress.sampledAt, to: progress.sampledAt, elapsedMs: 1000, suspendedMs: 0,
   distanceTravelledBlocks: 0, reflexDistanceBlocks: 0, checkpointDelta: {}, toolChanges: [], combatResources: progress.combatResources,
   reflexActivity: progress.reflexActivity });
-/** A running mob-drop collection with no structured request. */
 const live = (progress: Snapshot) => ({ actionId: "hunt", action: "collect_mob_drop", progress, request: null });
 
 test("large build objectives summarize cells without losing current progress or modifying structured evidence", () => {

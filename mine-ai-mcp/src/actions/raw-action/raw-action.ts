@@ -13,12 +13,8 @@ import {
   type RawActionResult,
 } from "./contract.js";
 
-// Minecraft 1.21.4's survival interaction attributes. Measure to the nearest
-// point on the target's collision-sized volume, as the server does.
 const BLOCK_REACH = 4.5;
 const ENTITY_REACH = 3;
-// Native placement owns listeners until its five-second server receipt timeout.
-// Cancellation waits through that bound before returning foreground ownership.
 const OPERATION_DRAIN_MS = 6_000;
 const FACES = {
   up: new Vec3(0, 1, 0),

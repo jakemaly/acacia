@@ -1,19 +1,11 @@
 import { buildCheckpointSchema } from "../checkpoint-schemas.js";
-/**
- * `build_structure`: ask the build process for a structure, and report
- * the audit of every cell afterwards.
- *
- * Everything physical belongs to the pathfinder. Classifying cells, placing and
- * digging in reach, and routing to the next workable cell are one process
- * there — Baritone's `BuilderProcess` — so this file owns only the MCP
- * contract: what structure was asked for, which blocks a route may not spend
- * as scaffold, and what the run is worth reporting afterwards.
- */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { createMovements, type NavigationRuntime } from "../../navigation/index.js";
+import { isSafeScaffoldBlock, scaffoldBlockNames } from "../../navigation/mineflayer/movement-policy.js";
 import { observeMineflayerBlock } from "../../navigation/mineflayer/world.js";
 import { DIG_REACH } from "../../navigation/movements/excavation.js";
+import { DEFAULT_SCAFFOLD_BLOCKS } from "../../navigation/policy.js";
 import {
   build,
   type BuildCell,
@@ -42,7 +34,6 @@ import {
   type StructureCell,
 } from "./contract.js";
 
-/** The physical side of a build, injectable so the contract can be exercised without a server. */
 export type BuildStructurePhysics = Pick<BuildRequest, "movements" | "route" | "breakInPlace" | "canSeeDig" | "place">;
 
 export function createBuildStructurePhysics(
@@ -51,7 +42,6 @@ export function createBuildStructurePhysics(
   request: BuildStructureRequest,
 ): BuildStructurePhysics {
   return {
-    // What the structure is made of must not be spent building scaffold to reach it.
     movements: (protectedCells) =>
       createMovements(bot, {
         protectedCells,
@@ -75,7 +65,41 @@ function toBuildCell(cell: StructureCell): BuildCell {
   return { position: { x: cell.x, y: cell.y, z: cell.z }, blockName: cell.blockName };
 }
 
-// ── Result settlement ─────────────────────────────────────────────────────────────────────
+function resolvePortalSupports(bot: Bot, request: BuildStructureRequest): BuildStructureRequest | string {
+  if (!request.cells.some((cell) => cell.portalSupport)) return request;
+  const preference = scaffoldBlockNames(bot);
+  const existingSupports = new Set([...DEFAULT_SCAFFOLD_BLOCKS, ...preference, "obsidian"]);
+  const available = new Map<string, number>();
+  for (const item of bot.inventory.items()) available.set(item.name, (available.get(item.name) ?? 0) + item.count);
+  let missing = 0;
+  const cells = request.cells.map((cell) => {
+    const block = bot.blockAt(asVec3(cell));
+    if (cell.portalSupport) {
+      if (block && existingSupports.has(block.name) && isSafeScaffoldBlock(bot, block.name)) {
+        return { x: cell.x, y: cell.y, z: cell.z, blockName: block.name };
+      }
+      missing += 1;
+    } else if (cell.blockName !== "air" && cell.blockName !== block?.name) {
+      available.set(cell.blockName, (available.get(cell.blockName) ?? 0) - 1);
+    }
+    return cell;
+  });
+  if (!missing) return { ...request, cells };
+  let best = "";
+  let bestCount = 0;
+  for (const blockName of preference) {
+    const count = available.get(blockName) ?? 0;
+    if (count <= bestCount || blockName === "obsidian" || !isSafeScaffoldBlock(bot, blockName)) continue;
+    if (count >= missing) {
+      return { ...request, cells: cells.map((cell) => cell.portalSupport ? { ...cell, blockName } : cell) };
+    }
+    best = blockName;
+    bestCount = count;
+  }
+  return buildStructureOutcomes.portalSupports(missing, bestCount
+    ? `Best available is ${bestCount} ${best}. Add ${missing - bestCount} more or carry ${missing} of another eligible block.`
+    : "No eligible block is available. Carry a safe scaffold block such as netherrack or cobblestone.");
+}
 
 function leftReason(state: BuildCellState): LeftReason | null {
   switch (state.kind) {
@@ -97,7 +121,6 @@ function leftReason(state: BuildCellState): LeftReason | null {
     case "refused":
       return "refused";
     case "placeable":
-      // Still workable when the run ended, which the stop reason explains.
       return "not_reached";
   }
 }
@@ -171,8 +194,6 @@ function describeLeft(group: StructureAudit["left"][number]): string {
   return `${group.count} ${REASON_WORDS[group.reason]} (${named}${more})`;
 }
 
-// ── Action execution ──────────────────────────────────────────────────────────────────────
-
 export async function buildStructure(
   bot: Bot,
   request: BuildStructureRequest,
@@ -228,8 +249,6 @@ export async function buildStructure(
   return { status: "failed", error, structure };
 }
 
-// ── Action definition ─────────────────────────────────────────────────────────────────────
-
 export function formatBuildStructureResult(result: BuildStructureResult): string {
   const { structure } = result;
   if (structure === null)
@@ -266,7 +285,10 @@ export function createBuildStructureAction(
       openWorldHint: true,
     },
     parse: parseBuildStructureRequest,
-    execute: (request, context) =>
-      buildStructure(bot, request, context, physics ?? createBuildStructurePhysics(bot, navigation, request)),
+    execute: async (request, context) => {
+      const resolved = resolvePortalSupports(bot, request);
+      if (typeof resolved === "string") return { status: "failed", error: resolved, structure: null };
+      return buildStructure(bot, resolved, context, physics ?? createBuildStructurePhysics(bot, navigation, resolved));
+    },
   });
 }

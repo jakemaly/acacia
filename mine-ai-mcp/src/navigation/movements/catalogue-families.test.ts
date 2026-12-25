@@ -1,14 +1,3 @@
-/**
- * Which movement families the catalogue offers, as a table.
- *
- * Every row is one shape of the column a step leads into, read with and
- * without a scaffold in the pockets. The point is the whole offered set, not
- * one movement: the bug this table exists for was a placement edge silently
- * removing the plain drop beneath it, so a bot carrying cobblestone had no
- * drop anywhere in its graph and descended an open staircase by digging the
- * floor out from under every tread. Nothing in the offered set asserted that,
- * because every individual movement still looked right.
- */
 import { MemoryWorld } from "../world/memory-world.js";
 import { createMovementPolicy } from "./policy.js";
 import assert from "node:assert/strict";
@@ -20,11 +9,6 @@ const SOLID = { stateId: 1 } as const;
 const AIR = { stateId: 0 } as const;
 const COBBLESTONE = { itemType: 35, stateId: 14 } as const;
 
-/**
- * A 3x3 pillar of rock at y 60..70 with the bot's own cell open at y 64, and
- * the column one step east (x 1) carved to order. Everything else is solid, so
- * only the east step has anything to offer.
- */
 function world(east: readonly (readonly [number, typeof AIR | typeof SOLID])[]): MemoryWorld {
   const memory = new MemoryWorld();
   for (let x = -2; x <= 3; x += 1)
@@ -36,7 +20,6 @@ function world(east: readonly (readonly [number, typeof AIR | typeof SOLID])[]):
   return memory;
 }
 
-/** The families offered for the step east, as `kind@destination`, sorted. */
 function offered(memory: MemoryWorld, scaffolds: number): string[] {
   const policy = createMovementPolicy(scaffolds > 0 ? { scaffold: COBBLESTONE } : {});
   return createMovementCatalogue()
@@ -54,7 +37,6 @@ function offered(memory: MemoryWorld, scaffolds: number): string[] {
     .sort();
 }
 
-/** Each row: the east column's open cells, then what an empty bot and a carrying bot may do. */
 const TABLE = [
   {
     shape: "a floor level with the bot",
@@ -62,7 +44,6 @@ const TABLE = [
       [64, AIR],
       [65, AIR],
     ],
-    // The dug descent is always on offer: it opens the tread it steps down to.
     empty: ["drop@63", "sprint@64"],
     carrying: ["drop@63", "sprint@64", "step_up+place@65"],
   },
@@ -82,10 +63,6 @@ const TABLE = [
       [64, AIR],
       [65, AIR],
     ],
-    // Carrying cobblestone adds bridging across the edge and stepping onto a
-    // placed block. It must not remove the drop: that is the staircase bug,
-    // where a bot with cobblestone in its pockets had no plain drop anywhere
-    // in its graph and dug the floor out from under every tread instead.
     empty: ["drop@63"],
     carrying: ["drop@63", "step_up+place@65", "walk+place@64"],
   },
@@ -104,8 +81,6 @@ const TABLE = [
   {
     shape: "solid rock",
     east: [],
-    // Nothing is open, so every way east is dug: a step down into a tread this
-    // movement opens, a traverse straight through, and a step onto the top.
     empty: ["drop@63", "sprint@64", "step_up@65"],
     carrying: ["drop@63", "sprint@64", "step_up@65"],
   },

@@ -1,5 +1,6 @@
 import { huntCheckpointSchema } from "../checkpoint-schemas.js";
 import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
 import { createMovements, type NavigationResult, type NavigationRuntime } from "../../navigation/index.js";
 import {
   hunt,
@@ -11,7 +12,6 @@ import { prepareBotForMovement } from "../../session/prepare-body.js";
 import type { ObserveRequest } from "../../session/request.js";
 import {
   HOSTILE_CONTACT_RANGE,
-  isHostileSpecies,
   type CombatController,
   type CombatOutcome,
   type CombatStyle,
@@ -42,20 +42,16 @@ import { quarryDownAtLavaShore } from "../../survival/weapons/melee.js";
 import { collectionTargetSafetyTier, compareCollectionTargets } from "./target-selection.js";
 import { closestLoadedSpawner, SpawnerCamp, spawnerCampGoal } from "./spawner-camp.js";
 import { DROPPED_ITEM_OBSERVATION_EVENTS, findNewItemEntity, snapshotEntityIds, type ObservedItemEntity } from "../../world/dropped-items.js";
-import { readCombatItems } from "../../survival/weapons/equipment.js";
 
 type Entity = Parameters<Bot["attack"]>[0];
 
-/** A normal entity drop appears immediately; this allows ordinary server delay and late metadata. */
 const HUNT_DROP_OBSERVATION_MS = 1_000;
-/** How far from the death the sweep looks for the kill's other drops; knockback leaves them within a few blocks. */
 const HUNT_SWEEP_RADIUS = 4;
-/** How many items besides the requested drop one kill is worth walking for. */
+export const SPAWNER_ADMISSION_RADIUS = 16;
 const HUNT_SWEEP_LIMIT = 4;
 
 export interface TargetEngagement {
   readonly outcome: CombatOutcome;
-  /** Where the target was when the server announced its death; null unless the outcome is `died`. */
   readonly deathPosition: Position3 | null;
 }
 
@@ -64,20 +60,13 @@ export interface HuntDrop {
   readonly id: number;
 }
 
-/** What the hunt decides about a pursuit; the walk and the movement policy belong to navigation. */
-export type HuntPursuit = Omit<HuntRequest, "route" | "movements"> & {
-  /** Where the request began; see EngageOptions. */
+export type HuntPursuit = Omit<HuntRequest, "route" | "movements" | "preflight"> & {
   readonly ground?: Position3;
 };
 
 export interface HuntMobDependencies {
-  readonly createCamp: (waitMs: number) => SpawnerCamp;
+  readonly createCamp: (waitMs: number, position?: Vec3) => SpawnerCamp;
   readonly finish: (signal: AbortSignal) => ReturnType<CombatController["finish"]>;
-  /**
-   * Target selection and the walk to the chosen mob, bound to the runtime's
-   * navigation. The hunt owns which mobs count and what happens in contact
-   * range; getting there is the navigation process's job.
-   */
   readonly pursue: (pursuit: HuntPursuit) => Promise<HuntResult>;
   readonly engageTarget: (target: Entity, context: ActionContext, ground?: Position3) => Promise<TargetEngagement>;
   readonly collectDropAfterDeath: (
@@ -85,9 +74,7 @@ export interface HuntMobDependencies {
     context: ActionContext,
   ) => Promise<HuntDropCollection>;
   readonly sweepDropsAfterDeath: (observation: HuntSweepObservation, context: ActionContext) => Promise<number>;
-  readonly gatherLoadedDrops: (drop: HuntDrop, context: ActionContext) => Promise<number>;
-  /** Whether the combat policy permits raising a shield at all, which carrying one does not settle. */
-  readonly shieldPermitted: () => boolean;
+  readonly gatherLoadedDrops: (drop: HuntDrop, context: ActionContext, anchor?: Position3) => Promise<number>;
 }
 
 export function huntMobDependencies(
@@ -97,8 +84,8 @@ export function huntMobDependencies(
   discarded: DiscardedItems = createDiscardedItems(),
 ): HuntMobDependencies {
   return {
-    createCamp: (waitMs) =>
-      new SpawnerCamp(bot, closestLoadedSpawner(bot), waitMs, async (position, signal) => {
+    createCamp: (waitMs, position) =>
+      new SpawnerCamp(bot, position ?? closestLoadedSpawner(bot), waitMs, async (position, signal) => {
         const admitted = combat.policy.combat.terrain;
         const changed = new AbortController();
         let pending: Promise<NavigationResult> | null = null;
@@ -120,7 +107,6 @@ export function huntMobDependencies(
         }
       }),
     finish: (signal) => combat.finish(signal),
-    shieldPermitted: () => combat.policy.combat.shield,
     pursue: async (pursuit) => {
       const admitted = combat.policy.combat;
       if (!admitted.melee && !admitted.bow)
@@ -143,8 +129,6 @@ export function huntMobDependencies(
       try {
         pending = hunt(bot, {
           ...pursuit,
-          // The fight will not follow a quarry down to a lava shore, so the
-          // hunt does not select one or walk after it.
           matches: (entity) =>
             pursuit.matches(entity) &&
             !quarryDownAtLavaShore(navigation.world, pursuit.ground ?? bot.entity.position, entity.position),
@@ -155,7 +139,7 @@ export function huntMobDependencies(
             scaffolding: admitted.terrain.place,
           }),
           route: navigation.navigate,
-          preflight: (target) => pursuit.preflight?.(target) ?? combat.resourceRefusal(target, admitted),
+          preflight: (target) => combat.resourceRefusal(target, admitted),
         });
         return await pending;
       } finally {
@@ -167,7 +151,7 @@ export function huntMobDependencies(
       collectDropAfterDeath(bot, navigation, observation, context, discarded),
     sweepDropsAfterDeath: (observation, context) =>
       sweepDropsAfterDeath(bot, navigation, observation, context, discarded),
-    gatherLoadedDrops: (drop, context) => gatherLoadedDrops(bot, navigation, drop, context, discarded),
+    gatherLoadedDrops: (drop, context, anchor) => gatherLoadedDrops(bot, navigation, drop, context, discarded, anchor),
   };
 }
 
@@ -175,16 +159,6 @@ function positionOf(entity: Entity): Position3 {
   return { x: entity.position.x, y: entity.position.y, z: entity.position.z };
 }
 
-/**
- * Fight one selected entity through the combat controller, noting where it died.
- *
- * The controller owns the mechanics - its thirty-two block detour approach, the
- * shield toward a volley, the species tactics - so a hunted blaze is fought the
- * way the reflex would fight it. It is handed a target already in contact
- * range, because the walk there belongs to the pursuit. The hunt adds only what
- * the controller does not report: where the target was when it died, which is
- * where its drops are.
- */
 export async function engageTarget(
   bot: Bot,
   combat: CombatController,
@@ -220,12 +194,12 @@ export interface HuntSweepObservation {
 }
 
 export interface HuntDropObservation extends HuntSweepObservation {
+  readonly anchor?: Position3;
   readonly dropName: string;
   readonly dropId: number;
   readonly inventoryBefore: number;
 }
 
-/** Attribute one requested item to this death, then delegate live pursuit and pickup. */
 export async function collectDropAfterDeath(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -237,15 +211,11 @@ export async function collectDropAfterDeath(
   const sighting = await waitForSignal(
     () => {
       if (hasArrived()) return { kind: "collected" as const };
-      // Any new item of the requested name is this kill's drop, wherever it
-      // landed: an enderman teleports on the killing blow and dies tens of
-      // blocks away, and a four-block bound left four pearls on the ground.
-      // The window stays short, so a kill that drops nothing costs a second.
       const entity = findNewItemEntity(bot, {
         baseline: observation.entityBaseline,
         itemName: observation.dropName,
-        source: observation.deathPosition,
-        maxDistance: Number.POSITIVE_INFINITY,
+        source: observation.anchor ?? observation.deathPosition,
+        maxDistance: observation.anchor ? SPAWNER_ADMISSION_RADIUS : Number.POSITIVE_INFINITY,
         ignoreIds: discarded.ignored(),
       });
       return entity ? { kind: "entity" as const, entity } : null;
@@ -270,14 +240,6 @@ function carriedItemCount(bot: Bot): number {
   return bot.inventory.items().reduce((total, item) => total + item.count, 0);
 }
 
-/**
- * Pick up whatever else the kill dropped near where it died.
- *
- * A kill is worth its whole drop, not only the item the hunt was asked for: a
- * skeleton's bones and arrows, a zombie's iron. Each item is one pickup walk
- * with the inventory's total count as the arrival proof, and the sweep stops
- * at the first route that fails rather than turning a hunt into a search.
- */
 export async function sweepDropsAfterDeath(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -294,7 +256,6 @@ export async function sweepDropsAfterDeath(
       ignoreIds: discarded.ignored(),
     });
   let collected = 0;
-  // The first item may still be arriving from the server; the rest are already there or not at all.
   let item = await waitForSignal(nextItem, [bot], [...DROPPED_ITEM_OBSERVATION_EVENTS], {
     timeoutMs: HUNT_DROP_OBSERVATION_MS,
     context,
@@ -317,20 +278,13 @@ export async function sweepDropsAfterDeath(
   return collected;
 }
 
-/**
- * Pick up requested drops already lying near the bot before any fight.
- *
- * A hunt resumed after the reflex killed the same species finds that kill's
- * drops on the ground with no death of its own to attribute them to, and a
- * hunt asked for again after being stopped finds its own. Each is one pickup
- * walk with the requested item's count as the arrival proof.
- */
 export async function gatherLoadedDrops(
   bot: Bot,
   navigation: NavigationRuntime,
   drop: HuntDrop,
   context: ActionContext,
   discarded: DiscardedItems,
+  anchor?: Position3,
 ): Promise<number> {
   const attempted = new Set<number>();
   let collected = 0;
@@ -339,10 +293,8 @@ export async function gatherLoadedDrops(
     const item = findNewItemEntity(bot, {
       baseline: attempted,
       itemName: drop.name,
-      source: bot.entity.position,
-      // The hunt pursues loaded mobs without a radius; their requested drops
-      // deserve the same reach, including a reflex kill on another ledge.
-      maxDistance: Number.POSITIVE_INFINITY,
+      source: anchor ?? bot.entity.position,
+      maxDistance: anchor ? SPAWNER_ADMISSION_RADIUS : Number.POSITIVE_INFINITY,
       ignoreIds: discarded.ignored(),
     });
     if (!item) return collected;
@@ -377,7 +329,6 @@ interface HuntObservation {
   readonly combatStyles: Set<CombatStyle>;
   projectileGuards: number;
   otherDropsCollected: number;
-  /** The matching mobs the client holds right now, nearest first. */
   readonly loadedTargets: () => HuntTargetSighting[];
 }
 
@@ -398,12 +349,10 @@ function huntEvidence(observation: HuntObservation): HuntEvidence {
     projectileGuards: observation.projectileGuards,
     otherDropsCollected: observation.otherDropsCollected,
     targets: observation.loadedTargets(),
-    // Only what is still lying there is something the caller can go and pick up.
     drops: observation.drops().filter((drop) => drop.state === "loaded"),
   };
 }
 
-/** The quarry census as it stands when evidence is taken, not as the pursuit once scanned it. */
 function loadedTargets(bot: Bot, species: string, entityType: number | undefined): HuntTargetSighting[] {
   const origin = bot.entity?.position;
   if (!origin || entityType === undefined) return [];
@@ -439,7 +388,6 @@ function stoppedResult(
   return { status: madePhysicalProgress ? "partial" : "failed", error, hunt, termination };
 }
 
-/** The stop a fight that ended without a verdict on the target owes the caller. */
 function fightStop(
   mob: string,
   outcome: Exclude<CombatOutcome, { kind: "died" | "target_lost" }>,
@@ -462,13 +410,6 @@ function fightStop(
   }
 }
 
-/**
- * Why the hunt ended without the requested drop.
- *
- * A fight or a pickup that stopped already said so in its own words, and the
- * pursuit carried that reason out with the target's last position appended, so
- * it is passed through. Only the pursuit's own two verdicts are phrased here.
- */
 function pursuitStop(request: HuntMobRequest, result: HuntResult, gained: number): string {
   switch (result.status) {
     case "stopped":
@@ -481,34 +422,11 @@ function pursuitStop(request: HuntMobRequest, result: HuntResult, gained: number
   }
 }
 
-/**
- * Refuse a hostile hunt that has nothing to block with.
- *
- * The gate is the species rather than the fight that follows, because the cost
- * of learning it the other way is paid in the body: a skeleton opens at range
- * and a creeper only has to arrive. Hostility is the registry's own category,
- * so the mobs whose `type` misreads them - hoglins, phantoms, slimes, magma
- * cubes, ghasts - are covered by the same rule that covers skeletons, and a
- * chicken is never asked for a shield it does not need.
- *
- * Carrying one is the test, not wearing one: the loadout moves a carried shield
- * into the off-hand when the fight starts. A policy that forbids shields makes
- * a carried one ornamental, so that is refused on the same terms.
- */
-function shieldRefusal(bot: Bot, request: HuntMobRequest, dependencies: HuntMobDependencies): string | null {
-  if (request.allowWithoutShield || !isHostileSpecies(bot, request.mobName)) return null;
-  if (!readCombatItems(bot).some((item) => item.name === "shield"))
-    return huntMobOutcomes.shieldNotCarried(request.mobName);
-  return dependencies.shieldPermitted() ? null : huntMobOutcomes.shieldNotPermitted(request.mobName);
-}
-
-/** Read the requested drop's count into the observation, and say whether the request is met. */
 function settleInventory(bot: Bot, drop: HuntDrop, observation: HuntObservation): boolean {
   observation.inventoryAfter = bot.inventory.count(drop.id, null);
   return observation.inventoryAfter - observation.inventoryBefore >= observation.requested;
 }
 
-/** What one engagement in a hunt needs, held for the whole run. */
 interface HuntEngagement {
   readonly bot: Bot;
   readonly request: HuntMobRequest;
@@ -516,18 +434,10 @@ interface HuntEngagement {
   readonly observation: HuntObservation;
   readonly dependencies: HuntMobDependencies;
   readonly context: ActionContext;
-  /** Where the request began; see EngageOptions. */
   readonly ground: Position3;
+  readonly anchor?: Position3;
 }
 
-/**
- * The hunt's physical step, from inside contact range: fight one target,
- * attribute its drop, and sweep up the rest.
- *
- * Every way this can end without a kill is a stop the model must be able to
- * read, so each returns the outcome text itself rather than a code the caller
- * has to translate back.
- */
 async function fightAndCollect(fight: HuntEngagement, targetId: number): Promise<EngagementOutcome> {
   const { bot, request, drop, observation, dependencies, context } = fight;
   const target = bot.entities[targetId];
@@ -540,19 +450,12 @@ async function fightAndCollect(fight: HuntEngagement, targetId: number): Promise
   observation.projectileGuards += outcome.projectileGuards;
   for (const style of outcome.stylesUsed) observation.combatStyles.add(style);
 
-  // Incidental pack kills can leave the requested item even when the selected
-  // target survives or disappears. Gather that evidence before choosing another mob.
   if (outcome.kind === "target_lost" || outcome.kind === "unreachable") {
-    await dependencies.gatherLoadedDrops(drop, context);
+    await dependencies.gatherLoadedDrops(drop, context, fight.anchor);
     if (settleInventory(bot, drop, observation)) return { kind: "defeated" };
   }
 
-  // A target that vanished without dying - despawned, or killed by the reflex a
-  // moment before the hunt reached it - is not a verdict on the hunt. The next
-  // loaded one is.
   if (outcome.kind === "target_lost") return { kind: "target_lost" };
-  // The pursuit's own stop rule applies: the raw observation is kept so the
-  // process can phrase the final verdict once, as it does for a refused route.
   if (outcome.kind === "unreachable") return { kind: "unreachable", reason: outcome.observation };
   if (outcome.kind !== "died") {
     observation.stopReason = outcome.kind === "capability_blocked" ? "capability_blocked" : "execution_failed";
@@ -569,35 +472,24 @@ async function fightAndCollect(fight: HuntEngagement, targetId: number): Promise
         inventoryBefore: dropInventoryBefore,
         entityBaseline: dropEntityBaseline,
         deathPosition: died,
+        ...(fight.anchor && { anchor: fight.anchor }),
       },
       context,
     );
     settleInventory(bot, drop, observation);
-    // A lost drop settles this kill, not the requested quantity. Keep its
-    // observed position/state in drop accounting and pursue the next quarry.
     if (pickup.kind === "inventory_full") {
       observation.stopReason = "inventory_full";
       return { kind: "stopped", reason: pickup.reason };
     }
-    // An inaccessible drop settles this kill, not the collection objective.
-    // Its observation remains in drop accounting; later loaded-drop sweeps can
-    // revisit it after movement or another engagement changes the situation.
     if (pickup.kind === "not_collected") return { kind: "defeated" };
   }
-  observation.otherDropsCollected += await dependencies.sweepDropsAfterDeath(
+  if (!fight.anchor) observation.otherDropsCollected += await dependencies.sweepDropsAfterDeath(
     { entityBaseline: dropEntityBaseline, deathPosition: died },
     context,
   );
   return { kind: "defeated" };
 }
 
-/**
- * Hunt one species until the requested drop is in the inventory.
- *
- * The pursuit owns which mob is next and the walk to it; this owns everything
- * about items and the fight, and reads top to bottom as parse, gather, pursue,
- * settle.
- */
 export async function huntMob(
   bot: Bot,
   request: HuntMobRequest,
@@ -623,9 +515,13 @@ function beginHuntMob(
   const mob = bot.registry.entitiesByName[request.mobName];
   const drop = bot.registry.itemsByName[request.dropName];
   const inventoryBefore = drop ? bot.inventory.count(drop.id, null) : 0;
-  // Resumed attempts keep the ground the request began on.
   const ground = bot.entity.position.clone();
-  const camp = request.campSpawner ? dependencies.createCamp(request.observeForMs) : null;
+  const anchor = typeof request.campSpawner === "object"
+    ? new Vec3(request.campSpawner.x, request.campSpawner.y, request.campSpawner.z)
+    : request.campSpawner ? closestLoadedSpawner(bot) ?? undefined : undefined;
+  const anchorAdmitted = !anchor || bot.blockAt(anchor)?.name === "spawner";
+  const camp = request.campSpawner ? dependencies.createCamp(request.observeForMs, anchor) : null;
+  const inCamp = (position: Vec3) => !anchor || position.distanceTo(anchor) <= SPAWNER_ADMISSION_RADIUS;
   const observation: HuntObservation = {
     stopReason: "execution_failed",
     drops: observeHuntDrops(bot, request.dropName, lifetime),
@@ -644,8 +540,6 @@ function beginHuntMob(
     otherDropsCollected: 0,
     loadedTargets: () => loadedTargets(bot, request.mobName, mob?.id),
   };
-  // Retain a terminal collection reason while a reflex interrupts its handoff.
-  // Resumption finishes making the body safe; it does not restart the failed hunt.
   let phase: { kind: "collecting" | "observing" } | { kind: "finishing"; result: HuntAttemptResult } = {
     kind: "collecting",
   };
@@ -653,11 +547,17 @@ function beginHuntMob(
   let handedOff = false;
   observe(() => {
     const current = drop ? bot.inventory.count(drop.id, null) : 0;
+    const selected = phase.kind === "collecting" && observation.selectedTargetId !== null
+      ? bot.entities[observation.selectedTargetId] : undefined;
+    const separation = selected?.isValid && mob && selected.entityType === mob.id && selected.position && bot.entity?.position
+      ? selected.position.distanceTo(bot.entity.position) : null;
+    const selectedTargetDistance = separation !== null && Number.isFinite(separation) && separation >= 0 ? separation : null;
     return {
       baseline: { item: request.dropName, count: inventoryBefore },
       checkpoint: {
         phase: phase.kind,
         selectedTargetId: observation.selectedTargetId,
+        selectedTargetDistance,
         attacks: observation.attacks,
         targetDeathsObserved: observation.targetDeathsObserved,
         inventory: current,
@@ -680,24 +580,16 @@ function beginHuntMob(
 
     if (!mob) return stoppedResult(huntMobOutcomes.unknownMob(request.mobName), observation, "invalid_request");
     if (!drop) return stoppedResult(huntMobOutcomes.unknownDrop(request.dropName), observation, "invalid_request");
-    // Check admission, every target approach, and contact after drop collection.
-    // One pursuit can fight several loaded targets before this function returns.
+    if (!anchorAdmitted)
+      return stoppedResult("[HUNT_SPAWNER_UNAVAILABLE] The exact spawner is not currently loaded and observed.", observation, "spawner_unavailable");
     const quarry: HuntDrop = { name: request.dropName, id: drop.id };
     const settled = () => settleInventory(bot, quarry, observation);
-    // A resumed attempt may already carry what was asked for, or find it lying
-    // loaded where the reflex's fights dropped it. Walking to a dropped bone is
-    // no approach to a skeleton: the shield gate guards the next approach, and
-    // it is no verdict on a hunt that needs none.
-    if (!settled()) await dependencies.gatherLoadedDrops(quarry, context);
+    if (!settled()) await dependencies.gatherLoadedDrops(quarry, context, anchor);
     if (settled()) return { status: "succeeded", hunt: huntEvidence(observation), termination: "quantity_collected" };
-    let shieldRequired: string | null = null;
-    const checkShield = () => (shieldRequired = shieldRefusal(bot, request, dependencies));
-    const unshielded = checkShield();
-    if (unshielded) return stoppedResult(unshielded, observation, "shield_required");
     const missingSpawner = camp?.unavailable();
     if (missingSpawner) return stoppedResult(missingSpawner.reason, observation, missingSpawner.termination);
 
-    const fight: HuntEngagement = { bot, request, drop: quarry, observation, dependencies, context, ground };
+    const fight: HuntEngagement = { bot, request, drop: quarry, observation, dependencies, context, ground, ...(anchor && { anchor }) };
     const inventoryStop = () =>
       hasInventorySpaceFor(bot.inventory, new Set([quarry.name]))
         ? null
@@ -708,8 +600,7 @@ function beginHuntMob(
 
     const pursuit = await dependencies.pursue({
       ground,
-      preflight: checkShield,
-      matches: (entity) => entity.entityType === mob.id && entity.isValid,
+      matches: (entity) => entity.entityType === mob.id && entity.isValid && inCamp(entity.position),
       compareTargets: (left, right) => compareCollectionTargets(bot, left, right),
       isSatisfied: settled,
       contactRange: HOSTILE_CONTACT_RANGE,
@@ -731,22 +622,19 @@ function beginHuntMob(
         observation.selectedTargetId = selected.id;
       },
       engage: async (targetId) => {
-        if (!settled()) await dependencies.gatherLoadedDrops(quarry, context);
+        if (!settled()) await dependencies.gatherLoadedDrops(quarry, context, anchor);
         if (settled()) return { kind: "defeated" };
-        const unshielded = checkShield();
-        if (unshielded) return { kind: "stopped", reason: unshielded };
         const full = inventoryStop();
         if (full) observation.stopReason = "inventory_full";
         return full ? { kind: "stopped", reason: full } : fightAndCollect(fight, targetId);
       },
     });
 
-    if (pursuit.status === "no_targets" && !settled()) await dependencies.gatherLoadedDrops(quarry, context);
+    if (pursuit.status === "no_targets" && !settled()) await dependencies.gatherLoadedDrops(quarry, context, anchor);
 
     const met = settled();
     const evidence = huntEvidence(observation);
     if (met) return { status: "succeeded", hunt: evidence, termination: "quantity_collected" };
-    if (shieldRequired) return stoppedResult(pursuit.reason ?? shieldRequired, observation, "shield_required");
     if (pursuit.status === "no_targets") observation.stopReason = "no_loaded_targets";
     if (pursuit.status === "unreachable") observation.stopReason = "targets_unreachable";
     if (pursuit.status === "capability_blocked") observation.stopReason = "capability_blocked";
@@ -756,7 +644,7 @@ function beginHuntMob(
   return async (context: ActionContext): Promise<HuntMobResult> => {
     try {
       const available = () =>
-        Object.values(bot.entities).some((entity) => entity.isValid && entity.entityType === mob?.id) ||
+        Object.values(bot.entities).some((entity) => entity.isValid && entity.entityType === mob?.id && inCamp(entity.position)) ||
         (drop !== undefined && settleInventory(bot, { name: request.dropName, id: drop.id }, observation));
       while (phase.kind !== "finishing") {
         phase = { kind: "collecting" };
@@ -783,7 +671,6 @@ function beginHuntMob(
             exhaustion:
               "Return partial inventory and observation_exhausted after a final observation and safe handoff.",
           });
-          // The original absolute window includes time spent suspended or fighting.
           const remaining = window.remaining;
           const appeared =
             remaining > 0 &&
@@ -828,9 +715,6 @@ function beginHuntMob(
       return { ...settledResult, handoff };
     } catch (cause) {
       if (!context.signal?.aborted) throw cause;
-      // The session still decides whether this interrupted attempt resumes.
-      // If it ends here, keep the hunt's evidence instead of losing sightings
-      // behind an evidence-free runtime cancellation.
       if (drop) settleInventory(bot, { name: request.dropName, id: drop.id }, observation);
       const reason: unknown = context.signal.reason;
       const interruption = reason instanceof Error ? reason.message : String(reason);
@@ -846,7 +730,6 @@ function beginHuntMob(
   };
 }
 
-/** Loaded quarry beyond this many are counted, not listed; the nearest are the ones worth walking to. */
 const MAX_LISTED_TARGETS = 16;
 
 function coordinate(position: { x: number; y: number; z: number }): string {
@@ -882,8 +765,6 @@ export function formatHuntMobResult(result: HuntMobResult): string {
             )
             .join("; ")
     }`,
-    // Where the mobs are is the one thing a count cannot say, and it is what
-    // a model needs to walk closer and ask again.
     `- Loaded ${hunt.mob} at return: ${
       hunt.targets.length === 0
         ? "none"

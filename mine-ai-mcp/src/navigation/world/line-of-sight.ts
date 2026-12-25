@@ -1,32 +1,15 @@
-/**
- * A block raycast over a planning world: which cell an eye ray meets first.
- *
- * Search decides where a dig can be made from, so it needs the same answer the
- * client's crosshair gives — not Mineflayer's, which reads the live world, but
- * one over the overlay that already holds the digs planned before this one. A
- * voxel walk from the eye, stopping at the first collision box the ray enters;
- * fluids and unshaped blocks are walked through, as Prismarine's raycast does.
- * An unloaded cell stops the ray: nothing can be seen through the unknown.
- */
 import type { BlockRaycaster } from "../../world/block-visibility.js";
 import type { BlockObservation, CollisionBox } from "./world.js";
 
-/** What a ray can strike in one cell: its boxes, none for a cell it passes through, or null when the cell is unloaded. */
 export type ObstacleLookup = (x: number, y: number, z: number) => readonly CollisionBox[] | null;
 
 export const NO_OBSTACLE: readonly CollisionBox[] = Object.freeze([]);
 
-/** The collision a ray meets in a cell holding `block`. */
 export function obstaclesOf(block: BlockObservation): readonly CollisionBox[] | null {
   if (block.kind === "unloaded") return null;
   return block.traits.empty || block.traits.liquid !== null ? NO_OBSTACLE : block.collisionShapes;
 }
 
-/**
- * Distance along the ray to the nearest of these boxes, or null when the ray
- * misses them all: the slab test, one axis at a time, narrowing the interval
- * of the ray that lies inside the box.
- */
 export function boxEntry(
   boxes: readonly CollisionBox[],
   cell: { x: number; y: number; z: number },
@@ -64,7 +47,6 @@ export function boxEntry(
   return nearest;
 }
 
-/** How far along a ray the next cell boundary on one axis lies, and how far each boundary after it. */
 function firstBoundary(from: number, cell: number, direction: number): number {
   return direction === 0 ? Number.POSITIVE_INFINITY : Math.abs((cell + (direction > 0 ? 1 : 0) - from) / direction);
 }
@@ -73,12 +55,6 @@ function boundarySpacing(direction: number): number {
   return direction === 0 ? Number.POSITIVE_INFINITY : Math.abs(1 / direction);
 }
 
-/**
- * Ray blocks over `obstacles` the way Prismarine rays its world, for the
- * face-selection rules in `block-visibility.ts`. Search casts a ray per dig
- * it prices, so the walk keeps its state in locals and allocates only the
- * cell it reports.
- */
 export function worldViewRaycaster(obstacles: ObstacleLookup): BlockRaycaster {
   return {
     raycast(from, direction, range) {

@@ -94,8 +94,6 @@ export const survivalStatusSchema = z.strictObject({
     physicsObservedAt: z.number().nullable(),
   }),
 });
-// Shared definitions keep the generated wait-result union compact. These
-// module-owned schemas have stable IDs; individual connections register none.
 z.globalRegistry.add(survivalStatusSchema, { id: "MineAiSurvivalStatus" });
 export type SurvivalStatus = z.output<typeof survivalStatusSchema>;
 

@@ -7,7 +7,6 @@ const registryPacket = z.object({
 });
 const names = new WeakMap<Bot, readonly string[]>();
 
-/** Install before login: registry IDs belong to the connected server, including its data packs. */
 export function observeDamageRegistry(bot: Bot): void {
   if (names.has(bot)) return;
   names.set(bot, []);

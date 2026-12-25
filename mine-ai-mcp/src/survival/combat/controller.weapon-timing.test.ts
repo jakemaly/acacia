@@ -1,13 +1,15 @@
-/** Weapon choice and timing: bow draws and releases, shield raises, and melee cooldowns. */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import { Vec3 } from "vec3";
+import { MemoryWorld } from "../../navigation/world/memory-world.js";
 import { createTestCombatController as createCombatController } from "../../test-support/combat.js";
 import {
   armWithBow,
   combatFixture,
+  editPolicy,
   navigationFixture,
+  openArena,
   stopCombatFixtureClocks,
   type Entity,
 } from "./controller.test-support.js";
@@ -86,7 +88,6 @@ test("ends bow combat when a windup outlasts its guard limit", async () => {
   Object.assign(fixture.bot.entity, { width: 0.6, height: 1.8 });
   const cancellation = new AbortController();
   fixture.script.onWait = () => {
-    // A broken guard must not hang the test: this is beyond two existing guard windows.
     if (fixture.clock.tick >= 250) cancellation.abort("guard did not settle");
   };
 
@@ -128,6 +129,100 @@ test("prefers a usable bow at range and keeps a carried shield in the off hand",
   assert.deepEqual(fixture.controls, []);
   assert.deepEqual(fixture.shotTicks, [20], "release one fully drawn arrow");
 });
+
+for (const scenario of ["automatic", "explicit quarry", "clear lane", "neutral bystander", "arrow-evading attacker"]) {
+  test(`bow focus keeps the requested kill distinct during ${scenario}`, async () => {
+    const fixture = combatFixture(["iron_sword", "shield", "bow", "arrow"], { targetDistance: 12 });
+    Object.assign(fixture.target, { name: "blaze", kind: "Hostile mobs", metadata: [] });
+    const front = Object.assign({}, fixture.target, { id: 8, position: new Vec3(8, 64, scenario === "clear lane" ? 2 : 0.4) });
+    if (scenario === "arrow-evading attacker") front.name = "enderman";
+    fixture.bot.entities[front.id] = front;
+    if (scenario === "neutral bystander") {
+      fixture.bot.entities[9] = Object.assign({}, front, {
+        id: 9, name: "cow", kind: "Passive mobs", position: new Vec3(6.5, 64, 0.15),
+      });
+    }
+    const controller = createCombatController(fixture.bot, navigationFixture());
+    fixture.bot.emit("entityHurt", fixture.bot.entity, front);
+    const aimedAt: number[] = [];
+    fixture.script.onShot = () => {
+      const aimed = Math.abs(Math.cos(fixture.bot.entity.yaw)) > 0.02 ? front : fixture.target;
+      aimedAt.push(aimed.id);
+      fixture.bot._client.emit("damage_event", { entityId: aimed.id, sourceCauseId: fixture.bot.entity.id + 1 });
+      if (aimed === fixture.target || aimedAt.filter(id => id === front.id).length === 2) {
+        fixture.bot.emit("entityDead", aimed);
+      }
+    };
+
+    const outcome = await controller.engage(fixture.target.id, new AbortController().signal, "pursue",
+      scenario === "explicit quarry" ? {} : { automaticDefense: true });
+
+    assert.deepEqual(aimedAt, scenario === "automatic" ? [front.id, front.id, fixture.target.id] : [fixture.target.id]);
+    assert.equal(outcome.kind, "died");
+    assert.equal(outcome.targetId, fixture.target.id);
+    assert.equal(outcome.attacks, aimedAt.length);
+  });
+}
+
+for (const terrain of ["level ground", "uneven ground", "a gap", "an elevated perch"]) {
+  test(`pursuing livestock across ${terrain} closes to melee instead of firing arrows`, async () => {
+    const fixture = combatFixture(["iron_sword", "shield", "bow", "arrow"], { targetDistance: 7 });
+    Object.assign(fixture.target, { name: "chicken", kind: "Passive mobs", type: "animal", width: 0.4, height: 0.7 });
+    Object.assign(fixture.bot.entity, { onGround: true, velocity: new Vec3(0, 0, 0), width: 0.6, height: 1.8 });
+    const world = openArena(new MemoryWorld());
+    if (terrain === "a gap") {
+      world.load({ x: 3, y: 63, z: -1 }, { stateId: 0 });
+      world.load({ x: 3, y: 63, z: 0 }, { stateId: 0 });
+    }
+    if (terrain === "uneven ground" || terrain === "an elevated perch") {
+      fixture.target.position.y = terrain === "uneven ground" ? 65 : 69;
+      world.load({ x: 7, y: fixture.target.position.y - 1, z: 0 }, { stateId: 1 });
+    }
+    let moves = 0;
+    const navigation = {
+      ...navigationFixture(), world,
+      navigate: async () => {
+        moves += 1;
+        fixture.bot.entity.position = fixture.target.position.offset(-2, 0, 0);
+        return { status: "completed", elapsedMs: 0 } as const;
+      },
+    };
+    fixture.script.onAttack = () => fixture.bot.emit("entityDead", fixture.target);
+    fixture.script.onShot = () => fixture.bot.emit("entityDead", fixture.target);
+
+    const outcome = await createCombatController(fixture.bot, navigation).engage(7, new AbortController().signal, "pursue");
+
+    assert.equal(outcome.kind, "died");
+    assert.ok(moves > 0, "pursuit moves into melee reach before the swing");
+    assert.deepEqual(outcome.weaponsUsed, ["iron_sword"]);
+    assert.equal(fixture.shotTicks.length, 0);
+  });
+}
+
+test("holding position against livestock can still use a bow", async () => {
+  const fixture = combatFixture(["iron_sword", "shield", "bow", "arrow"], { targetDistance: 7 });
+  Object.assign(fixture.target, { name: "chicken", kind: "Passive mobs", type: "animal", width: 0.4, height: 0.7 });
+  fixture.script.onShot = () => fixture.bot.emit("entityDead", fixture.target);
+  const outcome = await createCombatController(fixture.bot, navigationFixture()).engage(7, new AbortController().signal, "hold");
+  assert.equal(outcome.kind, "died");
+  assert.deepEqual(outcome.weaponsUsed, ["bow"]);
+  assert.equal(fixture.shotTicks.length, 1);
+});
+
+for (const mode of ["no melee weapon", "melee disabled"]) {
+  test(`pursuing livestock uses a bow when ${mode}`, async () => {
+    const items = mode === "no melee weapon" ? ["bow", "arrow"] : ["iron_sword", "bow", "arrow"];
+    const fixture = combatFixture(items, { targetDistance: 7 });
+    Object.assign(fixture.target, { name: "cow", kind: "Passive mobs", type: "animal" });
+    fixture.script.onShot = () => fixture.bot.emit("entityDead", fixture.target);
+    const controller = createCombatController(fixture.bot, navigationFixture());
+    if (mode === "melee disabled") await editPolicy(controller, { combat: { melee: false } });
+    const outcome = await controller.engage(7, new AbortController().signal, "pursue");
+    assert.equal(outcome.kind, "died");
+    assert.deepEqual(outcome.weaponsUsed, ["bow"]);
+    assert.equal(fixture.shotTicks.length, 1);
+  });
+}
 
 test("raises the shield when a bow target starts drawing, then resumes its own shot", async () => {
   const fixture = combatFixture(["bow", "arrow", "shield"], { targetDistance: 10 });

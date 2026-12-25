@@ -32,11 +32,6 @@ test("lava contact includes the shallow body overlap missed by the swimming flag
 });
 
 test("a burning body landing on the lip of its chosen bank walks onto the bank before releasing", async () => {
-  // lava-escapes, 2026-10-21: PocketBot climbed out of its one-cell pocket
-  // onto the east bank, which has water a step beyond, and landed at x 0.78,
-  // its body still 0.28 over the lava cell. Released there, it found no way
-  // to the water: from the lip the pocket lies under the straight way to it.
-  // From the bank's centre it does not, and the burn ends a step later.
   const flags = registry.entitiesByName.player!.metadataKeys!.indexOf("shared_flags");
   const controls: Record<string, boolean> = {};
   const bot = botFixture(

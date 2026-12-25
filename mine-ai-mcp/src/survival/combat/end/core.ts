@@ -46,7 +46,6 @@ export interface EndCombatResult {
 }
 export type EndMoveResult = { kind: "arrived" } | { kind: "changed" } | { kind: "failed"; reason: string };
 
-/** The End fight's shared body: phases, routes around the dragon, and the escape every attack falls back on. */
 export class EndCore {
   constructor(
     readonly bot: Bot,
@@ -76,12 +75,7 @@ export class EndCore {
     const response = decideEndResponse(this.policy().combat, this.danger, "evade");
     if (response.kind === "constrained") return this.result("stopped", response.reason);
     const bot = this.bot;
-    // A warning often interrupts a scaffold jump. Decide about enclosure at
-    // the observed landing, before admitting a route that can leave the tower.
     await this.settle(signal);
-    // The ordinary enclosure owns construction, eating and recovery. Only its
-    // hazard constraints differ here: intact dragon-resistant floor/walls and
-    // no release while the flying body still threatens this cell.
     let shelterFailure: string | null = null;
     if (this.canShelter()) {
       const origin = bot.entity.position.floored();
@@ -116,8 +110,6 @@ export class EndCore {
         error: hidden.error ?? null });
       if (hidden.kind === "recovered" && !this.danger) return this.result("evaded");
       shelterFailure = `[END_SHELTER_STOPPED] ${hidden.error ?? "Dragon danger returned before the shelter could be released."} Health ${bot.health}, hunger ${bot.food}. This action has stopped; inspect the shelter and recovery supplies before retrying.`;
-      // An intact hold with unavailable/exhausted healing is an actionable stop,
-      // not permission to reopen the walls and resume crystal attacks wounded.
       if (hidden.kind === "held") return this.result("stopped", shelterFailure);
     }
     const maximumMs = this.policy().combat.evade_timeout_ms;
@@ -150,8 +142,6 @@ export class EndCore {
                 feet.x === cell.x && feet.y === cell.y && feet.z === cell.z
                   ? current
                   : new Vec3(feet.x + 0.5, feet.y, feet.z + 0.5);
-              // A five-block dodge can still land inside the growing seven-
-              // block cloud. Vertical separation alone also leads into shafts.
               return geometry.clearAt(p) && (projectiles.length === 0 || Math.hypot(p.x - start.x, p.z - start.z) >= 9);
             },
           };
@@ -162,27 +152,17 @@ export class EndCore {
       const landingDragons = Object.values(bot.entities).filter(
         (entity) => entity.isValid && entity.name === "ender_dragon" && dragonPhase(bot, entity) === 3,
       );
-      const moved = await this.move(
-        goal,
-        signal,
-        // The conservative flying-body route is obsolete once landing ends.
-        // It must not finish carrying a now-safe bot away during its short
-        // opportunity to approach the settled head.
-        () => landingDragons.some((dragon) => isDragonPerched(dragonPhase(bot, dragon))) && !this.danger,
-        {
-          ...movements,
-          // Escape follows supported terrain or excavates an exit. Building a
-          // narrow aerial bridge during a dragon approach exposed the descending
-          // crystal attacker to repeated wing knockback and a fatal fall.
-          allowPlacing: false,
-          scaffold: null,
-          allowDigging: movements.allowDigging && !excavationInterrupted,
-        },
-        budget.remaining,
-      );
-      // A cloud hit interrupted excavation once per second in the native
-      // fight. Recovery kept restarting the same unfinished second block.
-      // Keep recovery, but use an existing passage for the rest of this escape.
+      const escapeMovements = {
+        ...movements,
+        allowPlacing: false,
+        scaffold: null,
+        allowDigging: movements.allowDigging && !excavationInterrupted,
+      };
+      const obsolete = () => landingDragons.some((dragon) => isDragonPerched(dragonPhase(bot, dragon))) && !this.danger;
+      let moved = await this.move(goal, signal, obsolete, escapeMovements, budget.remaining);
+      if (moved.kind === "failed" && this.danger && !budget.exhausted) {
+        moved = await this.move(goal, signal, obsolete, escapeMovements, budget.remaining, true);
+      }
       if (moved.kind === "changed" && bot.health < healthBefore) excavationInterrupted = true;
       if (moved.kind === "failed") return this.result("stopped",
         `[END_ESCAPE_BLOCKED] No clear escape route was reached from ${bot.entity.position}. ${moved.reason}. Inspect the current clouds and terrain, then choose another supported exit; this action has stopped.`);
@@ -194,15 +174,11 @@ export class EndCore {
   private canShelter(): boolean {
     const bot = this.bot;
     const policy = this.policy();
-    // Landing has its own low approach. Closing that opening obstructed the
-    // prepared head route in the native regression; keep separation for it.
     if (!bot.entity.onGround || !incomingDragonBodies(bot).some(body => !isDragonLanding(body.phase)) ||
       dragonExposure(bot, bot.entity.position) > 0 || incomingDragonFireballs(bot).length > 0 || perchedDragonContact(bot, bot.entity.position) ||
       !permitsHide(policy.combat, recoveryAvailable(bot, policy.food))) return false;
     const floor = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0));
     if (!fullProtectionBlock(floor) || !DRAGON_PROTECTION_BLOCKS.includes(floor!.name)) return false;
-    // A solid ordinary scaffold cannot be replaced by a resistant wall. Do
-    // not spend the retreat building a partial enclosure that cannot close.
     const origin = bot.entity.position.floored();
     if (protectionShell(origin, [origin]).some(cell => {
       const block = bot.blockAt(cell);
@@ -224,9 +200,6 @@ export class EndCore {
     await waitForPhysicsTicks(this.bot, 1, signal);
   }
 
-  /** A takeoff hit can arrive between the last swing and the next route.
-   * Navigation requires supported admission; settle the observed airborne
-   * body, using the existing recovery owner whenever its landing needs work. */
   async settle(signal: AbortSignal): Promise<void> {
     while (!this.supported) await this.tick(signal);
     if (this.footing.needed) await this.footing.recover(signal);
@@ -240,8 +213,6 @@ export class EndCore {
     );
   }
 
-  /** A long perch call owns the body while the ordinary hunger reflex waits.
-   * Keep regeneration available, but release eating immediately for danger. */
   async eatForRegeneration(signal: AbortSignal): Promise<string | null> {
     if (this.policy().combat.recover === "never") return null;
     if (this.bot.food >= REGENERATION_HUNGER || this.danger) return null;
@@ -270,8 +241,6 @@ export class EndCore {
     }
   }
 
-  /** Head approach and breath escape share observed body contact. Only a head
-   * approach rejects breath cells: escape can begin inside one and must leave. */
   movements(routeClouds: ReturnType<typeof readDragonBreathHazards> = []): MovementPolicy {
     return this.avoidingDragon(createMovements(this.bot, {
       allowParkour: false,
@@ -281,8 +250,6 @@ export class EndCore {
     }), routeClouds);
   }
 
-  /** Refuse every stance and jump inside the observed perched dragon's
-   * head, neck and wing boxes, and in `routeClouds`, on top of `base`. */
   avoidingDragon(base: MovementPolicy, routeClouds: ReturnType<typeof readDragonBreathHazards> = []): MovementPolicy {
     const contact = observeDragonEscape(this.bot);
     return {
@@ -294,9 +261,6 @@ export class EndCore {
         const feet = new Vec3(x + 0.5, y, z + 0.5);
         if (routeClouds.some((cloud) => cloudExposure(cloud, feet) > 0))
           return { kind: "prohibited", reason: "Observed dragon breath exposure" };
-        // Enforce actual contact volumes. A blanket low ceiling across twelve
-        // blocks excluded every reachable stance when the head sat a fraction
-        // too high above a breath cloud, including clear positions to its side.
         if (contact.contactAt(feet))
           return { kind: "prohibited", reason: "Perched dragon head, neck or wing contact" };
         return base.decideStep(x, y, z, world);
@@ -313,8 +277,6 @@ export class EndCore {
           }
         }
         if (!["step_up", "pillar", "jump", "sprint_jump", "parkour"].includes(kind)) return { kind: "allowed" };
-        // Reserve the jump envelope for transitions that actually jump. A
-        // standing/level tunnel walk below breath does not rise 1.3 blocks.
         const dx = to.x - from.x, dz = to.z - from.z;
         const lengthSquared = dx * dx + dz * dz;
         for (const cloud of routeClouds) {
@@ -331,15 +293,15 @@ export class EndCore {
     };
   }
 
-  /** Locally interrupt a route when defense or a phase change makes it obsolete. */
   async move(
     goal: Goal,
     signal: AbortSignal,
     obsolete: () => boolean = () => this.danger,
     movements: MovementPolicy = this.movements(),
     maximumMs?: number,
+    allowBreathEscape = false,
   ): Promise<EndMoveResult> {
-    return this.phase("approach", () => this.moveBody(goal, signal, obsolete, movements, maximumMs));
+    return this.phase("approach", () => this.moveBody(goal, signal, obsolete, movements, maximumMs, allowBreathEscape));
   }
 
   private async moveBody(
@@ -348,6 +310,7 @@ export class EndCore {
     obsolete: () => boolean,
     movements: MovementPolicy,
     maximumMs?: number,
+    allowBreathEscape = false,
   ): Promise<EndMoveResult> {
     await this.settle(signal);
     if (obsolete()) return { kind: "changed" };
@@ -363,6 +326,7 @@ export class EndCore {
         signal,
         stopSignal: stop.signal,
         stepField: null,
+        ...(allowBreathEscape ? { allowBreathEscape: true } : {}),
         ...(maximumMs !== undefined ? { timeoutMs: Math.max(1, maximumMs) } : {}),
       });
       signal.throwIfAborted();

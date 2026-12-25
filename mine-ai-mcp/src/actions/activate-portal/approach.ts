@@ -5,18 +5,12 @@ import { useItemAt } from "../../world/index.js";
 import type { Position3 } from "../../utils/index.js";
 import type { ActionContext } from "../action.js";
 
-/**
- * The engine the activation drives: the route to the frame and the item use on
- * it. Tests replace both with a fake that places the resulting blocks, so the
- * frame and socket decisions are proven without a server.
- */
 export interface ActivatePortalDependencies {
   readonly navigate: Navigate;
   readonly useItem: typeof useItemAt;
 }
 
-/** Three feet-to-block blocks leave room for eye height within vanilla's 4.5-block use reach. */
-const APPROACH_RANGE = 3;
+export const PORTAL_APPROACH_RANGE = 3;
 
 export async function approachPortalBlock(
   bot: Bot,
@@ -27,9 +21,9 @@ export async function approachPortalBlock(
 ): Promise<string | null> {
   context.signal?.throwIfAborted();
   const ready = () =>
-    bot.entity.position.floored().distanceTo(target) <= APPROACH_RANGE && permits(bot.entity.position);
+    bot.entity.position.floored().distanceTo(target) <= PORTAL_APPROACH_RANGE && permits(bot.entity.position);
   if (ready()) return null;
-  const near = nearGoal(target, APPROACH_RANGE);
+  const near = nearGoal(target, PORTAL_APPROACH_RANGE);
   const goal: Goal = {
     resolve(observation) {
       const resolved = near.resolve(observation);
@@ -37,8 +31,6 @@ export async function approachPortalBlock(
       return {
         ...resolved,
         isSatisfied: (node, world) => {
-          // Judge our current column at the actual body position: its cell
-          // centre can be outside while the player's edge still overlaps.
           const currentColumn =
             node.feet.x === Math.floor(observation.position.x) && node.feet.z === Math.floor(observation.position.z);
           const feet = currentColumn

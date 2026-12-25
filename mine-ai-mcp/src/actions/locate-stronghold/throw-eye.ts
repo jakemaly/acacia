@@ -4,11 +4,6 @@ import { StrongholdThrows } from "./throw-store.js";
 
 const point = (p: Position3): Position3 => ({ x: p.x, y: p.y, z: p.z });
 
-/**
- * One paid-for flight owns a passive observer until disappearance, disconnect,
- * or the acknowledgement deadline. Cancellation releases the body immediately;
- * it does not discard packets from an eye already in the air.
- */
 function observeThrownEye(bot: Bot, store: StrongholdThrows): { promise: Promise<void>; close(): void } {
   const origin = point(bot.entity.position);
   const id = store.begin(origin);
@@ -16,9 +11,6 @@ function observeThrownEye(bot: Bot, store: StrongholdThrows): { promise: Promise
   const promise = new Promise<void>((resolve, reject) => {
     let flight: { uuid: string; entityId: number; start: Position3; end: Position3 } | null = null;
     let settled = false;
-    // A vanilla eye lives 80 ticks (four seconds at 20 TPS). Ten seconds
-    // allows packet/server lag, then preserves an incomplete observation
-    // rather than retaining listeners indefinitely after a missing removal.
     const timer = setTimeout(() => finish("incomplete"), 10_000);
     const cleanup = () => {
       settled = true;
@@ -85,7 +77,6 @@ function observeThrownEye(bot: Bot, store: StrongholdThrows): { promise: Promise
   return { promise, close: () => close() };
 }
 
-/** Runtime-owned so a cancelled request can finish recording before SQLite closes. */
 export class StrongholdEyeFlights implements Disposable {
   private flight: ReturnType<typeof observeThrownEye> | null = null;
   constructor(private readonly bot: Bot) {}
@@ -103,8 +94,6 @@ export class StrongholdEyeFlights implements Disposable {
   start(store: StrongholdThrows): void {
     if (this.flight) throw new Error("An Eye of Ender flight is still being observed.");
     this.flight = observeThrownEye(this.bot, store);
-    // A cancelled caller may not return; retain the rejection for wait(),
-    // while preventing an unhandled rejection during that idle interval.
     void this.flight.promise.catch(() => {});
   }
 
@@ -114,7 +103,6 @@ export class StrongholdEyeFlights implements Disposable {
   }
 }
 
-/** Stop awaiting a passive flight when the foreground attempt is cancelled. */
 export async function awaitFlight(flight: Promise<void>, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   let onAbort = () => {};

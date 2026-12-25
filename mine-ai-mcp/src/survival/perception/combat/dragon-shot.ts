@@ -2,7 +2,6 @@ import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { dragonPhase, entityHealth } from "../../../world/end-fight.js";
 
-/** One released arrow and its observation survive a foreground interruption. */
 export class DragonShotObservation implements Disposable {
   readonly target: Bot["entity"] | undefined;
   readonly dimension: string;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import type { Bot } from "mineflayer";
+import { botFixture } from "../../test-support/bot.js";
 import { craftingBot, craftingRegistry } from "../../test-support/crafting.js";
 import { planCraftingFromInventory } from "../../utils/craft-plan.js";
 import { executeCraftPlan } from "./crafting.js";
@@ -36,14 +37,10 @@ for (const carried of capacityControls) {
   });
 }
 
-// flat/craft/recipe-remainders: a honey block from four honey bottles hands
-// back four glass bottles. With 35 stacks of cobblestone and the bottles
-// filling all 36 slots, Minecraft's own recipe delta needs two free slots
-// after the bottles are spent and only one exists, so the craft is refused
-// before any click rather than letting the inventory toss a remainder.
 const nativeRecipes = (createRequire(import.meta.url)("prismarine-recipe") as (registry: unknown) => {
   Recipe: { find(itemType: number, metadata: null): ReturnType<Bot["recipesAll"]> };
 })(craftingRegistry).Recipe;
+
 for (const [cobblestone, refused] of [[35 * 64, true], [34 * 64, false]] as const) {
   test(`container remainders count toward room: honey block with ${cobblestone} cobblestone is ${refused ? "refused" : "crafted"}`, async () => {
     const { bot, craftCalls, counts } = craftingBot({ cobblestone, honey_bottle: 4 });
@@ -60,3 +57,28 @@ for (const [cobblestone, refused] of [[35 * 64, true], [34 * 64, false]] as cons
     }
   });
 }
+
+test("a starter loadout reports the shortage in carried oak when budgeting a separate table to place", () => {
+  const table = { ...craftingRegistry.itemsByName.crafting_table!, count: 1 };
+  const targets = [
+    table,
+    { ...craftingRegistry.itemsByName.oak_planks!, count: 32 },
+    table,
+    { ...craftingRegistry.itemsByName.stick!, count: 8 },
+    { ...craftingRegistry.itemsByName.wooden_pickaxe!, count: 1 },
+  ];
+  for (const count of [12, 13]) {
+    const bot = botFixture({ items: [{ name: "oak_log", count }] }, { recipesAll: nativeRecipes.find });
+    const preparation = planCraftingFromInventory(bot, targets);
+    assert.equal(preparation.kind, count === 12 ? "missing_materials" : "ready");
+    assert.deepEqual(preparation.plan.missingMaterials, count === 12 ? [{ item: "oak_log", count: 1 }] : []);
+    assert.deepEqual(preparation.plan.requiredMaterials, [{ item: "oak_log", count: 13 }]);
+  }
+});
+
+test("equally short wood variants use recipe order when none are carried", () => {
+  const bot = botFixture({}, { recipesAll: nativeRecipes.find });
+  const preparation = planCraftingFromInventory(bot, [{ ...craftingRegistry.itemsByName.crafting_table!, count: 1 }]);
+  assert.equal(preparation.kind, "missing_materials");
+  assert.deepEqual(preparation.plan.missingMaterials, [{ item: "pale_oak_log", count: 1 }]);
+});

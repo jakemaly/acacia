@@ -1,7 +1,5 @@
 import type { IncidentCaptureResult, IncidentReference, IncidentTrigger } from "../bot-data/incident-log.js";
 
-// Twenty seconds covers the 12.6-second fatal run-12 leg. The byte budget
-// bounds serialized history during entity/block bursts, not JavaScript heap.
 export const INCIDENT_HISTORY_MS = 20_000;
 export const INCIDENT_HISTORY_BYTES = 8 * 1024 * 1024;
 
@@ -31,7 +29,6 @@ interface PendingCapture {
   readonly settle: (result: IncidentCaptureResult) => void;
 }
 
-/** Bounded immutable history and one writer. It observes; it never controls the bot. */
 export class IncidentRecorder {
   #entries: Entry[] = [];
   #bytes = 0;
@@ -58,9 +55,6 @@ export class IncidentRecorder {
 
   record(kind: string, facts: object, atMs = Date.now()): void {
     const started = performance.now();
-    // Fine-grained events correlate with physics and decision snapshots by
-    // timestamp. Repeating the full policy/ownership state on every route or
-    // execution event consumed most of the byte window during combat.
     const context = ["execution", "navigation", "packet", "server_position_applied", "nearby_block_change", "survival_receipt", "combat_decision"].includes(kind)
       ? {}
       : this.context();
@@ -133,9 +127,6 @@ export class IncidentRecorder {
       precedingRequestId,
       contents: [header, ...(this.#plan ? [this.#plan] : []), ...this.#entries.map((entry) => entry.bytes)],
     };
-    // A slow filesystem cannot queue an unbounded number of 8-MiB snapshots.
-    // Keep the latest pending snapshot; every trigger remains in its history.
-    // At most one writing and one pending capture retain older buffer entries.
     const completion = new Promise<IncidentCaptureResult>((settle) => {
       this.#pending = { atMs, capture, settle };
     });
@@ -176,13 +167,6 @@ export class IncidentRecorder {
     }
   }
 
-  /**
-   * Recurring damage checkpoints compare capture times across the existing
-   * history window; slow persistence does not extend the interval. Every hit
-   * stays in the ring, but does not get an independent artifact. Byte pressure
-   * can shorten that history; this cadence does not promise lossless coverage.
-   * Terminal and operator captures always bypass it, as do failed writes.
-   */
   #damageCheckpointRecent(trigger: IncidentTrigger, atMs: number): boolean {
     return (
       trigger === "non_entity_damage" &&

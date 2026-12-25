@@ -3,13 +3,6 @@ import test from "node:test";
 import { craftingBot } from "../../test-support/crafting.js";
 import { formatViewCraftingRequirementsResult, viewCraftingRequirements } from "./index.js";
 
-/**
- * Every requirements answer over the same planner, varying only what is carried
- * and what is asked for. Missing materials and an item with no recipe are
- * information, not failures; only an item Minecraft does not have is a failure.
- * Which materials a plan requires and reserves is the planner's contract, proven
- * in utils/craft-plan.test.ts; these rows prove only what the action decides.
- */
 const rows = [
   {
     name: "a shared plan the carried materials already satisfy",

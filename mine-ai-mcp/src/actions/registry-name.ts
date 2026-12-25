@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Parse one exact Minecraft registry name at an MCP boundary. */
 export const registryNameSchema = z
   .string()
   .trim()

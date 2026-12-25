@@ -10,14 +10,13 @@ import type { Facts } from "../../utils/facts.js";
 
 interface RegisteredReflex {
   readonly name: ReflexName;
-  tick(): void;
+  tick(waitingOnly?: boolean): void;
   stop(reason: BodyAbort): void;
   close(): Promise<void>;
   settled(): Promise<void>;
   snapshot(): ReflexSnapshot;
 }
 
-/** One ranked loop and one settlement path for all six survival responses. */
 export class ReflexDriver implements AsyncDisposable {
   readonly answered = new Answered();
   readonly budgets = new Budgets();
@@ -27,12 +26,14 @@ export class ReflexDriver implements AsyncDisposable {
   #listening = false;
   #world = 0;
   #dimension: string;
+  readonly #unsubscribeResume: () => void;
 
   constructor(
     readonly bot: Bot,
     readonly runner: BodyOwner,
   ) {
     this.#dimension = bot.game?.dimension;
+    this.#unsubscribeResume = runner.onBeforeForegroundResume(() => this.#poll(true));
     bot.on("death", this.#death);
     bot.on("game", this.#game);
   }
@@ -48,10 +49,12 @@ export class ReflexDriver implements AsyncDisposable {
     for (const observer of this.#observers) observer(transition);
   }
 
-  readonly #tick = (): void => {
+  readonly #tick = (): void => this.#poll(false);
+
+  #poll(waitingOnly: boolean): void {
     if (this.#closed || this.bot.health <= 0 || !this.runner.ownership().connected) return;
-    for (const name of REFLEX_PRIORITY) this.#definitions.get(name)?.tick();
-  };
+    for (const name of REFLEX_PRIORITY) this.#definitions.get(name)?.tick(waitingOnly);
+  }
 
   readonly #death = (): void => {
     this.#reset(new BodyAbort({ kind: "death" }, "The bot died."));
@@ -71,7 +74,6 @@ export class ReflexDriver implements AsyncDisposable {
     for (const definition of this.#definitions.values()) definition.stop(cause);
   }
 
-  /** Policy settlement waits for this response's effects, without unregistering its sensor. */
   async cancel(name: ReflexName, cause: BodyAbort): Promise<void> {
     const definition = this.#definitions.get(name);
     definition?.stop(cause);
@@ -92,6 +94,7 @@ export class ReflexDriver implements AsyncDisposable {
     let observedAt: number | null = null;
     let observedWorld = -1;
     let ticks = 0;
+    let waiting = false;
     const changeDecision = (next: Facts, inputs: () => Facts = () => danger) => {
       if (isDeepStrictEqual(next, decision)) return;
       decision = next;
@@ -122,9 +125,11 @@ export class ReflexDriver implements AsyncDisposable {
         lifetime.abort(new BodyAbort({ kind: "cancelled", by: "runtime" }, `${definition.name} closed.`));
         await pending;
       },
-      tick: () => {
+      tick: (waitingOnly = false) => {
         if (lifetime.signal.aborted) return;
-        if (++ticks % (definition.intervalTicks ?? 1) !== 0) return;
+        if (waitingOnly ? !waiting || observedWorld !== this.#world : ++ticks % (definition.intervalTicks ?? 1) !== 0)
+          return;
+        waiting = false;
         const sensed = definition.sense();
         observedAt = Date.now();
         observedWorld = this.#world;
@@ -199,6 +204,7 @@ export class ReflexDriver implements AsyncDisposable {
           definition.releaseAfterAdmission,
         );
         if (claim.kind !== "claimed") {
+          waiting = claim.kind === "busy";
           active = null;
           return;
         }
@@ -214,9 +220,6 @@ export class ReflexDriver implements AsyncDisposable {
           .then((outcome) => {
             const cancelled = signal?.aborted || lifetime.signal.aborted || world !== this.#world;
             const failure = cancelled ? null : definition.failure(outcome);
-            // Movement or construction can change the attempted arrangement.
-            // Remember the settled scope, including its identity, so an evade
-            // cannot buy another full attempt just by moving before it fails.
             if (failure) this.answered.remember(definition.facts(chosen.response), failure);
             this.#publish({
               kind: "outcome",
@@ -230,7 +233,6 @@ export class ReflexDriver implements AsyncDisposable {
             });
           })
           .catch((cause: unknown) => {
-            // An exception is evidence of an execution failure, never proof that geometry is impossible.
             const cancelled = signal?.aborted || lifetime.signal.aborted || world !== this.#world;
             if (!cancelled)
               this.answered.remember(definition.facts(chosen.response), {
@@ -255,7 +257,6 @@ export class ReflexDriver implements AsyncDisposable {
     };
     this.#definitions.set(definition.name, registration);
     if (!this.#listening) {
-      // Register after shared packet/physics observers, so decisions use this tick's attribution.
       this.#listening = true;
       this.bot.on("physicsTick", this.#tick);
     }
@@ -277,6 +278,7 @@ export class ReflexDriver implements AsyncDisposable {
   async [Symbol.asyncDispose](): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#unsubscribeResume();
     this.bot.off("physicsTick", this.#tick);
     this.bot.off("death", this.#death);
     this.bot.off("game", this.#game);

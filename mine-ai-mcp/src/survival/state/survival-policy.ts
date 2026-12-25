@@ -15,15 +15,6 @@ import {
   type SurvivalPolicy,
 } from "../policy/contract.js";
 
-/**
- * One connection's survival policy: the defaults plus one override per field,
- * each carrying its own lifetime and the model's reason for it.
- *
- * Overrides are per field so a tactical edit never disturbs a standing one:
- * hiding switched off for one encounter leaves a session-long raw-food
- * setting exactly where it was, and expires on its own when the encounter
- * ends. Physical owners subscribe to reconcile; this class never drives controls.
- */
 export class SurvivalPolicyState {
   readonly #connection = randomUUID();
   #revision = 0;
@@ -52,29 +43,20 @@ export class SurvivalPolicyState {
     if (!this.#arrowHunts.size) return this.#effective;
     return { ...this.#effective, combat: { ...this.#effective.combat, bow: false } };
   }
-  /** The combat group, which is what every combat consumer reads. */
   get combat(): Readonly<CombatPolicy> {
     return this.effective.combat;
   }
   get food(): Readonly<FoodPolicy> {
     return this.effective.food;
   }
-  /**
-   * Species that admitted hunts are deliberately pursuing. Automatic contact
-   * defence fights these instead of withdrawing from them: a hunt that walks
-   * toward a skeleton and a reflex that runs from the same skeleton would
-   * otherwise take turns owning the body until the request timed out.
-   */
   get quarry(): readonly string[] {
     return [...new Set(this.#quarries.values())];
   }
-  /** Declare a hunted species for as long as the hunt request lives. */
   declareQuarry(lifetime: AbortSignal, species: string): void {
     if (lifetime.aborted || this.#quarries.has(lifetime)) return;
     this.#quarries.set(lifetime, species);
     lifetime.addEventListener("abort", () => this.#quarries.delete(lifetime), { once: true });
   }
-  /** Hold one species' automatic response only while the owning request verifies its refuge. */
   holdHostileReflex(lifetime: AbortSignal, species: string, active: () => boolean): void {
     if (lifetime.aborted || this.#hostileReflexHolds.has(lifetime)) return;
     this.#hostileReflexHolds.set(lifetime, { species, active });
@@ -90,12 +72,10 @@ export class SurvivalPolicyState {
       try {
         if (hold.active()) return true;
       } catch {
-        // A failed refuge observation releases the automatic response.
       }
     }
     return false;
   }
-  /** An admitted arrow hunt must not spend its requested drop, even during defensive interruptions. */
   reserveArrows(lifetime: AbortSignal): void {
     if (lifetime.aborted || this.#arrowHunts.has(lifetime)) return;
     this.#arrowHunts.add(lifetime);
@@ -150,7 +130,6 @@ export class SurvivalPolicyState {
     this.#overrides.clear();
     await this.#commit(reason);
   }
-  /** Expire overrides whose condition now holds or whose time has run out. */
   async refresh(): Promise<void> {
     if (this.settling) return;
     const now = this.now();
@@ -226,7 +205,6 @@ export class SurvivalPolicyState {
           .filter((item) => item.name === condition.item)
           .reduce((sum, item) => sum + item.count, 0) >= condition.count;
   }
-  /** Defaults with every live override written over them; the clone is not frozen. */
   #compose(): SurvivalPolicy {
     const policy = structuredClone(DEFAULT_SURVIVAL_POLICY) as SurvivalPolicy;
     for (const override of this.#overrides.values()) {
@@ -246,7 +224,6 @@ export class SurvivalPolicyState {
     this.#revision++;
     this.#lastChange = reason;
     this.#constraint = null;
-    // Defer listeners until the admission barrier is visible, including to physics observers.
     const pending = Promise.resolve().then(async () => {
       const results = await Promise.allSettled([...this.#listeners].map(async (listener) => listener(this.snapshot())));
       const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));

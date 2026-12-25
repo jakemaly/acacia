@@ -24,7 +24,6 @@ function world() {
     position: { x: 0.5, y: 64, z: -3.5 },
     blocks: (p) => blocks.get(key(p)) ?? { name: "air", position: p, stateId: 0, shapes: [], boundingBox: "empty", getProperties: () => ({}) },
   });
-  // A used-up stack leaves the inventory, as Mineflayer's window reports it.
   bot.inventory.items = () => items.filter((item) => item.count > 0) as never;
   const uses: Vec3[] = [];
   const frame = endFrameAt(new Vec3(0, 64, 0));
@@ -134,7 +133,6 @@ test("cancel after an insertion, recreate execution, and fill only the remaining
   const { bot, end, frame, dependencies, items, uses } = world();
   end(4);
   items[0]!.count = 8;
-  // The centre of this feet cell is safe, but the actual body overlaps the opening.
   bot.entity.position = frame.center.offset(2.1, 0, 0.5);
   const stop = new AbortController();
   const use = dependencies.useItem;
@@ -172,10 +170,6 @@ test("cancel after an insertion, recreate execution, and fill only the remaining
   assert.equal(uses.length, 8);
 });
 
-/**
- * A `used` acknowledgement says the server accepted the click, not that a
- * portal exists. Each row leaves the world without portal blocks.
- */
 const unlitFrames = [
   {
     name: "an End frame one eye short, the twelfth insertion only acknowledged",

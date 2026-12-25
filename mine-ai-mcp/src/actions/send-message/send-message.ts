@@ -21,7 +21,6 @@ type MessageDelivery =
 
 type ChatListener = BotEvents["chat"];
 
-/** Send one message after arming observation so a synchronous echo cannot be missed. */
 export async function sendMessage(
   bot: Bot,
   request: SendMessageRequest,
@@ -82,8 +81,6 @@ function observePublicMessage(bot: Bot, message: string, context: ActionContext)
       return;
     }
 
-    // Mineflayer chat() has no acknowledgement. Without this observation
-    // window, a muted or suppressing server could hold the foreground lock forever.
     timer = setTimeout(() => finish({ kind: "not_observed" }), MESSAGE_ECHO_TIMEOUT_MS);
     try {
       bot.chat(message);

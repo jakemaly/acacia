@@ -14,7 +14,6 @@ test("defaults to persistent personal bot data, and to no unrestricted JavaScrip
     scope: "bot",
   });
   assert.equal(options.debugExecuteJavaScript, false);
-  // Debug execution is reachable only through its own explicit flag.
   assert.equal(parseHostOptions(["--debug-execute-javascript"]).debugExecuteJavaScript, true);
 });
 

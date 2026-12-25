@@ -85,10 +85,6 @@ test("unconfirmed placement cannot start crafting and recovers an observed place
   assert.deepEqual(f.calls, ["collect"]);
 });
 
-/**
- * A placed workstation that is not observed gone is never reported recovered,
- * and a recovery problem never overwrites the operation's own error.
- */
 const unrecoveredRows = [
   {
     name: "collect refuses while the batch succeeded",
@@ -105,7 +101,6 @@ const unrecoveredRows = [
     error: [/WORKSTATION_NOT_RECOVERED.*inventory full/, /craft failed/],
   },
   {
-    // A matching item may be picked up from the ground; the block is still there.
     name: "collect claims success but the block remains",
     collectFails: false,
     operationFailed: false,

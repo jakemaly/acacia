@@ -1,7 +1,6 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { observedEyeHeight } from "../../../world/block-visibility.js";
-/** Vanilla's distance-dependent eye cone, with margin for look quantisation. */
 export function endermanGazeRisk(bot: Bot, feet: Vec3, yaw: number, pitch: number, selectedId?: number): boolean {
   if (bot.game.dimension !== "the_end" || bot.inventory.slots[5]?.name === "carved_pumpkin") return false;
   const origin = feet.offset(0, observedEyeHeight(bot.entity), 0);

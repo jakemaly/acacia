@@ -1,16 +1,3 @@
-/**
- * The planning overlay: edits a candidate route has predicted, layered over
- * the observed world. A hypothesis, never a fact — the live `WorldView` stays
- * authoritative, and the overlay exists only so search can reason about the
- * cells after the breaks and placements its route has already assumed.
- *
- * Overlays are immutable and share structure: `apply` returns a new overlay
- * that reuses the untouched parts of the old one, so the many overlays a
- * search creates cost little. Entries live in a treap keyed by block, which
- * gives every set of edits one canonical shape and therefore one content
- * hash, so the same edits always yield the same `identity` whichever order
- * they were made in.
- */
 import type { PredictedWorldEffect } from "./movement.js";
 import {
   blockKey,
@@ -79,10 +66,8 @@ const SOLID_TRAITS = Object.freeze({
   safeToBreak: true,
 } as const);
 
-/** What a predicted break leaves behind: air. */
 const BROKEN: BlockObservation = loadedObservation(0, [], EMPTY_TRAITS);
 const FULL_BLOCK = Object.freeze([Object.freeze({ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 })]);
-/** What a predicted placement puts down, one shared observation per placed state. */
 const placed = new Map<number, BlockObservation>();
 
 function placedObservation(stateId: number): BlockObservation {
@@ -100,7 +85,6 @@ function mix(hash: number, value: number): number {
   return Math.imul(hash, 0x01000193) >>> 0;
 }
 
-/** Hash a packed cell key: its low and high halves fed through the same FNV-style mix. */
 function priority(key: number): number {
   return mix(mix(0x811c9dc5, key >>> 0), Math.floor(key / 4294967296));
 }
@@ -123,7 +107,6 @@ function contentHash(seed: number, entryHashValue: number, left: number, right: 
   return mix(mix(mix(seed, entryHashValue), left), right);
 }
 
-/** Creates structurally shared immutable edit trees with deterministic content identities. */
 export class OverlayInterner {
   #node(entry: OverlayEntry, left: OverlayNode | null, right: OverlayNode | null): OverlayNode {
     const leftA = left?.hashA ?? 0;
@@ -159,10 +142,8 @@ export class OverlayInterner {
   }
 }
 
-/** The identity of an overlay with no predicted edits: the world as observed. */
 export const EMPTY_OVERLAY_IDENTITY = "overlay:0";
 
-/** Every entry of a treap in key order, and the cell of each. */
 function collectEntries(node: OverlayNode | null, byKey: Map<number, OverlayEntry>, cells: BlockPosition[]): void {
   if (!node) return;
   collectEntries(node.left, byKey, cells);
@@ -181,11 +162,6 @@ const NO_ENTRIES: FlattenedEntries = Object.freeze({
   cells: Object.freeze([]),
 });
 
-/**
- * The opened form of a door or gate's observation, made once per state: the
- * world's observations are shared per state, and every expansion under an
- * overlay that opens a door reads the opened cell again.
- */
 const OPENED = new WeakMap<LoadedBlock, LoadedBlock>();
 function openedObservation(original: LoadedBlock, stateId: number): LoadedBlock {
   const known = OPENED.get(original);
@@ -196,7 +172,6 @@ function openedObservation(original: LoadedBlock, stateId: number): LoadedBlock 
 }
 
 export class PlanningOverlay {
-  /** Read this route's predicted edits through the same interface as the observed world. */
   view(world: WorldView): WorldView {
     return {
       blockAt: (x, y, z) => this.blockAt(world, x, y, z),
@@ -215,7 +190,6 @@ export class PlanningOverlay {
     readonly root: OverlayNode | null = null,
   ) {}
 
-  /** The content identity, spelled out on first read: a chain of applies names only its last overlay. */
   get identity(): string {
     return (this.#identity ??= this.root
       ? `overlay:${this.root.size}:${this.root.hashA.toString(36)}:${this.root.hashB.toString(36)}`
@@ -239,7 +213,6 @@ export class PlanningOverlay {
   }
 
   blockAt(world: WorldView, x: number, y: number, z: number): BlockObservation {
-    // Most overlays are empty, and most lookups through a non-empty one miss.
     if (!this.root) return world.blockAt(x, y, z);
     const entry = this.#flattened().byKey.get(packKey(x, y, z));
     if (!entry) return world.blockAt(x, y, z);
@@ -251,17 +224,10 @@ export class PlanningOverlay {
     return placedObservation(entry.stateId);
   }
 
-  /** The cells this overlay edits, for a reader that settles them all before asking cell by cell. */
   get editedCells(): readonly BlockPosition[] {
     return this.#flattened().cells;
   }
 
-  /**
-   * The treap gives every set of edits one shape and one identity; reading it
-   * is a walk. An overlay that is read at all is read for every cell of every
-   * expansion that carries it, so its entries are flattened the first time,
-   * and the walk is paid once.
-   */
   #flattened(): FlattenedEntries {
     if (!this.#entries) {
       if (!this.root) return (this.#entries = NO_ENTRIES);

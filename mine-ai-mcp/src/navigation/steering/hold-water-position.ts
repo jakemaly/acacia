@@ -9,7 +9,6 @@ interface WaterPositionBot {
   setControlState(control: HorizontalSteeringControl | "jump", active: boolean): void;
 }
 
-/** Hold a stationary interaction against a current without changing its aim. */
 export function holdWaterPosition(
   bot: WaterPositionBot,
   signal: AbortSignal | undefined,
@@ -26,7 +25,6 @@ export function holdWaterPosition(
     );
     for (const control of controls)
       setControl(control, !signal?.aborted && bot.entity.isInWater === true && correction[control]);
-    // Supported mining must stay on its floor: jumping multiplies dig time again.
     if (bot.entity.isInWater) setControl("jump", !signal?.aborted && !bot.entity.onGround &&
       holdSwimDepth(bot.entity.position.y, bot.entity.velocity?.y ?? 0, standing.y));
   };

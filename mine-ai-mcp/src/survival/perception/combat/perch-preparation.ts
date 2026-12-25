@@ -2,7 +2,6 @@ import type { Bot } from "mineflayer";
 import type { Vec3 } from "vec3";
 import type { PerchObservation } from "./perch.js";
 
-/** The combat controller retains one site across calls, never a claim that terrain is still safe. */
 export class PerchPreparation {
   private site: { dimension: string; dragon: Bot["entity"]; target: Vec3; reached: Vec3 | null } | null = null;
 

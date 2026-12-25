@@ -220,11 +220,6 @@ test("an observed regeneration effect permits foodless recovery only while the e
   assert.equal(permitsHide(DEFAULT_COMBAT_POLICY, recoveryAvailable(bot, DEFAULT_FOOD_POLICY)), false);
 });
 
-/**
- * The reason overrides are per field: a raw-food setting made for the whole
- * session used to vanish the moment the model switched hiding off for one
- * encounter, because the one override slot was replaced whole.
- */
 test("a standing override survives a tactical edit to another field, and clear removes one path", async () => {
   const { policy, set } = fixture();
   await set({ food: { raw: { allow: "always" } } }, { kind: "session" }, "no furnace on this trip");

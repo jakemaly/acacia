@@ -81,10 +81,6 @@ const ROUTINE_MATERIALS = new Set([
   "deepslate_diamond_ore",
 ]);
 
-/**
- * Records loaded chunks, useful material sets, and counted biome samples.
- * Work is queued so packet delivery never performs a scan.
- */
 export function attachSessionFrontier(bot: Bot, data: SqlBotData): SessionFrontier {
   let closed = false;
   let processingPromise: Promise<void> | undefined;
@@ -115,16 +111,11 @@ export function attachSessionFrontier(bot: Bot, data: SqlBotData): SessionFronti
       try {
         if (execution.runSync(`scan_and_record:${key}`, () => scanAndRecord(bot, data, chunk))) {
           observedChunks += 1;
-          // The transaction has committed. Consumers can therefore treat this
-          // notification as persisted evidence from this bot, rather than a
-          // chunk-load packet or a write made by another process.
           const recorded = { dimension: chunk.dimension, chunkX: chunk.chunkX, chunkZ: chunk.chunkZ };
           for (const listener of recordedListeners) {
             try {
               listener(recorded);
             } catch {
-              // A consumer cannot turn an already committed chunk into a scan
-              // failure or prevent the remaining consumers from seeing it.
             }
           }
         }
@@ -156,8 +147,6 @@ export function attachSessionFrontier(bot: Bot, data: SqlBotData): SessionFronti
   };
   bot.on("chunkColumnLoad", loaded);
 
-  // The bot is already spawned when the session is built, so its spawn ring may
-  // have arrived before this listener existed.
   for (const { chunkX, chunkZ, column } of bot.world.getColumns()) {
     remember({ dimension: bot.game.dimension, chunkX, chunkZ }, column as unknown as LoadedColumn);
   }
@@ -245,7 +234,6 @@ function scanAndRecord(bot: Bot, data: SqlBotData, chunk: PendingChunk): boolean
   }, { name: "scanAndRecord" });
 }
 
-/** Recheck only the new chunk and the four chunks whose frontier state it can change. */
 function updateFrontierFlags(database: DatabaseSync, chunk: FrontierChunk): void {
   database
     .prepare(
@@ -267,8 +255,6 @@ function updateFrontierFlags(database: DatabaseSync, chunk: FrontierChunk): void
       WHERE chunk_key IN (?, ?, ?, ?, ?)
     `,
     )
-    // Seek the five primary keys. A correlated WHERE EXISTS scans every
-    // historical chunk, making each newly streamed column cost more forever.
     .run(
       chunkKey(chunk),
       chunkKey({ ...chunk, chunkZ: chunk.chunkZ - 1 }),

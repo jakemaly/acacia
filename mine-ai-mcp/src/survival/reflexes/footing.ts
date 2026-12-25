@@ -4,7 +4,6 @@ import type { ReflexDriver } from "../control/driver.js";
 import type { FootingRecovery } from "../responses/footing.js";
 import { decideFootingResponse } from "../policy/environment.js";
 
-/** Combat uses the same impulse history internally; other owners yield to its landing. */
 export function attachFootingReflex(
   driver: ReflexDriver,
   combat: Pick<CombatController, "activeEngagement">,

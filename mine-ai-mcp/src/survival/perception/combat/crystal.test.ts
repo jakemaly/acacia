@@ -21,8 +21,6 @@ function fixture(t: TestContext) {
   bot._client = new EventEmitter() as Bot["_client"];
   bot.time = { age: 100 } as Bot["time"];
   bot.waitForTicks = async () => {};
-  // The simulated server advances independently of the executor's waits.
-  // Individual tests arrange packets on this clock, including while suspended.
   const physics = setInterval(async () => {
     await bot.waitForTicks(1);
     bot.emit("physicsTick");
@@ -69,7 +67,6 @@ test("crystal removal does not end observation before a delayed explosion receip
       f.target.isValid = false;
       delete f.bot.entities[42];
     }
-    // Far beyond the old ten client-tick window, but the server has not advanced.
     if (ticks === 35) f.explode();
   };
   const result = await f.end.crystal(42, new AbortController().signal, observation);
@@ -225,7 +222,6 @@ test("crystal bow search accepts distant clear shots without preferring a blocke
   world.load({ x: -15, y: 65, z: 0 }, { stateId: 0 });
   f.bot.world.getColumns = () => [{ chunkX: -1, chunkZ: 0, column: {} as never }];
   let blocked = true;
-  // A low obstruction beside the near stance leaves the far high arc clear.
   f.bot.world.raycast = from => blocked && from.x >= 0 && from.y < 70
     ? ({ name: "obsidian" } as never) : null;
   let checked = false;
@@ -279,20 +275,12 @@ test("explicit melee reports staircase supplies instead of falling back to a car
   assert.equal(moves, 0, "resource preflight must run before starting the climb");
 });
 
-/**
- * First-entry fight of 20 October, crystal #34: the request resumed after a
- * footing recovery, and the client then sent nothing for the remaining 25
- * minutes; the server timed it out. A crystal that left observation made
- * every approach pass return "changed" before any real wait, so the climb
- * re-entered itself without ever yielding the event loop.
- */
 test("a crystal that leaves observation mid-climb ends the request instead of spinning", async (t) => {
   const f = fixture(t);
   f.target.position.set(30.5, 80, 0.5);
   const geometry = botFixture({ groundY: 63, blocks: { "30,79,0": "bedrock", "32,76,0": "obsidian" } });
   f.bot.blockAt = position => geometry.blockAt(position.floored());
   f.bot.inventory.items = () => [{ name: "end_stone", count: 64 }] as ReturnType<Bot["inventory"]["items"]>;
-  // Valid for the request's own checks, then gone; a spin reads it forever.
   let reads = 0;
   Object.defineProperty(f.target, "isValid", {
     get: () => {

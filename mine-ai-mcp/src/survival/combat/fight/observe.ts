@@ -11,7 +11,6 @@ import type { FightMovement } from "./movement.js";
 import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 
-/** Packet and movement evidence stays active until this fight finishes releasing the body. */
 export function observeFight(
   scene: FightScene,
   weapons: FightWeapons,

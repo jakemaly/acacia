@@ -20,7 +20,6 @@ export const sqlActionSourceSchema = z.strictObject({
 export type SqlActionSource = z.output<typeof sqlActionSourceSchema>;
 export type SqlActionResult = ActionResult & { readonly source: SqlActionSource };
 
-/** Build the standard settled result for an action backed by registered SQL reads. */
 export function sqlActionResultSchema<const Evidence extends z.ZodRawShape>(evidence: Evidence) {
   return actionResultSchema({ ...evidence, source: sqlActionSourceSchema });
 }
@@ -41,7 +40,6 @@ type SqlActionDefinition<Name extends string, Request, Result extends SqlActionR
   readonly queries: readonly SqlQueryCatalogEntry[];
 };
 
-/** Define a query-backed action, adding standard source evidence and presentation once. */
 export function defineSqlAction<const Name extends string, Request, Result extends SqlActionResult>(
   definition: SqlActionDefinition<Name, Request, Result> & { execute: OneShotAction<Name, Request, Result>["execute"] },
 ): OneShotAction<Name, Request, Result> & { readonly queries: readonly SqlQueryCatalogEntry[] };

@@ -4,7 +4,6 @@ import { nearGoal, type Navigate } from "../../navigation/index.js";
 import { waitForSignal } from "../../utils/index.js";
 import { findLoadedBlockPositions } from "../../world/loaded-block-scan.js";
 
-// Stand beside the solid spawner, leaving room for navigation to choose safe footing.
 const CAMP_RANGE = 3;
 
 export function closestLoadedSpawner(bot: Bot): Vec3 | null {
@@ -20,7 +19,6 @@ export type CampFailure = {
   readonly reason: string;
 };
 
-/** One request's remembered source. Navigation owns all physical movement. */
 export class SpawnerCamp {
   readonly #dimension: string;
   #phase: "hunting" | "waiting_away" | "returning" | "waiting_at_spawner" = "hunting";
@@ -58,7 +56,6 @@ export class SpawnerCamp {
         reason: "[HUNT_SPAWNER_UNAVAILABLE] The remembered spawner is in another dimension.",
       };
     const block = this.bot.blockAt(this.position);
-    // Unloaded is unknown, not destroyed. Navigate back to the remembered source.
     if (block && block.name !== "spawner")
       return {
         termination: "spawner_unavailable",
@@ -77,7 +74,6 @@ export class SpawnerCamp {
     this.#campWaitStartedAt = null;
   }
 
-  /** Preserve the away-wait deadline and return phase across reflex suspension. */
   async waitForQuarry(available: () => boolean, signal: AbortSignal): Promise<CampFailure | null> {
     for (;;) {
       signal.throwIfAborted();
@@ -121,8 +117,6 @@ export class SpawnerCamp {
           reason:
             "[HUNT_OBSERVATION_EXHAUSTED] No loaded quarry or requested inventory gain was observed within the requested wait at the spawner.",
         };
-      // No repeated routes while already home. Suspension and displacement do
-      // not renew this deadline; a dark room is not assumed to produce a mob.
       await waitForSignal(
         () => available() || this.unavailable() || !this.#atCamp(),
         this.bot,

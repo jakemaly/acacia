@@ -1,9 +1,7 @@
 import type { NavigationRuntime } from "../../navigation/index.js";
 import type { Bot } from "mineflayer";
 const navigation = {} as NavigationRuntime;
-/** A furnace slot window short enough that a test can let it lapse for real. */
 const SHORT_SLOT_RECOVERY_MS = 50;
-/** A receipt window short enough that a test can let an unconfirmed count lapse for real. */
 const SHORT_INVENTORY_SETTLE_MS = 20;
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -108,8 +106,6 @@ test("smelts the requested input and reports output actually taken into inventor
 });
 
 test("snapshots the output stack before a shift-click merges it into carried ingots", async () => {
-  // The combined workshop cooked both batches, but reported 0/9 on the second:
-  // prismarine-windows.fillSlotWithItem mutates the source count to zero.
   const { bot, dependencies } = smeltingBot();
   bot.inventory.items().push({ name: "iron_ingot", type: registry.itemsByName.iron_ingot!.id, count: 2, stackSize: 64 } as never);
   const openFurnace = dependencies.openFurnace;
@@ -289,7 +285,6 @@ test("distinguishes exhausted fuel from a cook stall", async () => {
 
 test("reports only the raw count removed from a partially recovered furnace slot", async () => {
   const fixture = observedFurnace({ cookMs: 2_000, stopAfter: 1, recoverInputCount: 1 });
-  // The raw input left in the furnace never returns, so the inventory settle lapses.
   const result = await smeltItem(
     fixture.bot,
     navigation,
@@ -373,7 +368,6 @@ test("a nonsettling slot take closes the window without starting later recovery 
 
   assert.equal(result.status, "failed");
   assert.match(result.error, new RegExp(`takeOutput did not settle within ${SHORT_SLOT_RECOVERY_MS} ms`));
-  // Timers may fire a millisecond early by performance.now's reckoning.
   assert(
     elapsedMs >= SHORT_SLOT_RECOVERY_MS - 1 && elapsedMs < SHORT_SLOT_RECOVERY_MS + 1_000,
     `bounded settlement took ${elapsedMs} ms`,
@@ -382,19 +376,12 @@ test("a nonsettling slot take closes the window without starting later recovery 
   assert.equal(inputTakes, 0);
   assert.equal(fuelTakes, 0);
   assert.deepEqual(outputClick, [2, 0, 1], "furnace output uses one shift-click, never the result-slot cursor path");
-  // A real wait: the stuck take is still pending inside the window when the
-  // action returns, so give any continuation it could have scheduled a whole
-  // slot-recovery window to show itself before asserting nothing followed.
   await new Promise((resolve) => setTimeout(resolve, SHORT_SLOT_RECOVERY_MS));
   assert.equal(inputTakes, 0, "the timed-out operation cannot advance to a later slot after close");
   assert.equal(fuelTakes, 0, "the timed-out operation cannot advance to a later slot after close");
 });
 
 test("the production action clock is monotonic when the wall clock jumps", async (t) => {
-  // The one test that patches the global clock, on purpose: the property is
-  // that the DEFAULT `now` (performance.now) ignores wall-clock jumps, so a
-  // system clock stepping forward cannot expire a cook deadline early.
-  // Injecting a clock would bypass the very default under test.
   const originalDateNow = Date.now;
   let wallNow = originalDateNow();
   Date.now = () => (wallNow += 1_000_000);
@@ -459,7 +446,6 @@ test("does not start a multi-click raw recovery after output consumes the last i
     const items = bot.inventory.items() as unknown as FakeStack[];
     items.push({ name: "iron_ingot", count: 1, type: registry.itemsByName.iron_ingot!.id });
   };
-  // The raw input is never taken back, so the inventory settle lapses.
   const result = await smeltItem(
     bot,
     navigation,

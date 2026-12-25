@@ -1,6 +1,10 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
-import { createMovements, nearGoal, type NavigationRuntime } from "../../navigation/index.js";
+import { anyGoal, createMovements, exactBlockGoal, isSafeSupport, nearGoal, observeMineflayerBlock, type NavigationRuntime } from "../../navigation/index.js";
+import { UNLOADED } from "../../navigation/world/world.js";
+import { clearPlannedRay } from "../../survival/positioning/combat/geometry.js";
+import { aimPoint } from "../../survival/weapons/aim.js";
+import { STANDING_EYE_HEIGHT } from "../../world/block-visibility.js";
 import { BodyAbort } from "../../session/abort.js";
 import { prepareBotForMovement } from "../../session/prepare-body.js";
 import type { ObserveRequest } from "../../session/request.js";
@@ -15,6 +19,7 @@ import type { BuildStructureResult, StructureCell } from "../build-structure/con
 import {
   HUNT_ENDERMEN_UNDER_UMBRELLA,
   HUNT_ENDERMEN_UNDER_UMBRELLA_DESCRIPTION,
+  ENDERMAN_HUNT_RADIUS,
   ENDERMAN_TUCK_FACE_TOLERANCE,
   ENDERMAN_TUCK_LANE_TOLERANCE,
   huntEndermenUnderUmbrellaAnnotations,
@@ -47,15 +52,13 @@ const SIDES: readonly Side[] = [
   { x: 0, z: 1 },
   { x: 0, z: -1 },
 ];
-const HUNT_RADIUS = 12;
 const MAX_TARGETS = 16;
 
 function positionOf(position: { readonly x: number; readonly y: number; readonly z: number }) {
   return { x: position.x, y: position.y, z: position.z };
 }
 
-function planPosition(bot: Bot, side: Side, blockName: string): Plan {
-  const stationCell = bot.entity.position.floored();
+function planPosition(stationCell: Vec3, side: Side, blockName: string): Plan {
   const pillar = stationCell.offset(side.x, 0, side.z);
   const axis: EndermanUmbrellaAxis = side.x !== 0 ? "x" : "z";
   const cells = endermanUmbrellaCells(pillar, blockName, axis);
@@ -69,7 +72,8 @@ function planPosition(bot: Bot, side: Side, blockName: string): Plan {
 }
 
 function hasBlockSupport(bot: Bot, position: Vec3): boolean {
-  return bot.blockAt(position)?.boundingBox === "block";
+  const block = bot.blockAt(position);
+  return block?.boundingBox === "block" && isSafeSupport(observeMineflayerBlock(block));
 }
 
 function isFullProtectionBlock(bot: Bot, blockName: string): boolean {
@@ -114,12 +118,73 @@ function sideOrder(bot: Bot): Side[] {
   );
 }
 
+function clearExit(bot: Bot, cell: Vec3) {
+  return hasBlockSupport(bot, cell.offset(0, -1, 0)) &&
+    isDryPlacementSite(bot.blockAt(cell)) && isDryPlacementSite(bot.blockAt(cell.offset(0, 1, 0)));
+}
+
+function visibleFromShelter(bot: Bot, plan: Plan, target: Entity) {
+  const world = { blockAt(x: number, y: number, z: number) {
+    const block = bot.blockAt(new Vec3(x, y, z));
+    return block ? observeMineflayerBlock(block) : UNLOADED;
+  } };
+  const eye = new Vec3(plan.tucked.x, plan.tucked.y + STANDING_EYE_HEIGHT, plan.tucked.z);
+  return clearPlannedRay(world, plan.cells.map(c => new Vec3(c.x, c.y, c.z)), eye, aimPoint(bot, target));
+}
+
+function viable(bot: Bot, plan: Plan) {
+  return safeExitCells(plan).some(cell => clearExit(bot, cell)) &&
+    localEndermen(bot, plan.pillar).some(target => visibleFromShelter(bot, plan, target));
+}
+
 function choosePlan(bot: Bot, blockName: string): Plan | null {
+  let fallback: Plan | null = null;
   for (const side of sideOrder(bot)) {
-    const plan = planPosition(bot, side, blockName);
-    if (placementSpaceIsClear(bot, plan, blockName)) return plan;
+    const plan = planPosition(bot.entity.position.floored(), side, blockName);
+    if (!placementSpaceIsClear(bot, plan, blockName)) continue;
+    fallback ??= plan;
+    if (viable(bot, plan)) return plan;
   }
-  return null;
+  return fallback;
+}
+
+export function pearlApproach(bot: Bot, blockName: string): Vec3 | null {
+  const origin = bot.entity.position;
+  const targets = Object.values(bot.entities).filter(entity => entity.isValid && entity.name === "enderman" &&
+    entity.position.distanceTo(origin) <= 32 && Math.abs(entity.position.y - origin.y) <= 9)
+    .sort((a, b) => a.position.distanceTo(origin) - b.position.distanceTo(origin)).slice(0, 4);
+  if (!targets.length) return null;
+  const current = choosePlan(bot, blockName);
+  if (current && viable(bot, current)) return null;
+  const blocks = carried(bot, blockName);
+  let best: Vec3 | null = null;
+  let cost = Infinity;
+  for (const target of targets) {
+    const { position } = target;
+    const heading = Math.atan2(origin.z - position.z, origin.x - position.x);
+    for (const turn of [0, 1, -1, 2, -2, 3, -3, 4]) {
+      const angle = heading + turn * Math.PI / 4;
+      for (const radius of [6, 4, 8]) {
+        const column = position.offset(radius * Math.cos(angle), 0, radius * Math.sin(angle)).floored();
+        for (const dy of [0, 1, -1, 2, -2]) {
+          const cell = column.offset(0, dy, 0);
+          const travel = cell.distanceTo(origin.floored());
+          const score = travel + 3 * Math.abs(dy) + Math.abs(radius - 6) * 1.5;
+          if (!travel || travel > 28 || score >= cost || !clearExit(bot, cell)) continue;
+          for (const side of SIDES) {
+            const plan = planPosition(cell, side, blockName);
+            if (plan.pillar.distanceTo(position) > ENDERMAN_HUNT_RADIUS - 1 ||
+                !placementSpaceIsClear(bot, plan, blockName) || requiredBlocks(bot, plan, blockName) > blocks ||
+                !safeExitCells(plan).some(exit => clearExit(bot, exit)) || !visibleFromShelter(bot, plan, target)) continue;
+            best = cell;
+            cost = score;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return best;
 }
 
 function requiredBlocks(bot: Bot, plan: Plan, blockName: string): number {
@@ -148,7 +213,7 @@ function inIntendedTuck(position: Vec3, plan: Plan): boolean {
     inTuckedPosition(position, plan);
 }
 
-function outsideCanopy(position: Vec3, plan: Plan): boolean {
+function outsideCanopy(position: Vec3, plan: Pick<Plan, "pillar" | "axis">): boolean {
   const x = position.x - plan.pillar.x;
   const z = position.z - plan.pillar.z;
   return plan.axis === "x"
@@ -156,22 +221,67 @@ function outsideCanopy(position: Vec3, plan: Plan): boolean {
     : x < -0.3 || x > 1.3;
 }
 
-function safeExitCells(plan: Plan): Vec3[] {
+function safeExitCells(plan: Pick<Plan, "stationCell" | "axis">): Vec3[] {
   return plan.axis === "x"
     ? [plan.stationCell.offset(0, 0, -1), plan.stationCell.offset(0, 0, 1)]
     : [plan.stationCell.offset(-1, 0, 0), plan.stationCell.offset(1, 0, 0)];
 }
 
-function localEndermen(bot: Bot, center: Vec3, deadTargets: ReadonlySet<number> = new Set()): Entity[] {
+export async function leaveEndermanShelter(bot: Bot, navigation: NavigationRuntime,
+  plan: Pick<Plan, "pillar" | "axis" | "stationCell">, signal: AbortSignal): Promise<boolean> {
+  const direct = safeExitCells(plan);
+  const valid = (cell: Vec3, fallback: boolean) => {
+    const support = bot.blockAt(cell.offset(0, -1, 0));
+    const feet = bot.blockAt(cell);
+    const head = bot.blockAt(cell.offset(0, 1, 0));
+    return support?.boundingBox === "block" && !!feet && !!head &&
+      isDryPlacementSite(feet) && isDryPlacementSite(head) &&
+      (!fallback || isSafeSupport(observeMineflayerBlock(support)));
+  };
+  const navigate = async (goal: ReturnType<typeof nearGoal>) => {
+    signal.throwIfAborted();
+    const route = await navigation.navigate({
+      movements: createMovements(bot, { allowDigging: false, scaffolding: false, allowSprinting: false }),
+      goal, signal,
+    });
+    return route.status !== "stopped" && bot.entity.onGround && outsideCanopy(bot.entity.position, plan);
+  };
+  for (const cell of direct) {
+    if (valid(cell, false) && await navigate(nearGoal(cell, 0))) return true;
+  }
+  const fallback: Vec3[] = [];
+  for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+    if (dx * dx + dz * dz > 9) continue;
+    for (const dy of [0, 1, -1]) {
+      const cell = plan.stationCell.offset(dx, dy, dz);
+      if (direct.some(candidate => candidate.equals(cell)) ||
+          !outsideCanopy(cell.offset(0.5, 0, 0.5), plan) || !valid(cell, true)) continue;
+      fallback.push(cell);
+    }
+  }
+  return fallback.length > 0 && await navigate(anyGoal(fallback.map(exactBlockGoal)));
+}
+
+export function localEndermen(bot: Bot, center: Vec3, deadTargets: ReadonlySet<number> = new Set()): Entity[] {
   return Object.values(bot.entities)
     .filter((entity) =>
       entity.isValid && !deadTargets.has(entity.id) && entity.name === "enderman" &&
-        entity.position.distanceTo(center) <= HUNT_RADIUS,
+        entity.position.distanceTo(center) <= ENDERMAN_HUNT_RADIUS,
     )
     .sort((left, right) =>
       meleeDistance(bot, left) - meleeDistance(bot, right) ||
       left.position.distanceTo(bot.entity.position) - right.position.distanceTo(bot.entity.position),
     );
+}
+
+export function noLocalEndermanReason(bot: Pick<Bot, "entities">, pillar: Vec3): string {
+  const nearest = Object.values(bot.entities)
+    .filter(entity => entity?.isValid && entity.name === "enderman" && entity.position)
+    .sort((left, right) => left.position.distanceTo(pillar) - right.position.distanceTo(pillar))[0];
+  const detail = nearest
+    ? ` Nearest loaded Enderman is ${nearest.position.distanceTo(pillar).toFixed(1)} blocks from the pillar at ${nearest.position.x.toFixed(1)},${nearest.position.y.toFixed(1)},${nearest.position.z.toFixed(1)}.`
+    : " No Enderman is currently loaded.";
+  return `[ENDERMAN_HUNT_NO_LOCAL_TARGET] No loaded Enderman is within ${ENDERMAN_HUNT_RADIUS} blocks in 3D of the planned pillar.` + detail;
 }
 
 function targetEvidence(bot: Bot, center: Vec3, deadTargets: ReadonlySet<number>) {
@@ -198,7 +308,7 @@ function formatResult(result: HuntEndermenUnderUmbrellaResult): string {
     "Termination: " + result.termination + ".",
     "Left shelter after the area was safe: " + result.leftShelter + ".",
     ...(result.remaining.length
-      ? ["Endermen still loaded within " + HUNT_RADIUS + " blocks: " +
+      ? ["Endermen still loaded within " + ENDERMAN_HUNT_RADIUS + " blocks: " +
         result.remaining.map((target) => "#" + target.id + " at " +
           target.position.x.toFixed(1) + "," + target.position.y.toFixed(1) + "," +
           target.position.z.toFixed(1) + " (" + target.distance + " blocks)").join("; ") + "."]
@@ -340,25 +450,6 @@ export function createHuntEndermenUnderUmbrellaAction(
         return aligned.kind === "arrived" && inTuckedPosition(bot.entity.position, plan);
       };
 
-      const leaveShelter = async (signal: AbortSignal): Promise<boolean> => {
-        if (!plan) return false;
-        for (const cell of safeExitCells(plan)) {
-          const support = bot.blockAt(cell.offset(0, -1, 0));
-          const feet = bot.blockAt(cell);
-          const head = bot.blockAt(cell.offset(0, 1, 0));
-          if (support?.boundingBox !== "block" || !feet || !head ||
-            !isDryPlacementSite(feet) || !isDryPlacementSite(head)) continue;
-          const route = await navigation.navigate({
-            movements: createMovements(bot, { allowDigging: false, scaffolding: false, allowSprinting: false }),
-            goal: nearGoal(cell, 0),
-            signal,
-          });
-          if (route.status === "stopped") continue;
-          if (bot.entity.onGround && outsideCanopy(bot.entity.position, plan)) return true;
-        }
-        return false;
-      };
-
       return async (context: ActionContext): Promise<HuntEndermenUnderUmbrellaResult> => {
         const callerSignal = context.signal ?? lifetime;
         if (callerSignal.aborted) return interruption(callerSignal);
@@ -374,7 +465,7 @@ export function createHuntEndermenUnderUmbrellaAction(
           if (!plan)
             return result("failed", "unsafe_start", "[ENDERMAN_HUNT_NO_BUILD_SPACE] No adjacent pillar direction has loaded ground support and a clear 5x1 canopy line with two open blocks below it.");
           if (localEndermen(bot, plan.pillar, deadTargets).length === 0)
-            return result("failed", "unsafe_start", "[ENDERMAN_HUNT_NO_LOCAL_TARGET] No loaded Enderman is within the local hunting radius.");
+            return result("failed", "unsafe_start", noLocalEndermanReason(bot, plan.pillar));
           const needed = requiredBlocks(bot, plan, request.blockName);
           if (carried(bot, request.blockName) < needed)
             return result("failed", "materials_missing", "[ENDERMAN_HUNT_MATERIALS_MISSING] Need " + needed + " " + request.blockName +
@@ -452,7 +543,7 @@ export function createHuntEndermenUnderUmbrellaAction(
               const quietRemaining = request.absenceWindowMs - (Date.now() - absenceSince);
               if (quietRemaining <= 0) {
                 phase = "leaving";
-                if (!(await leaveShelter(callerSignal)))
+                if (!(await leaveEndermanShelter(bot, navigation, plan, callerSignal)))
                   return result("partial", "safe_exit_blocked", "[ENDERMAN_HUNT_SAFE_EXIT_BLOCKED] Endermen stayed clear, but no supported route outside the canopy was available.");
                 if (localEndermen(bot, plan.pillar, deadTargets).length > 0) {
                   if (!(await tuckIn(callerSignal)))

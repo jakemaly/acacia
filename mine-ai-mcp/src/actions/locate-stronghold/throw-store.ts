@@ -19,7 +19,6 @@ const throwSchema = z.object({
 });
 export type SavedThrow = z.output<typeof throwSchema>;
 
-/** The database identity supplies the world; every search additionally belongs to one bot and dimension. */
 export class StrongholdThrows {
   constructor(
     readonly data: SqlBotData,

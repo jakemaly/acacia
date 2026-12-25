@@ -1,23 +1,33 @@
-/** Collect-specific interpretations over Mineflayer's versioned facts. */
 import { enchantmentsOf } from "../../world/enchantments.js";
 import type { Bot } from "mineflayer";
+import { blockClass } from "../../world/block-class.js";
 
-// Upstream loot facts do not currently give Collect one correct ordinary-break
-// result here: minecraft-data uses the old `grass` name and omits the shears
-// conditions, while Prismarine Block exposes no drops for these plants.
 const ORDINARY_BREAK_DROP_OVERRIDES: Readonly<Record<string, string>> = {
   short_grass: "wheat_seeds",
   tall_grass: "wheat_seeds",
   fern: "wheat_seeds",
   large_fern: "wheat_seeds",
-  // minecraft-data lists the sheared block before string without a tool
-  // condition. Collection already accepts the block itself as well as this drop.
   cobweb: "string",
 };
 
 export function blockMatchesSelector(blockName: string, selector: string): boolean {
   if (selector === "log" || selector === "logs") return blockName.endsWith("_log");
   return blockName === selector || (selector.endsWith("_ore") && blockName === `deepslate_${selector}`);
+}
+
+export function matureNetherWartStates(bot: Bot): ReadonlySet<number> {
+  const wart = bot.registry.blocksByName.nether_wart;
+  const values = wart?.states?.find((state) => state.name === "age")?.values;
+  if (!wart || !values?.length) return new Set();
+  const ages = values.map(Number);
+  if (ages.some((age) => !Number.isInteger(age))) return new Set();
+  const maximum = Math.max(...ages);
+  const Block = blockClass(bot);
+  const states = new Set<number>();
+  for (let id = wart.minStateId; id <= wart.maxStateId; id++) {
+    if (Number(Block.fromStateId(id, 0).getProperties().age) === maximum) states.add(id);
+  }
+  return states;
 }
 
 function registryDropId(drop: unknown): number | null {
@@ -28,7 +38,19 @@ function registryDropId(drop: unknown): number | null {
   return typeof value?.id === "number" ? value.id : null;
 }
 
-/** Choose the inventory item Collect should observe after the equipped tool breaks this block. */
+export function possibleCollectionProduct(bot: Bot, selector: string, itemName: string): boolean {
+  if (!bot.registry.itemsByName[itemName]) return false;
+  return Object.keys(bot.registry.blocksByName).some((name) => {
+    if (!blockMatchesSelector(name, selector)) return false;
+    if (ORDINARY_BREAK_DROP_OVERRIDES[name] === itemName) return true;
+    if (bot.registry.blockLoot[name]?.drops.some((drop) => drop.item === itemName)) return true;
+    return (bot.registry.blocksByName[name]?.drops ?? []).some((drop) => {
+      const id = registryDropId(drop);
+      return id !== null && bot.registry.items[id]?.name === itemName;
+    });
+  });
+}
+
 export function expectedDropName(bot: Bot, blockName: string): string {
   const ordinaryBreakDrop = ORDINARY_BREAK_DROP_OVERRIDES[blockName];
   if (ordinaryBreakDrop) return ordinaryBreakDrop;

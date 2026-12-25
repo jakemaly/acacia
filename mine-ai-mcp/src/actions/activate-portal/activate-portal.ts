@@ -176,7 +176,6 @@ async function activateEnd(
       on: { block, face: { x: 0, y: 1, z: 0 } },
       expectedCells: [
         { position: socket.position, matches: hasEye },
-        // The last insertion must also observe the portal creation packet.
         ...(filled() === 11
           ? frame.interior.map((position) => ({
               position,

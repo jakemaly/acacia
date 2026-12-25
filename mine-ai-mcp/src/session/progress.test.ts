@@ -2,12 +2,6 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { progressChange, RequestProgress } from "./progress.js";
 
-/**
- * `RequestProgress` measures every interval with `performance.now`, read when
- * it is constructed and at each event. Setting that clock makes suspended,
- * stale and active time exact instead of slept for and bounded from below.
- * Create the progress after calling this.
- */
 function mockedNow(t: TestContext) {
   let now = 0;
   t.mock.method(performance, "now", () => now);

@@ -304,8 +304,6 @@ CREATE TABLE IF NOT EXISTS data_dictionary (
   description TEXT NOT NULL
 ) STRICT;
 
--- The dictionary describes the current runtime schema; it is not accumulated
--- bot memory. Rebuild it whenever a persistent database is opened.
 DELETE FROM data_dictionary;
 
 INSERT INTO data_dictionary (database_name, table_name, column_name, description) VALUES

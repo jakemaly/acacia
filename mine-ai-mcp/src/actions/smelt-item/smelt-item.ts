@@ -19,22 +19,11 @@ const SLOT_RECOVERY_MS = 2_000;
 type FurnaceWindow = Awaited<ReturnType<Bot["openFurnace"]>>;
 type FurnaceBlock = NonNullable<ReturnType<Bot["blockAt"]>>;
 
-/**
- * The furnace engine and the clock the cook is judged by. Tests replace the
- * furnace with one whose progress they drive and the clock with one they
- * advance, so stall and fuel decisions are proven without waiting minutes.
- */
 export interface SmeltItemDependencies {
   readonly openFurnace: (bot: Bot, block: FurnaceBlock) => Promise<FurnaceWindow>;
   readonly now: () => number;
   readonly pause: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
-  /** How long each furnace slot take, and the inventory receiving its output, gets to settle. */
   readonly slotRecoveryMs?: number;
-  /**
-   * How long the raw input left in the inventory gets to show exactly what was
-   * smelted. Production omits it for the shared receipt window; a test
-   * shortens it so input that never returns lapses for real.
-   */
   readonly inventorySettleMs?: number;
 }
 
@@ -55,8 +44,6 @@ function abortablePause(milliseconds: number, signal?: AbortSignal): Promise<voi
 
 const productionDependencies: SmeltItemDependencies = {
   openFurnace: (bot, block) => bot.openFurnace(block),
-  // Monotonic, not the wall clock: an NTP step or a resumed laptop moves
-  // Date.now by minutes, which the cook wait would read as a stalled furnace.
   now: () => performance.now(),
   pause: abortablePause,
 };
@@ -83,7 +70,6 @@ function evidence(
     readonly fuelRecovered?: number;
     readonly finalCookProgress?: number | null;
     readonly finalFuelProgress?: number | null;
-    /** The settled input count, once the furnace has given back what it did not burn. */
     readonly inputAfter?: number;
   } = {},
 ): SmeltEvidence {
@@ -140,16 +126,8 @@ async function takeOutputOnce(bot: Bot, window: FurnaceWindow, slotRecoveryMs: n
   if (!item) return null;
   if (!hasInventoryRoom(bot, item)) throw new Error(`No inventory room for furnace output ${item.name} x${item.count}.`);
   const inventoryBefore = carriedCount(bot, item.name);
-  // Shift-clicking into an existing stack mutates this same Item's count.
-  // Retain the pre-click quantity or a successful transfer looks like 0 removed.
   const outputBefore = item.count;
-  // Furnace slot 2 is marked as a crafting result by prismarine-windows, so
-  // Furnace.takeOutput uses a cursor pickup followed by another click. A
-  // single shift-click is safe here: cooking itself cannot repeat on click.
   await bot.clickWindow(item.slot, 0, 1);
-  // While a container is open, Mineflayer's player inventory can lag behind
-  // the window packet even after the server accepted this click. The furnace
-  // output slot is the direct witness for this one-slot transaction.
   const removed = await waitForSignal(
     () => Math.max(0, outputBefore - (window.outputItem()?.count ?? 0)),
     window,
@@ -202,8 +180,6 @@ async function recover(bot: Bot, window: FurnaceWindow, slotRecoveryMs: number):
       }
     } catch (cause) {
       errors.push(cause instanceof Error ? cause.message : String(cause));
-      // A timed-out transfer can still be pending inside Mineflayer. Do not
-      // start a second slot mutation against the same window.
       break;
     }
   }
@@ -281,7 +257,6 @@ async function approach(
   return bot.entity.position.distanceTo(target) <= FURNACE_REACH ? null : describeNavigation(route);
 }
 
-/** Use one caller-selected empty furnace as a bounded, observed inventory transaction. */
 export async function smeltItem(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -469,11 +444,6 @@ async function smeltInFurnace(
   }
   rawRecovered = recovery.input;
   fuelRecovered = recovery.fuel;
-  // The furnace's take operations resolve on that window's packets; the player
-  // inventory that receives the leftovers is redrawn on a later broadcast. The
-  // transaction's own invariant is that the input loses exactly what was
-  // smelted, so that is the count worth waiting for, and the fuel count is
-  // read once it has landed.
   const inputAfter = await settleInventoryCount(bot, request.itemName, before.input - produced, {
     signal: context.signal,
     timeoutMs: dependencies.inventorySettleMs,

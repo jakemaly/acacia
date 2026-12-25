@@ -1,7 +1,5 @@
 export interface MinecraftBotDataIdentity {
-  /** Stable for one logical server world, independent of its current dimension. */
   readonly worldId: string;
-  /** The player UUID assigned by the connected server. */
   readonly botId: string;
 }
 
@@ -12,7 +10,6 @@ interface ConnectedMinecraftIdentityInput {
   readonly loginPacket: unknown;
 }
 
-/** Derive storage identity only from facts supplied by the live server connection. */
 export function deriveMinecraftBotDataIdentity(input: ConnectedMinecraftIdentityInput): MinecraftBotDataIdentity {
   const host = input.host.trim().toLowerCase();
   if (!host) throw new Error("Minecraft server host is required to identify bot data.");
@@ -37,7 +34,6 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
 }
 
-/** Normalize ProtoDef's signed-long array and native scalar representations. */
 function signedLong(value: unknown): string | null {
   if (typeof value === "bigint") return BigInt.asIntN(64, value).toString();
   if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value).toString();

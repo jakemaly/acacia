@@ -8,9 +8,6 @@ function record(value: Facts | undefined): value is { readonly [name: string]: F
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** The states one reflex decision occupies: the response it runs, or every
- * candidate it withheld with the reason. "handled" delegates elsewhere and
- * occupies nothing, so a stand-down summary never blames a busy body on policy. */
 export function decisionStates(reflex: string, decision: Facts | undefined): ReflexStateIdentity[] {
   if (!record(decision)) return [];
   if (decision.kind === "respond" && typeof decision.response === "string") {
@@ -26,8 +23,6 @@ export function decisionStates(reflex: string, decision: Facts | undefined): Ref
   });
 }
 
-/** Translate reflex decisions and combat phases into state boundaries the active request accrues.
- * Decisions are published only on change, so each boundary here is one real entry or exit. */
 export function observeReflexActivity(
   driver: Pick<ReflexDriver, "onTransition">,
   combat: Pick<CombatController, "onDecision">,

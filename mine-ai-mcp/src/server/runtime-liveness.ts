@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { observeExecution, type ExecutionEvent } from "../execution/execution-scope.js";
 
-// Four liveness observations per second; five seconds leaves 25 seconds before
-// the observed Minecraft keepalive timeout. This never limits action duration.
 export const RUNTIME_HEARTBEAT_MS = 250;
-export const RUNTIME_UNRESPONSIVE_MS = 5_000;
+export const RUNTIME_HEARTBEAT_WARNING_MS = 5_000;
+export const RUNTIME_UNRESPONSIVE_MS = 30_000;
 
 const ownerSchema = z.object({
   bot: z.string(),
@@ -49,15 +48,7 @@ export const runtimeMessageSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/**
- * The heartbeat is sent only by a timer, never from an execution checkpoint.
- * IPC has at most one write in flight and one latest transition waiting: a
- * stopped supervisor cannot make execution telemetry allocate without bound.
- * Omitted transitions are counted, not silently presented as a complete trace.
- */
 export function reportRuntimeLiveness(): Disposable {
-  // Lifetimes, not a time window: a quiet route remains attributable after its
-  // entered event leaves the incident ring. Full snapshots survive IPC coalescing.
   const active = new Map<string, ExecutionEvent>();
   let precedingRequestId: number | null = null;
   const activity = (): RuntimeActivity => ({

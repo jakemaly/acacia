@@ -15,12 +15,10 @@ type CraftingStation =
   | { readonly kind: "failed"; readonly error: string }
   | { readonly kind: "plan_failed"; readonly preparation: Exclude<CraftPreparation, { kind: "ready" }> };
 
-/** Obtain a usable table without spending the batch's reserved ingredients. */
 export async function prepareCraftingStation(
   bot: Bot,
   items: readonly CraftTarget[],
   required: boolean,
-  /** `timeoutMs` bounds each wait for the table's count; omitted, the shared receipt window applies. */
   settle: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
 ): Promise<CraftingStation> {
   const { signal } = settle;

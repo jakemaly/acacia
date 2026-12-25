@@ -36,8 +36,6 @@ function fixture() {
     attack: () => {
       attacks.push(ticks);
     },
-    // No equip/look/control methods: retreat defence must not steal these
-    // operations from the route that is already using them.
   }) as unknown as Bot;
   const resolvedIds = new Set<number>();
   const context: HostileContext = {
@@ -69,7 +67,6 @@ test("retreat strikes respect sword cooldown, observed death, and observer dispo
   const defence = defendWhileRetreating(f.bot, f.context, new AbortController().signal);
   f.advance(14);
   assert.deepEqual(f.attacks, [1, 14]);
-  // The hostile observer owns the shared record of dead threats.
   f.resolvedIds.add(f.target.id);
   f.bot.emit("entityDead", f.target as Parameters<Bot["attack"]>[0]);
   f.advance(20);

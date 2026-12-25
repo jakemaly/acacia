@@ -1,16 +1,3 @@
-/**
- * The one Mineflayer bot double the tests share.
- *
- * Every action reads the same few surfaces of a live bot: an inventory window
- * that announces slot changes, an entity with a position, the world as a block
- * reader and a ray, loaded entities and players, the dimension and the clock.
- * This builds those once. A test names only what its subject reads and adds
- * the one or two methods its action calls (`tossStack`, `consume`, `sleep`) as
- * overrides; it never rebuilds the skeleton.
- *
- * The principles behind the suite, and where each kind of test belongs, are
- * in `docs/mcp/testing.md`.
- */
 import { EventEmitter } from "node:events";
 import minecraftData from "minecraft-data";
 import type { Bot } from "mineflayer";
@@ -23,7 +10,6 @@ export const registry = minecraftData("1.21.4");
 export interface FakeStack {
   name: string;
   count: number;
-  /** Defaults to the registry id for `name`. */
   type?: number;
   [extra: string]: unknown;
 }
@@ -33,11 +19,8 @@ export interface BotFixtureOptions {
   readonly position?: Vec3 | { x: number; y: number; z: number };
   readonly dimension?: string;
   readonly gameMode?: string;
-  /** Carried stacks. The same array is returned by `inventory.items()`, so a test can mutate it. */
   readonly items?: FakeStack[];
-  /** Equipment by window slot, as Mineflayer's `inventory.slots` reports it, with whatever else the subject reads. */
   readonly slots?: Record<number, { name: string; [extra: string]: unknown } | null>;
-  /** Named cells (`"x,y,z": "stone"`) or a reader; everything unnamed is air, or stone at and below `groundY`. */
   readonly blocks?: Record<string, string> | CellReader;
   readonly groundY?: number | null;
   readonly entities?: Record<number, unknown>;
@@ -47,22 +30,12 @@ export interface BotFixtureOptions {
 
 export type FakeBot = Bot & { inventory: Bot["inventory"] & EventEmitter };
 
-/**
- * Mineflayer's window slot for each equipment destination: the worn slots
- * bot data names, plus the first hotbar slot for `hand`.
- */
 export const EQUIPMENT_SLOTS: Record<string, number> = { hand: 36, ...WORN_SLOTS };
 
-/**
- * A bot with the shared surfaces above, then `overrides` spread on top for
- * whatever else the subject reads or calls.
- */
 export function botFixture(options: BotFixtureOptions = {}, overrides: Record<string, unknown> = {}): FakeBot {
   const stacks = options.items ?? [];
   for (const stack of stacks) stack.type ??= registry.itemsByName[stack.name]?.id ?? 0;
   const slots = options.slots ?? {};
-  // The real window announces every slot the server redraws; an action that
-  // waits for the server's count listens for exactly that.
   const inventory = Object.assign(new EventEmitter(), {
     inventoryStart: 9,
     inventoryEnd: 45,

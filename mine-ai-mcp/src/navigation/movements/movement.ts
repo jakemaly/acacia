@@ -1,9 +1,3 @@
-/**
- * The movement vocabulary: what a transition is, what it requires, what it
- * costs, and what it predicts.
- *
- * These are planning facts. Nothing here touches the bot.
- */
 import type { BlockObservation, BlockPosition, Position3 } from "../world/world.js";
 import type { PlanningNode } from "./catalogue.js";
 
@@ -45,11 +39,6 @@ export type PlannedOperation =
       readonly position: BlockPosition;
       readonly expectedStateId: number;
       readonly toolType: number | null;
-      /**
-       * Falling blocks this break brings down into its cell, lowest first. The
-       * effect waits for each to land and breaks it again where it stands, so
-       * the cell is clear when the operation completes.
-       */
       readonly brings: readonly BlockPosition[];
     }
   | { readonly kind: "place"; readonly placement: PlacementPlan }
@@ -91,10 +80,8 @@ export interface RoutePlan {
   readonly goalRevision: string;
   readonly start: BlockPosition;
   readonly end: BlockPosition;
-  /** The actual planning state at `end`, retained so a revised goal can judge this route honestly. */
   readonly endNode: PlanningNode;
   readonly steps: readonly PlannedStep[];
-  /** Every cell the route's preconditions read, as packed cell keys. */
   readonly dependencies: ReadonlySet<number>;
   readonly totalCost: number;
   readonly complete: boolean;

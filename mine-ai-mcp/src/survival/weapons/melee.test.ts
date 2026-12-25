@@ -84,7 +84,6 @@ test("approach arrival agrees with attack reach above and below a ledge", () => 
     entity: { position: new Vec3(0, 63, 0) },
   } as unknown as Bot;
   const world = flatWorld();
-  // The reach cases above the ledge must have observed air above them too.
   for (let x = -2; x <= 2; x++)
     for (let z = -2; z <= 2; z++) for (let y = 66; y <= 70; y++) world.load({ x, y, z }, { stateId: 0 });
   for (const [size, y, reachable] of [
@@ -162,10 +161,6 @@ test("a full wall can catch knockback but a one-block lip cannot replace landing
 });
 
 test("a quarry is down at a lava shore only a drop below the bot, with the bot off the shore", () => {
-  // The basalt shelf has lava a few blocks off cubes at y 47-49, two below a
-  // bot on a bump at y 51; the lava ocean's shore is fourteen below. Only the
-  // shore is a descent the pursuit must not follow (hunts-basalt-fix3
-  // 2026-10-20T21-24-38-607Z-t00005 gave up on shelf cubes 2 blocks down).
   const world = new GoalTestWorld();
   world.load({ x: 2, y: 47, z: 0 }, { stateId: 102, collisionShapes: [], traits: { liquid: "lava", empty: true } });
   const quarry = (y: number) => ({ x: 1.5, y, z: 0.5 });

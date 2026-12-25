@@ -9,13 +9,9 @@ import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 import { selectMeleeLoadout } from "../../weapons/equipment.js";
 
-/** Short defensive effects under the existing fight owner. None settles the
- * quarry or clears the connection's outstanding blast observations. */
 export class BlastDefence {
   constructor(readonly scene: FightScene, readonly weapons: FightWeapons) {}
 
-  /** Also usable while the same owner recovers footing: looking and guarding
-   * do not replace recovery's movement controls. */
   readonly protect = async (): Promise<void> => {
     const { scene, weapons } = this;
     const threats = scene.perception.creeperClearance.observe(scene.perception.tick, scene.perception.resolvedIds);
@@ -47,8 +43,6 @@ export class BlastDefence {
       if (scene.elapsedTicks < weapons.weaponReadyAt) { await this.protect(); return; }
       weapons.itemUse.lowerShield();
       await weapons.face(target);
-      // Sprint adds knockback to a ready hit. Forward movement is not required
-      // and could walk off the only supported cell or into the other fuse.
       scene.bot.setControlState("sprint", true);
       try {
         scene.signal.throwIfAborted();

@@ -36,7 +36,6 @@ test("failure evidence separates lost support, server corrections, and local mot
     entities: {},
     inventory: { slots: [] },
     _client: new EventEmitter(),
-    // Use getters just like Mineflayer: object spread must not define the evidence.
     getControlState: (control: string) => control === "forward",
   }) as unknown as Bot;
   observeDamageRegistry(bot);
@@ -90,7 +89,6 @@ test("failure evidence separates lost support, server corrections, and local mot
   bot.emit("physicsTick");
   bot.entity.position.x += 0.1;
   bot.emit("physicsTick");
-  // A failed step and mob hit stay silent; a death freezes their preceding history.
   for (const listener of events)
     listener({
       kind: "step_failed",
@@ -110,11 +108,8 @@ test("failure evidence separates lost support, server corrections, and local mot
   bot.health = 18;
   bot._client.emit("update_health", { health: 18, food: 20, foodSaturation: 3 });
   bot.emit("health");
-  // Damage caused by this bot is evidence too, including a collateral hit.
-  // It remains silent and does not trigger a separate capture.
   bot._client.emit("damage_event", { entityId: 8, sourceTypeId: 2, sourceCauseId: 6, sourceDirectId: 6 });
   bot._client.emit("damage_event", { entityId: 9, sourceTypeId: 2, sourceCauseId: 10, sourceDirectId: 10 });
-  // Preserve the authoritative own impulse, independent of client velocity.
   bot._client.emit("entity_velocity", {
     entityId: 5,
     velocity: { x: -4000, y: 3200, z: 8000 },
@@ -184,7 +179,6 @@ test("failure evidence separates lost support, server corrections, and local mot
   bot.emit("forcedMove");
   bot.emit("physicsTick");
   bot._client.emit("explosion", { x: 10, y: 64, z: 0, playerKnockback: { x: 1, y: 0, z: 0 }, secret: "never-record" });
-  // Protodef omits the value of an absent option; it does not return null.
   bot._client.emit("damage_event", { entityId: 5, sourceTypeId: 2, sourceCauseId: 0, sourceDirectId: 0 });
   bot.health = 17;
   bot.emit("health");

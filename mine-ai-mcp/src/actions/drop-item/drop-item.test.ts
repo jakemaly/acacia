@@ -11,14 +11,10 @@ interface DropBotOptions {
   readonly carried: readonly FakeStack[];
   readonly worn?: Partial<Record<"head" | "torso" | "legs" | "feet" | "off-hand", string>>;
   readonly held?: string;
-  /** Toss this item name throws instead of removing it. */
   readonly rejects?: string;
-  /** Toss this item name silently succeeds without the inventory changing. */
   readonly swallows?: string;
   readonly position?: { x: number; y: number; z: number };
-  /** Item entities already on the ground before the action runs. */
   readonly existingItems?: readonly { id: number; name: string; distance?: number }[];
-  /** Entity id the server spawns for each successful toss, as the real one does. */
   readonly spawnsEntityId?: number;
 }
 
@@ -29,7 +25,6 @@ function dropBot(options: DropBotOptions) {
     if (name) slots[EQUIPMENT_SLOTS[slot]!] = { name };
   }
 
-  /** Mineflayer tosses one identified stack, not "n of this name", so the fake must too. */
   const removeStack = (stack: FakeStack) => {
     const index = items.indexOf(stack);
     if (index >= 0) items.splice(index, 1);
@@ -49,7 +44,6 @@ function dropBot(options: DropBotOptions) {
   for (const existing of options.existingItems ?? []) {
     entities[existing.id] = itemEntity(existing.id, existing.name, existing.distance);
   }
-  /** A successful toss makes the server spawn the item beside the bot. */
   const spawnTossed = (name: string) => {
     if (options.spawnsEntityId === undefined) return;
     entities[options.spawnsEntityId] = itemEntity(options.spawnsEntityId, name);
@@ -243,18 +237,15 @@ test("registers only what it actually tossed, so a later sweep leaves that alone
   const cobblestone = parseDropItemRequest({ items: [{ item_name: "cobblestone" }] });
   const carried = [{ name: "cobblestone", count: 64, type: 1 }];
 
-  // The tossed stack is remembered; a diamond already lying there is not this bot's discard.
   const { bot, entities } = dropBot({ carried, existingItems: [{ id: 12, name: "diamond" }], spawnsEntityId: 77 });
   const discarded: DiscardedItems = createDiscardedItems();
   const result = await dropItem(bot, cobblestone, {}, deps(), discarded);
   assert.equal(result.status, "succeeded");
   assert.deepEqual([discarded.ignored().has(77), discarded.ignored().has(12)], [true, false]);
 
-  // A mob dies across the clearing while the toss is settling: too far away to be this toss.
   entities[99] = { id: 99, name: "item", position: new Vec3(0, 64, 30), getDroppedItem: () => ({ name: "bone" }) };
   assert.equal(discarded.ignored().has(99), false);
 
-  // Nothing tossed, nothing claimed, even when an item spawns.
   const swallowed = createDiscardedItems();
   const { bot: silent } = dropBot({
     carried: [{ name: "gravel", count: 4, type: 1 }],
@@ -290,4 +281,28 @@ test("formats the drop, the location, and the pickup warning", () => {
   assert.match(markdown, /Dropped at `100\.5, 3\.0, 92\.5`/);
   assert.match(markdown, /Free slots 2 → 3/);
   assert.match(markdown, /despawn after about five minutes/);
+});
+
+test("reports a sealed disposal shaft and a short retreat independently", () => {
+  const markdown = formatDropItemResult({
+    status: "succeeded",
+    drop: {
+      dropped: [{ item: "gravel", requested: null, carriedBefore: 8, carriedAfter: 0, dropped: 8 }],
+      freeSlotsBefore: 0,
+      freeSlotsAfter: 1,
+      droppedAt: { x: 826.5, y: 49, z: -366.6 },
+      recipient: null,
+      hole: new Vec3(826, 47, -367),
+      holeClosure: {
+        item: "cobblestone",
+        placed: 2,
+        distance: 2.81,
+        error: "[DROP_HOLE_BESIDE] Still 2.81 blocks from the hole: completed after 671 ms",
+      },
+    },
+  });
+
+  assert.match(markdown, /Placed 2 cobblestone in the disposal shaft/);
+  assert.match(markdown, /\[DROP_HOLE_BESIDE\] Still 2\.81 blocks/);
+  assert.doesNotMatch(markdown, /not fully closed|still open/i);
 });

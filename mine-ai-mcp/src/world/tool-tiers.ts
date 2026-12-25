@@ -65,11 +65,6 @@ function durability(item: Item): Pick<ToolSnapshotEntry, "durabilityLeft" | "max
     : { durabilityLeft: null, maximumDurability: null };
 }
 
-/**
- * The registry's block material maps encode both speed and harvest capability.
- * Gold has wooden harvest capability despite its greater mining speed, so the
- * `incorrect_for_*` membership is the ordering source rather than item names.
- */
 export function harvestTier(bot: Pick<Bot, "registry">, itemName: string): number {
   const id = bot.registry.itemsByName[itemName]?.id;
   if (id === undefined) return 0;
@@ -103,11 +98,8 @@ function capability(bot: Pick<Bot, "registry">, entry: ToolSnapshotEntry): numbe
     ? harvestTier(bot, entry.item) : tierStrength[entry.tier];
 }
 
-/** Current best carried item per class. Worn armour is included because its slots are part of inventory. */
 export function snapshotTools(bot: Bot): ToolSnapshot {
   const items = [...(bot.inventory?.items() ?? [])];
-  // Mineflayer removes a stack from slots before placing it on the cursor
-  // during equip/moveSlotItem. It is still carried throughout that transfer.
   const selected = bot.inventory?.selectedItem;
   if (selected && !items.includes(selected)) items.push(selected);
   for (const slot of [5, 6, 7, 8, 45]) {

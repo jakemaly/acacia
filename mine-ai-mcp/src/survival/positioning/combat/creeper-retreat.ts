@@ -1,4 +1,3 @@
-/** Loaded terrain and crowd geometry for a creeper escape. No controls or policy. */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { isHostile } from "../../perception/combat/threats.js";
@@ -6,8 +5,6 @@ import { isCreeper, type CreeperObservation } from "../../perception/combat/cree
 type Entity = Bot["entity"];
 const RETREAT_HEADING_FAN_DEGREES = [0, 45, -45, 90, -90];
 function groundAheadIsSafe(bot: Bot, heading: Vec3): boolean {
-  // The endpoint can lie beyond a corner or a one-block wall. Check the
-  // body's swept width, so a visible cell beyond it does not admit a sprint.
   const half = (bot.entity.width ?? 0.6) / 2 - 0.01;
   for (const distance of [0.3, 0.6, 0.9, 1.2]) {
     const ahead = bot.entity.position.plus(heading.scaled(distance));
@@ -26,7 +23,6 @@ function groundAheadIsSafe(bot: Bot, heading: Vec3): boolean {
   return true;
 }
 
-/** Rotate a horizontal heading about the vertical axis. */
 function rotated(heading: Vec3, degrees: number): Vec3 {
   const radians = (degrees * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -34,10 +30,6 @@ function rotated(heading: Vec3, degrees: number): Vec3 {
   return new Vec3(heading.x * cos - heading.z * sin, 0, heading.x * sin + heading.z * cos);
 }
 
-
-
-/** Do not commit the next few sprint steps through another mob's body.
- * When already in contact, allow headings that increase separation. */
 function clearsCrowd(bot: Bot, heading: Vec3, crowd: readonly Entity[]): boolean {
   return crowd.every((entity) => {
     if (Math.abs(entity.position.y - bot.entity.position.y) > 2) return true;
@@ -49,12 +41,7 @@ function clearsCrowd(bot: Bot, heading: Vec3, crowd: readonly Entity[]): boolean
   });
 }
 
-
-
 export function creeperRetreatHeading(bot: Bot, nearby: readonly CreeperObservation[], committed: Vec3 | null, dead: ReadonlySet<number>): Vec3 | null {
-  // Crowd separation ranks the headings that clear the fuses. Its weighted
-  // sum can point toward an individual threat, so it cannot by itself
-  // establish that a heading separates from a creeper.
   const away = new Vec3(0, 0, 0);
   const threats = new Map<number, { id: number; position: Vec3 }>();
   const crowd = Object.values(bot.entities).filter(entity => entity.isValid && !dead.has(entity.id) && isHostile(entity) && !isCreeper(entity) && entity.position.distanceTo(bot.entity.position) <= 16);
@@ -78,7 +65,6 @@ export function creeperRetreatHeading(bot: Bot, nearby: readonly CreeperObservat
     fuses.every((threat) => {
       const separation = bot.entity.position.minus(threat.position);
       separation.y = 0;
-      // A perpendicular heading is valid; tolerate floating-point rotation error.
       return heading.dot(separation) >= -1e-10;
     });
   const candidates =

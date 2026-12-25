@@ -13,7 +13,6 @@ const outgoing: Record<string, z.ZodType> = {
   entity_action: z.object({ entityId: z.number(), actionId: z.number() }),
 };
 
-/** Observe protocol writes, never change them. A returned write is not server acknowledgement. */
 export function observeCombatPackets(bot: Bot, recorder: IncidentRecorder, flagsIndex: number) {
   let order = 0;
   type Command = { atMs: number; order: number; packet: string; fields: unknown };
@@ -28,8 +27,6 @@ export function observeCombatPackets(bot: Bot, recorder: IncidentRecorder, flags
     return entry;
   };
   const client = bot._client;
-  // Observe the assignment itself: an event listener runs too late to identify
-  // which Mineflayer callback cleared the flag. Preserve its data-property semantics.
   const descriptor = Object.getOwnPropertyDescriptor(bot, "usingHeldItem");
   let using = bot.usingHeldItem;
   const getUsing = () => using;
@@ -53,7 +50,6 @@ export function observeCombatPackets(bot: Bot, recorder: IncidentRecorder, flags
   const write: typeof client.write = function (this: typeof client, name, params) {
     if (!active) return originalWrite.call(this, name, params);
     const schema = outgoing[name];
-    // Other digging actions are already represented by navigation events.
     const parsed = name === "block_dig" && Reflect.get(params, "status") !== 5
       ? null : schema?.safeParse(params);
     const entry = parsed?.success ? record("outgoing", name, parsed.data, "write_requested") : null;
@@ -69,7 +65,6 @@ export function observeCombatPackets(bot: Bot, recorder: IncidentRecorder, flags
       throw error;
     }
   };
-  // Lightweight test bots may not implement a protocol writer.
   if (typeof originalWrite === "function") client.write = write;
   const metadata = (raw: unknown) => {
     const parsed = z.object({ entityId: z.number(), metadata: z.array(z.object({ key: z.number(), value: z.unknown() })) }).safeParse(raw);
@@ -102,7 +97,6 @@ export function observeCombatPackets(bot: Bot, recorder: IncidentRecorder, flags
       lastRotationCommand: lastRotation,
       lastReceivedUseFlags: lastFlags,
       useFlagsAgeMs: lastFlags ? Date.now() - lastFlags.atMs : null,
-      // Protocol metadata is a last observation, not a per-hit server verdict.
       serverBlockingConfirmed: false,
     }),
     [Symbol.dispose]() {

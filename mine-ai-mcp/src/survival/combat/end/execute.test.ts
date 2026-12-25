@@ -14,10 +14,8 @@ import { physicsEveryMillisecond } from "../../../test-support/physics.js";
 import { PerchObservation } from "../../perception/combat/perch.js";
 import { CrystalObservation } from "../../perception/combat/crystal.js";
 
-/** No footing recovery is pending in these fixtures. */
 const steady = { needed: false } as FootingRecovery;
 
-/** The dragon (id 42) at the origin; metadata 9 is its health and 16 its phase (6 is perched). */
 function dragon(phase: number, { health = 200, y = 68, yaw = 0 } = {}) {
   return {
     id: 42, name: "ender_dragon", isValid: true,
@@ -26,7 +24,6 @@ function dragon(phase: number, { health = 200, y = 68, yaw = 0 } = {}) {
   } as unknown as Bot["entity"] & { metadata: any };
 }
 
-/** A dragon-breath area effect cloud; metadata 8 is its radius. */
 function breathCloud(id: number, position: Vec3, radius: number) {
   return {
     id, name: "area_effect_cloud", isValid: true, position,
@@ -450,14 +447,6 @@ test("damage-interrupted breath excavation gives the next escape a route without
   assert.equal(attempts, 2);
 });
 
-/**
- * Staircase fight of 21 October (run 2026-10-21T22-50-17-456Z-t00006): after
- * the last crystal, the walk back to 9,64,-14 crossed the fountain while the
- * dragon sat on it. The return route stepped up from -5,63,1 to -5,64,0, into
- * the perched wing's reach; the escape stepped one block down again, and the
- * two handed the body back and forth for 15 s until the take-off launched it
- * to y 125. These are the recorded perch pose and the cell the escape left.
- */
 function staircaseReturn(onRoute: (movements: Parameters<NavigationRuntime["navigate"]>[0]["movements"], call: number) => boolean) {
   const bot = botFixture({ dimension: "the_end", position: new Vec3(-4.5, 63, 1.45), groundY: 62 },
     { clearControlStates: () => {}, deactivateItem: () => {}, _client: new EventEmitter() });
@@ -505,7 +494,6 @@ test("the crystal return keeps out of the perched dragon's wing reach it stepped
 test("a crystal return that the perched wings close waits for the perch to change, not stops", async () => {
   const f = staircaseReturn((_movements, call) => {
     if (call === 1) {
-      // The dragon turns its wings away while the body holds its clear cell.
       setTimeout(() => { f.perched.yaw = 0.6135923151542566 + Math.PI / 2; }, 20);
       return false;
     }
@@ -516,4 +504,15 @@ test("a crystal return that the perched wings close waits for the perch to chang
   const result = await f.end.crystal(40, new AbortController().signal, observation);
   assert.equal(result.outcome, "crystal_destroyed", result.reason ?? "");
   assert.equal(f.routes(), 2);
+});
+
+test("a strafing dragon that never fires releases the perch wait with a way out", async () => {
+  const bot = Object.assign(botFixture({ dimension: "the_end", entities: { 42: dragon(1, { y: 90 }) } }, { version: "1.21.4" }),
+    { clearControlStates: () => {}, deactivateItem: () => {} });
+  using _physics = physicsEveryMillisecond(bot);
+  using observation = new PerchObservation(bot, 42);
+  const navigation = { navigate: async () => { throw new Error("A flying dragon has no melee approach"); } } as unknown as NavigationRuntime;
+  const result = await new EndCombat(bot, navigation, steady).perch(42, new AbortController().signal, observation);
+  assert.equal(result.outcome, "stopped");
+  assert.match(result.reason ?? "", /STRAFE_UNRESOLVED.*open island surface/);
 });

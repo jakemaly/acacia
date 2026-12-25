@@ -1,5 +1,6 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
+import { portalSafeWakeSite } from "./wake-site.js";
 import { findFlatPlacementCandidates, placeBlock, supportsFlatPlacement, type WorldBlock } from "../../world/index.js";
 
 interface BedCandidate {
@@ -20,7 +21,6 @@ export function isBedBlock(name?: string | null): boolean {
   return typeof name === "string" && name.endsWith("_bed");
 }
 
-/** Describe bed meaning around the generic supported footprint search. */
 function findBedPlacementCandidates(bot: Bot, maxRadius = 4): BedCandidate[] {
   const candidates = CARDINALS.flatMap((direction) =>
     findFlatPlacementCandidates(bot, [ORIGIN, direction], maxRadius).map((foot) => ({
@@ -35,7 +35,6 @@ function findBedPlacementCandidates(bot: Bot, maxRadius = 4): BedCandidate[] {
   );
 }
 
-/** Select a carried bed and try the nearest valid bed footprints. */
 export async function placeCarriedBed(bot: Bot, signal?: AbortSignal): Promise<BedPlacementResult> {
   const bedItem = bot.inventory.items().find((item) => isBedBlock(item.name));
   if (!bedItem) return { kind: "failed", reason: "missing_bed", error: "No bed found in inventory to place." };
@@ -50,8 +49,11 @@ export async function placeCarriedBed(bot: Bot, signal?: AbortSignal): Promise<B
   }
 
   let lastError = "The expected bed did not appear after placement.";
-  for (const candidate of candidates.slice(0, 8)) {
+  let attempts = 0;
+  for (const candidate of candidates) {
     signal?.throwIfAborted();
+    if (!portalSafeWakeSite(bot, candidate.foot, candidate.head)) continue;
+    if (attempts++ >= 8) break;
     const support = bot.blockAt(candidate.foot.offset(0, -1, 0));
     if (!support || !supportsFlatPlacement(support)) continue;
 
@@ -59,8 +61,6 @@ export async function placeCarriedBed(bot: Bot, signal?: AbortSignal): Promise<B
       item: bedItem,
       support,
       face: UP,
-      // Mineflayer can use either half, but the head avoids re-deriving the
-      // other half from version-specific bed-state metadata.
       expectedCells: [candidate.head, candidate.foot],
       matches: (block) => isBedBlock(block.name),
       lookDirection: candidate.direction,
@@ -70,6 +70,8 @@ export async function placeCarriedBed(bot: Bot, signal?: AbortSignal): Promise<B
     lastError = result.error;
   }
 
+  if (attempts === 0) return { kind: "failed", reason: "no_footprint",
+    error: "No bed site has a known portal-safe wake area. Move away from the portal and retry." };
   return {
     kind: "failed",
     reason: "placement_failed",

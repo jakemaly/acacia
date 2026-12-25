@@ -13,7 +13,6 @@ import type { SurvivalResources } from "../../state/resources.js";
 import type { FootingRecovery } from "../../responses/footing.js";
 import type { CombatDecision } from "../contract.js";
 
-/** What a tactic reads of its fight. The scene is one; tactics never need the rest of it. */
 export interface TacticScene {
   readonly bot: Bot;
   readonly perception: CombatPerception;
@@ -25,8 +24,6 @@ export interface TacticScene {
   readonly reportDecision: (event: CombatDecision) => void;
 }
 
-/** One interruptible effect under the existing combat owner. Observation selects;
- * cancellation only requests release. The caller awaits it before the next tactic. */
 export class CombatTactics {
   #effect: { stop: AbortController; signal: AbortSignal; kind: CombatTactic["kind"] } | null = null;
   #key = "";
@@ -41,9 +38,6 @@ export class CombatTactics {
       .filter(threat => threat.observed && canMeleeTarget(bot, bot.entities[threat.id]!))
       .sort((a, b) => Number(b.swelling) - Number(a.swelling) || a.distance - b.distance)[0] : null;
     const escapeAvailable = creepers.length > 0 && creeperRetreatHeading(bot, creepers, null, perception.resolvedIds) !== null;
-    // A barrier is only ever cut against a creeper, so check that first: the
-    // material check rebuilds Prismarine's Block class (~1.5 ms) on every
-    // call, and this runs more than once per tick for every fight.
     const canBuild = creepers.length > 0 && !escapeAvailable && scene.policy.combat.terrain?.place &&
       permitsHide(scene.policy.combat, recoveryAvailable(bot, scene.policy.food)) && blastBarrierMaterial(bot);
     const barrier = canBuild ? blastBarrierCells(bot, creepers).find(cell => {
@@ -58,14 +52,10 @@ export class CombatTactics {
       counterTarget: counter?.id ?? null,
       counterReady: scene.elapsedTicks >= weapons.weaponReadyAt,
       barrier: barrier ? { x: barrier.x, y: barrier.y, z: barrier.z } : null,
-      // Contact defence executes before a quarry's bow turn. Price the next
-      // available action, rather than treating a carried bow as a commitment.
       stationaryCommitment: weapons.itemUse.drawingBow ||
         (loadout.kind === "bow" && !(scene.policy.combat.melee && weapons.contact())),
       footingRecovery: scene.footingRecovery.needed,
       shield: { available: loadout.shield !== null, raised: weapons.itemUse.shieldRaised },
-      // Any hostile in reach, not only the selected quarry: the swing that
-      // opens a fight is often from the one the bot did not pick.
       meleeImminent: perception.read().some((threat) => threat.meleeImminent),
       quarryId: scene.target.id,
       projectile: projectile ? { imminent: projectile.imminent, aligned: projectile.aligned, coversAll: projectile.coversAll,
@@ -94,8 +84,6 @@ export class CombatTactics {
       return stop.signal.aborted ? { kind: "interrupted" } : { kind: "completed", value };
     } catch (cause) {
       this.lifetime.throwIfAborted();
-      // Only our cancellation is an interrupted tactic. A failing release is
-      // still a combat failure; it cannot authorise another effect on the body.
       if (!stop.signal.aborted || cause !== stop.signal.reason) throw cause;
       return { kind: "interrupted" };
     } finally { this.#effect = null; }

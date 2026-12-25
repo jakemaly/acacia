@@ -12,7 +12,6 @@ export const bedPositionSchema = z.strictObject({
   z: z.number(),
 });
 
-// Accept previously stored results; newly produced sleep evidence omits this field.
 export const otherPlayerSleepSchema = z.strictObject({
   username: z.string(),
   sleepState: z.enum(["sleeping", "awake", "unknown"]),
@@ -77,5 +76,4 @@ export const sleepOutcomes = {
     `No bed remains in inventory. If travel is planned and coordinating sleep with others is more important than retaining this respawn point, collect the ${bedName} at ${position.x},${position.y},${position.z} afterward with collect_block.`,
 } as const;
 
-/** Sleep takes no arguments; the bed is found or placed, not named. */
 export type SleepRequest = z.output<typeof sleepInputSchema>;

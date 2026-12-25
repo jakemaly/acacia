@@ -10,7 +10,6 @@ interface KnowledgeColumn {
   readonly type: KnowledgeColumnType;
 }
 
-/** Install this Minecraft version's disposable knowledge beside stored bot data. */
 export function installMinecraftKnowledge(data: SqlBotData, source: Bot["registry"]): void {
   data.withWritableDatabase((database) => {
     attachMinecraftKnowledge(database, source);
@@ -18,7 +17,6 @@ export function installMinecraftKnowledge(data: SqlBotData, source: Bot["registr
   }, { name: "installMinecraftKnowledge" });
 }
 
-/** Attach and atomically populate the disposable `knowledge` database directly from the connected registry. */
 export function attachMinecraftKnowledge(database: DatabaseSync, source: Bot["registry"]): void {
   if (database.isTransaction) throw new Error("Minecraft knowledge cannot be attached inside a transaction.");
 
@@ -32,13 +30,11 @@ export function attachMinecraftKnowledge(database: DatabaseSync, source: Bot["re
     try {
       database.exec("DETACH DATABASE knowledge");
     } catch {
-      // Preserve the population error; closing the owner still disposes the attachment.
     }
     throw error;
   }
 }
 
-/** Publish runtime-derived knowledge tables and columns to the data dictionary. */
 export function installDataDictionary(database: DatabaseSync): void {
   database.exec(`
     DELETE FROM data_dictionary WHERE database_name = 'knowledge';
@@ -74,8 +70,6 @@ function populateMinecraftKnowledge(database: DatabaseSync, source: Bot["registr
 
   for (const [property, value] of Object.entries(registry)) {
     if (property === "version" || property === "recipes" || !Array.isArray(value) || value.length === 0) continue;
-    // Mineflayer may expose both `biomes` and its canonical `biomesArray`.
-    // Prefer the conventional registry array instead of publishing two copies.
     if (!property.endsWith("Array") && Array.isArray(registry[`${property}Array`])) continue;
 
     const records = value.every(isRecord) ? value : value.map((entry) => ({ value: entry }));

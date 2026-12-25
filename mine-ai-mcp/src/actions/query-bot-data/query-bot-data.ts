@@ -22,14 +22,10 @@ const ALLOWED_QUERY_ACTIONS = new Set<number>([
   constants.SQLITE_RECURSIVE,
 ]);
 
-// Historical event and action records can contain chat, player lists, and
-// previously returned tool text. Keep those records for operators, but do not
-// make the raw tables available to model-authored SQL.
 const PRIVATE_HISTORY_TABLES = new Set([
   "events", "action_requests", "action_responses", "action_executions", "action_incidents", "notes",
 ]);
 
-/** Execute one model-authored read on the bot's existing SQLite connection. */
 export async function queryBotData(
   botData: SqlBotData,
   request: QueryBotDataInput,
@@ -79,7 +75,6 @@ export function formatQueryBotDataResult(result: QueryBotDataResult): string {
   return lines.join("\n");
 }
 
-/** Bind one bot-data connection into the generic model-runnable action contract. */
 export function createQueryBotDataAction(botData: SqlBotData, syncStatus?: () => void) {
   return defineAction({
     name: QUERY_BOT_DATA,

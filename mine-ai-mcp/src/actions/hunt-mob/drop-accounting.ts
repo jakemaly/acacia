@@ -2,9 +2,6 @@ import type { Bot, BotEvents } from "mineflayer";
 import type { HuntDropSighting } from "./contract.js";
 import { DROPPED_ITEM_OBSERVATION_EVENTS } from "../../world/dropped-items.js";
 
-/** Request-lifetime observations, including items appearing while a reflex owns the body.
- * Sightings are not kill attribution, and disappearance does not prove destruction or pickup.
- */
 export function observeHuntDrops(bot: Bot, requestedItem: string, lifetime: AbortSignal) {
   const baseline = new Set(Object.keys(bot.entities).map(Number));
   const sightings = new Map<number, HuntDropSighting>();
@@ -16,7 +13,6 @@ export function observeHuntDrops(bot: Bot, requestedItem: string, lifetime: Abor
       return;
     }
     if (!item || item.count <= 0) return;
-    // Keep all newly appearing items and requested items already on the ground.
     if (baseline.has(entity.id) && item.name !== requestedItem) return;
     const previous = sightings.get(entity.id);
     sightings.set(entity.id, {
@@ -46,7 +42,6 @@ export function observeHuntDrops(bot: Bot, requestedItem: string, lifetime: Abor
     if (sighting) sighting.state = "no_longer_observed";
   };
   for (const event of DROPPED_ITEM_OBSERVATION_EVENTS) bot.on(event, observe);
-  // A drop can fall into lava between its spawn metadata and its removal.
   bot.on("entityMoved", observe);
   bot.on("playerCollect", collected);
   bot.on("entityGone", gone);
@@ -66,7 +61,6 @@ export function observeHuntDrops(bot: Bot, requestedItem: string, lifetime: Abor
       try {
         loaded = !!entity?.isValid && (entity.getDroppedItem()?.count ?? 0) > 0;
       } catch {
-        /* Late metadata. */
       }
       return { ...sighting, state: loaded ? ("loaded" as const) : ("no_longer_observed" as const) };
     });

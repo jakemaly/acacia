@@ -3,12 +3,10 @@ import { Vec3 } from "vec3";
 export type EndermanUmbrellaAxis = "x" | "z";
 export type EndermanPillarSide = { readonly x: -1 | 0 | 1; readonly z: -1 | 0 | 1 };
 
-// Keep enough clearance for the player's 0.6-block body even when steering settles a little off-center.
 export const ENDERMAN_TUCK_OFFSET = 0.45;
 export const ENDERMAN_TUCK_FACE_TOLERANCE = 0.1;
 export const ENDERMAN_TUCK_LANE_TOLERANCE = 0.12;
 
-/** Seven unique cells: a three-block support and a five-block line at its top. */
 export function endermanUmbrellaPositions(pillar: Vec3, axis: EndermanUmbrellaAxis): Vec3[] {
   const cells = [pillar, pillar.offset(0, 1, 0), pillar.offset(0, 2, 0)];
   for (let offset = -2; offset <= 2; offset += 1) {
@@ -18,7 +16,6 @@ export function endermanUmbrellaPositions(pillar: Vec3, axis: EndermanUmbrellaAx
   return cells;
 }
 
-/** Stand on the protected side of the pillar, beneath the five-block roof line. */
 export function endermanPillarTuckPosition(
   pillar: { readonly x: number; readonly y: number; readonly z: number },
   stationCell: { readonly x: number; readonly y: number; readonly z: number },
@@ -39,7 +36,6 @@ export function endermanPillarTuckPosition(
   };
 }
 
-/** The bot is tucked only on the protected face along the canopy's axis. */
 export function isEndermanPillarTuckPosition(
   position: { readonly x: number; readonly y: number; readonly z: number },
   pillar: { readonly x: number; readonly y: number; readonly z: number },
@@ -55,7 +51,6 @@ export function isEndermanPillarTuckPosition(
       : Math.abs(x - 0.5) <= ENDERMAN_TUCK_LANE_TOLERANCE && onSafeFace(z));
 }
 
-/** Verify that a complete 5x1 roof protects the bot, even if the Enderman teleports around it. */
 export function isUnderEndermanUmbrella(
   position: Vec3,
   full: (cell: Vec3) => boolean,

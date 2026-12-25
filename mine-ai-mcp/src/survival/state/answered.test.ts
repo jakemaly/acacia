@@ -42,7 +42,6 @@ test("one arrangement cannot exclude another", () => {
   const answered = new Answered();
   const scope = { capability: "position", response: "fight", scope: "A", facts: () => null, permissions: () => null };
   const a = answered.remember(scope, { kind: "unproductive", why: "No requested-target damage." });
-  // Remembering scope B replaces only an earlier B of the same capability.
   const b = answered.remember({ ...scope, scope: "B" }, { kind: "projectile_window", why: "Shot still crossing the opening." });
   assert.equal(answered.find("position", "A")?.id, a.id);
   assert.equal(answered.find("position", "B")?.id, b.id);

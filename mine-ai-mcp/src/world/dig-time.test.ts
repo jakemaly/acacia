@@ -21,7 +21,6 @@ test("mineflayer digTime matches vanilla harvest speed for tier-gated ores", () 
     const block = Block.fromStateId(blockDef.defaultState, 0);
     const predicted = block.digTime(tool.id, false, false, false, [], []);
 
-    // Vanilla Minecraft: progress per tick = toolSpeed / hardness / 30 ticks (with canHarvest)
     const progressPerTick = toolSpeed / block.hardness / 30;
     const expected = Math.ceil(1 / progressPerTick) * 50;
 

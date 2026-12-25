@@ -25,7 +25,6 @@ export function containerKey(location: ContainerLocation): string {
   return `${location.dimension}|${location.x}|${location.y}|${location.z}`;
 }
 
-/** Replace one location's memory with one complete, atomic observation. */
 export function recordContainerObservation(data: SqlBotData, observation: ContainerObservation): void {
   data.transaction((database) => {
     database
@@ -56,7 +55,6 @@ export function recordContainerObservation(data: SqlBotData, observation: Contai
   }, { name: "recordContainerObservation" });
 }
 
-/** Forget a location only after the loaded world directly shows it is no longer a supported container. */
 export function forgetContainerObservation(data: SqlBotData, location: ContainerLocation): void {
   data.transaction((database) => {
     database.prepare("DELETE FROM observed_containers WHERE container_key = ?").run(containerKey(location));

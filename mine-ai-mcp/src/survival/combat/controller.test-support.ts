@@ -1,8 +1,3 @@
-/**
- * Fixtures shared by the combat controller's test files: a scripted bot and
- * target, a refusing navigation runtime, and the arenas the cover and roof
- * tests plan against. Like `*.test.ts`, this file is left out of the build.
- */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -22,13 +17,11 @@ import { CombatPerception, positionThreat } from "../perception/combat/observati
 const goalTestWorld = new MemoryWorld();
 const fixtureClocks = new Set<() => void>();
 
-/** Stops every combat fixture's physics clock; register it with `afterEach`. */
 export function stopCombatFixtureClocks() {
   for (const stop of fixtureClocks) stop();
   fixtureClocks.clear();
 }
 
-/** A session-lifetime edit of the controller's live survival policy. */
 export function editPolicy(controller: { policy: SurvivalPolicyState }, changes: PolicyChanges, reason = "test") {
   return controller.policy.edit({
     operation: "set",
@@ -40,17 +33,13 @@ export function editPolicy(controller: { policy: SurvivalPolicyState }, changes:
 }
 
 export type CombatScript = {
-  /** Runs once per fixture physics tick, after the clock advances and before listeners see the tick. */
   onWait?: () => void;
   onAttack?: () => void;
   onShot?: () => void;
 };
 
-/** A Mineflayer entity as the fixtures build it. */
 export type Entity = Parameters<Bot["attack"]>[0];
 
-/** These defense fixtures use target #7; a real bot-directed hit authorizes
- * their guard. Anger metadata alone also covers Endermen fighting the dragon. */
 export function controllerAfterObservedHit(bot: Bot, navigation: NavigationRuntime) {
   const perception = new CombatPerception(bot);
   const controller = createCombatController(bot, navigation, perception);
@@ -67,7 +56,6 @@ export function controllerAfterObservedHit(bot: Bot, navigation: NavigationRunti
   };
 }
 
-/** Loads a stone floor at y=63 with air above it through `top`, `radius` blocks around the origin. */
 export function openArena(world: MemoryWorld, radius = 12, top = 72): MemoryWorld {
   for (let x = -radius; x <= radius; x++)
     for (let z = -radius; z <= radius; z++)
@@ -75,11 +63,6 @@ export function openArena(world: MemoryWorld, radius = 12, top = 72): MemoryWorl
   return world;
 }
 
-/**
- * A still, healthy, player-sized bot in an open arena with a blaze `targetZ`
- * blocks along z, and the planner's cover against it: already standing
- * unless `built` is false. The bot's world reads the same arena.
- */
 export function blazeCoverArena(fixture: ReturnType<typeof combatFixture>, targetZ: number, built = true) {
   const { bot, target } = fixture;
   bot.entity.position.set(0.5, 64, 0.5);
@@ -101,7 +84,6 @@ export function blazeCoverArena(fixture: ReturnType<typeof combatFixture>, targe
   return { world, plan };
 }
 
-/** Which of the cover plan's three supported cells a navigation request's goal accepts, if any. */
 export function plannedCoverCell(
   options: Parameters<NavigationRuntime["navigate"]>[0],
   plan: ReturnType<typeof blazeCoverArena>["plan"],
@@ -114,15 +96,10 @@ export function plannedCoverCell(
   );
 }
 
-/** The fixture's carried stack of `name`; combat fixtures list each item once. */
 export function stack(bot: Bot, name: string) {
   return bot.inventory.items().find((item) => item.name === name)!;
 }
 
-/**
- * A player-sized bot at the origin of an open arena, facing a hostile blaze
- * eight blocks along -z, with a navigation fixture that reads the same arena.
- */
 export function blazePreflightFixture(items: readonly string[]) {
   const fixture = combatFixture(items);
   fixture.bot.entity.position.set(0.5, 64, 0.5);
@@ -136,12 +113,10 @@ export function blazePreflightFixture(items: readonly string[]) {
   return { ...fixture, world, navigation };
 }
 
-/** The server's "creepy" metadata flag: an Enderman that is angry at someone. */
 export function setEndermanAnger(bot: Bot, enderman: Entity, angry: boolean) {
   Reflect.set(enderman.metadata, bot.registry.entitiesByName.enderman!.metadataKeys!.indexOf("creepy"), angry);
 }
 
-/** A navigation runtime over a 13x13 stone floor at y=63 that refuses to route. */
 export function navigationFixture(): NavigationRuntime {
   const world = new MemoryWorld();
   for (let x = -6; x <= 6; x++)
@@ -161,7 +136,6 @@ export function navigationFixture(): NavigationRuntime {
   } as unknown as NavigationRuntime;
 }
 
-/** A bow target: holds a bow, and `drawing` drives the server's hand-state flag. */
 export function armWithBow(target: Entity): { drawing: (active: boolean) => void } {
   const metadata: unknown[] = [];
   metadata[8] = 0;
@@ -170,13 +144,6 @@ export function armWithBow(target: Entity): { drawing: (active: boolean) => void
   return { drawing: (active) => (metadata[8] = active ? 0x01 : 0) };
 }
 
-/**
- * A scripted bot fighting target #7 (a zombie `targetDistance` blocks along +x)
- * with a full stack of each of `items`. It records every equipment, item-use,
- * control and attack effect, and its physics clock advances one tick per
- * macrotask while anything listens for `physicsTick`. Test files stop the clocks
- * with `afterEach(stopCombatFixtureClocks)`.
- */
 export function combatFixture(
   items: readonly string[],
   options: { readonly startingHeld?: string; readonly targetDistance?: number } = {},
@@ -191,7 +158,6 @@ export function combatFixture(
   readonly unequipped: string[];
   readonly itemUse: boolean[];
   readonly timeline: string[];
-  /** Every movement control the controller touched; combat is expected to touch none. */
   readonly controls: string[];
   readonly activeControls: Set<string>;
   readonly directAttacks: { count: number };
@@ -223,13 +189,8 @@ export function combatFixture(
     ? { name: options.startingHeld, type: -1 }
     : null;
 
-  // The shared double with this fixture's recorders as overrides. The entity
-  // keeps the bare id, yaw and position these tests were written against: a
-  // test that needs a body size or footing sets it, as blazeCoverArena does.
   const bot: Bot = botFixture(
     {
-      // A full stack of each: one bow or shield, but enough blocks to build a
-      // cover and enough arrows that no test runs out by accident.
       items: items.map((name, type) => ({ name, type, count: registry.itemsByName[name]?.stackSize ?? 1 })),
       slots,
       blocks: () => null,
@@ -295,8 +256,6 @@ export function combatFixture(
     },
   );
   Object.defineProperty(bot, "heldItem", { get: () => heldItem });
-  // Physics is independent of the controller's wait API, as it is on a server.
-  // A new listener starts the fixture clock; the test owns its final cleanup.
   let scheduled: ReturnType<typeof setImmediate> | null = null;
   let stopped = false;
   const schedule = () => {

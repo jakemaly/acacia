@@ -8,20 +8,11 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { startMcpSupervisor } from "./runtime-supervisor.js";
 
-/**
- * The supervisor's liveness windows, shortened from five and twenty seconds.
- * A child's first heartbeat arrives about 0.4 s after spawn even with every
- * case starting at once, so a 1.5 s window still separates a live runtime from
- * a wedged one by more than a second.
- */
 const LIVENESS = { unresponsiveMs: 1_500, incidentHistoryMs: 1_000 };
-/** How long the scheduling-pause case blocks this process: well past the window. */
 const SUPERVISOR_PAUSE_MS = LIVENESS.unresponsiveMs + 1_500;
-/** The fixture's waits, each outlasting the window it must outlast, as the originals did. */
 const FIXTURE_TIMING = {
   wedgeAfterMs: LIVENESS.incidentHistoryMs + 250,
   slowMs: LIVENESS.unresponsiveMs + 1_000,
-  // The child resumes half a second after this process does.
   pauseMs: SUPERVISOR_PAUSE_MS + 500,
 };
 
@@ -32,15 +23,8 @@ const args = [
   JSON.stringify(FIXTURE_TIMING),
 ];
 
-/**
- * A supervisor over the wedged-runtime fixture, with its own incident
- * directory; disposing it closes the supervisor and removes the directory.
- * `failures` records the reports the supervisor would have written to stderr,
- * per supervisor, since the cases run concurrently.
- * `launch` replaces the child command, for the case where the runtime cannot
- * start at all.
- */
-async function supervised(instanceId: string, launch?: (directory: string) => { executable: string; args: string[] }) {
+async function supervised(instanceId: string, launch?: (directory: string) => { executable: string; args: string[] },
+  liveness = LIVENESS) {
   const directory = await mkdtemp(path.join(os.tmpdir(), `mcp-watchdog-${instanceId}-`));
   const child = launch?.(directory) ?? { executable, args };
   const failures: string[] = [];
@@ -51,7 +35,7 @@ async function supervised(instanceId: string, launch?: (directory: string) => { 
     instanceId,
     source: { kind: "unavailable", reason: "test fixture" },
     incidents: { directory, retention: { days: 1, maxBytes: 1024 * 1024 } },
-    liveness: LIVENESS,
+    liveness,
     notices: { stderr: (line) => failures.push(line) },
   });
   const address = supervisor.server.address();
@@ -67,19 +51,14 @@ async function supervised(instanceId: string, launch?: (directory: string) => { 
   };
 }
 
-/** Every test acts only once the runtime is answering for itself. */
 async function whenHealthy(url: string): Promise<void> {
   while (!(await fetch(`${url}/health`)).ok) await delay(20);
 }
 
-/**
- * Tests that each wait out a real, if shortened, liveness window or incident
- * history, and Bun runs node:test cases one at a time. Their runtimes are
- * independent processes, so every case starts when the first of them is
- * reached and each test awaits its own; the file costs the longest window
- * instead of the sum. A case must not block this process, which hosts every
- * supervisor's watchdog.
- */
+async function whenHeartbeat(url: string): Promise<void> {
+  while (!(await (await fetch(`${url}/diagnostics/runtime`)).json()).heartbeat) await delay(25);
+}
+
 function concurrentTests(cases: Record<string, () => Promise<void>>): void {
   let started: Map<string, Promise<void>> | undefined;
   for (const name of Object.keys(cases)) {
@@ -87,7 +66,6 @@ function concurrentTests(cases: Record<string, () => Promise<void>>): void {
       started ??= new Map(
         Object.entries(cases).map(([key, run]) => {
           const running = run();
-          // Its own test reports a failure; until then it is not unhandled.
           running.catch(() => {});
           return [key, running];
         }),
@@ -97,8 +75,6 @@ function concurrentTests(cases: Record<string, () => Promise<void>>): void {
   }
 }
 
-// Blocks this whole process, and with it every supervisor's watchdog, so it
-// runs alone before the concurrent cases start.
 test(
   "a shared scheduling pause gets a fresh liveness window when the supervisor resumes",
   { timeout: 15_000 },
@@ -108,8 +84,6 @@ test(
     await whenHealthy(url);
     await delay(350);
     assert.equal(await (await fetch(`${url}/pause`)).text(), "accepted");
-    // Pause both loops, with the child resuming half a second later. The
-    // supervisor cannot diagnose a child-only hang during its own blind gap.
     await new Promise<void>((resolve) =>
       setTimeout(() => {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SUPERVISOR_PAUSE_MS);
@@ -127,7 +101,6 @@ test(
   },
 );
 
-/** A tool call the fixture answers by wedging or killing its event loop in the named way. */
 async function supervisorSavesFailure(fault: "hang" | "microtask" | "sse-hang" | "crash") {
   await using run = await supervised(fault);
   const { url } = run;
@@ -169,10 +142,34 @@ async function supervisorSavesFailure(fault: "hang" | "microtask" | "sse-hang" |
   assert.match(await subsequent.text(), /"id":74/);
 }
 
+test("a child-only heartbeat gap can recover before the failure deadline", { timeout: 10_000 }, async () => {
+  await using run = await supervised("child-stall", undefined, { ...LIVENESS, unresponsiveMs: 2_000 });
+  await whenHealthy(run.url);
+  await whenHeartbeat(run.url);
+  assert.equal(await (await fetch(`${run.url}/brief-pause`)).text(), "accepted");
+  await delay(1_300);
+  const during = await (await fetch(`${run.url}/diagnostics/runtime`)).json();
+  assert.equal(during.state, "ready");
+  assert.equal(during.heartbeatDelayed, true);
+  await delay(600);
+  assert.equal((await fetch(`${run.url}/health`)).status, 200);
+  const after = await (await fetch(`${run.url}/diagnostics/runtime`)).json();
+  assert.equal(after.heartbeatDelayed, false);
+  assert.deepEqual(run.failures, []);
+});
+
 concurrentTests({
+  "an isolated HTTP reset leaves a healthy child running": async () => {
+    await using run = await supervised("http-reset");
+    await whenHealthy(run.url);
+    assert.equal((await fetch(`${run.url}/http-reset`)).status, 502);
+    assert.equal((await fetch(`${run.url}/health`)).status, 200);
+    assert.deepEqual(run.failures, []);
+  },
   "a synchronous freeze records the last entered operation before the watchdog kills the runtime": async () => {
     await using run = await supervised("sync-attribution");
     await whenHealthy(run.url);
+    await whenHeartbeat(run.url);
     const response = await fetch(`${run.url}/sync-hang`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -190,6 +187,37 @@ concurrentTests({
     assert.match(diagnostic.latest.stack, /wedged-runtime/);
     assert.equal(diagnostic.active.at(-1).phase, "deliberate_spin");
     assert.equal(diagnostic.incomplete, false);
+    assert.ok(records.some((row) => row.kind === "heartbeat"), "The incident retains the child’s pre-stall heartbeat.");
+    const gap = records.find((row) => row.kind === "heartbeat_gap");
+    assert.ok(gap?.lastHeartbeat.memory.rss > 0);
+    if (process.platform === "linux") {
+      const { firstProbe, lastProbe } = gap;
+      assert.equal(firstProbe.thread.state, "R");
+      assert.equal(lastProbe.thread.state, "R");
+      assert.ok(lastProbe.thread.userTicks > firstProbe.thread.userTicks, "The wedged main thread was consuming CPU.");
+    }
+  },
+  "a native wait stands apart from a CPU spin even when both lose heartbeats": async () => {
+    await using run = await supervised("blocked-thread");
+    await whenHealthy(run.url);
+    await whenHeartbeat(run.url);
+    const response = await fetch(`${run.url}/blocking-hang`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 77, method: "tools/call", params: { name: "blocking-hang" } }),
+    });
+    assert.match(await response.text(), /RUNTIME_UNRESPONSIVE/);
+    const status = await (await fetch(`${run.url}/health`)).json();
+    const records = (await readFile(status.runtime.failure.incident.artifact.path, "utf8"))
+      .trim().split("\n").map((line) => JSON.parse(line));
+    const gap = records.find((row) => row.kind === "heartbeat_gap");
+    assert.ok(gap?.lastHeartbeat);
+    if (process.platform === "linux") {
+      const { firstProbe, lastProbe } = gap;
+      assert.ok(["S", "D"].includes(firstProbe.thread.state));
+      assert.ok(["S", "D"].includes(lastProbe.thread.state));
+      assert.equal(lastProbe.thread.userTicks, firstProbe.thread.userTicks, "The sleeping main thread consumed no user CPU.");
+    }
   },
   "a completed synchronous operation is not presented as the active freeze": async () => {
     await using run = await supervised("sync-returned");
@@ -216,9 +244,6 @@ concurrentTests({
     assert.equal(diagnostics.activity.active[0].owner.requestId, 812);
     assert.ok(diagnostics.heartbeat.memory.rss > 0);
 
-    // Outlast the fixture's wedge, whose history has by then aged out; the
-    // health probe below waits on the wedged runtime until the supervisor
-    // declares the failure itself.
     await delay(FIXTURE_TIMING.wedgeAfterMs + 500);
 
     assert.equal((await fetch(`${url}/health`)).status, 503);

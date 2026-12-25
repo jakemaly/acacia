@@ -17,7 +17,6 @@ test("dry mining seals source water, including below the target, while an existi
     answerBlocks(bot, (position) =>
       (position.equals(face) && !sealed) || (wetMiner && position.equals(new Vec3(0, 64, 0)))
         ? "water" : position.equals(target) || position.y < 64 ? "stone" : "air");
-    // No source is visible, so preparation must seal the local face directly.
     bot.world.raycast = () => null;
     const result = await clearMiningWater(bot, target, async (_bot, position) => {
       assert.deepEqual(position, face, row);

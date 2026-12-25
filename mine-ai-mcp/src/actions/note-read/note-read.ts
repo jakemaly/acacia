@@ -21,14 +21,6 @@ export const latestNotesQuery = defineSqlQuery({
   parseRow: parseBotNote,
 });
 
-/**
- * note_read is the narrow form of query_bot_data, but it does not run through
- * that action's implementation: query_bot_data caps a result at 100 rows and
- * 64 KiB and answers with bare columns and rows, while note_read returns up to
- * `n` typed notes through a bound, registered query. Routing one through the
- * other would change what note_read returns, so the two share the bot-data
- * connection and nothing more.
- */
 export function createNoteReadAction(
   data: SqlBotData,
   botId: string,
@@ -36,8 +28,6 @@ export function createNoteReadAction(
 ): OneShotAction<typeof NOTE_READ, NoteReadRequest, NoteReadResult> & {
   readonly queries: readonly SqlQueryCatalogEntry[];
 } {
-  // Old model-authored notes may have copied chat or player names. New notes
-  // remain usable for this runtime without deleting the operator's history.
   const afterNoteId = options.hideExisting
     ? Number(data.read("SELECT COALESCE(MAX(note_id), 0) AS last_id FROM notes WHERE bot_id = ?", botId)[0]?.last_id ?? 0)
     : 0;

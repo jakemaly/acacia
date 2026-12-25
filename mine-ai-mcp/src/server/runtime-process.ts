@@ -1,14 +1,12 @@
 import { reportRuntimeLiveness } from "./runtime-liveness.js";
 import type { RuntimeBootstrap } from "./host.js";
 
-// This private entrypoint can only be booted by the package's supervising host.
 if (!process.send) throw new Error("Start Mine AI MCP through startHost, not its private runtime process.");
 const reporting = reportRuntimeLiveness();
 process.once("disconnect", () => process.exit(1));
 process.once("exit", () => reporting[Symbol.dispose]());
 
 try {
-  // Our parent serializes this typed bootstrap; it is not a public input boundary.
   const { source, configuration }: RuntimeBootstrap = JSON.parse(process.argv[2]!);
   const { startRuntimeHost } = await import("./runtime-host.js");
   const host = await startRuntimeHost(source, { ...configuration, listenHost: "127.0.0.1", listenPort: 0 });

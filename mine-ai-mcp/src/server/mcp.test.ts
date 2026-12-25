@@ -135,7 +135,6 @@ test("records the request before execution and its exact MCP response afterward"
   assert.equal(response.status, "partial");
   assert.ok(response.durationMs >= 0);
   assert.ok(Date.parse(response.respondedAt) >= Date.parse(request.requestedAt));
-  // The log keeps the reply the client saw plus the action's structured result.
   assert.deepEqual(response.response, {
     ...returned,
     result: { status: "partial", error: "half finished", value: 1 },
@@ -177,8 +176,6 @@ test("publishes both response representations without duplicating action data", 
   });
   assert.equal(called.isError, false);
   const content = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(called.content);
-  // The text travels in both places: a client that renders structuredContent
-  // whenever it is present showed an empty envelope for every markdown call.
   assert.deepEqual(markdownStructuredContentSchema.parse(called.structuredContent), {
     response: { format: "markdown", markdown: content[0]?.text },
   });
@@ -197,15 +194,6 @@ test("publishes both response representations without duplicating action data", 
   assert.deepEqual(output.result, { status: "succeeded", value: 2 });
 });
 
-/**
- * A caller that asked for JSON still has to be told why an action stopped.
- *
- * MCP clients render an error from `content`. JSON responses used to leave it
- * empty, so every failure reached the caller as a bare "Unknown error" with the
- * reason stranded in `structuredContent`. Observed on 2026-09-04: a portal
- * build that placed seven obsidian, dug two wrong blocks and reported exactly
- * which cell it was short arrived as two useless words.
- */
 test("keeps partial evidence usable and reports a total stop as an MCP error in both formats", async (t) => {
   const client = await connectedClient(t);
 
@@ -242,7 +230,6 @@ test("keeps partial evidence usable and reports a total stop as an MCP error in 
     status: "failed",
     error: "executor stopped",
   });
-  // A JSON caller is spared duplicated evidence, but never the reason it stopped.
   assert.deepEqual(failed.content, [{ type: "text", text: "test_action failed: executor stopped" }]);
 });
 

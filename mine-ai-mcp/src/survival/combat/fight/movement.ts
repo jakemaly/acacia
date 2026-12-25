@@ -26,8 +26,9 @@ import { defendWhileRetreating } from "../../weapons/retreat-melee.js";
 import { meleeDistance, waitingForDescendingCube, MELEE_RANGE } from "../../perception/combat/reach.js";
 import { isRangedAttacker } from "../../perception/combat/observations.js";
 import { selectRangedLoadout } from "../../weapons/equipment.js";
+import { GUARDED_STRIDE_TICKS, guardedStrideTarget, safeGuardedStride } from "./guard-stride.js";
+import { fortressReturnTarget } from "../../state/fortress-return.js";
 
-/** Routes, stationary support and impulse recovery share one physical movement owner. */
 export class FightMovement {
   readonly footing: SupportedPositionHold;
   crouchingOnMagma = false;
@@ -52,14 +53,15 @@ export class FightMovement {
   }
   readonly volleyStop = {
     reason: "ranged volley needs combat facing",
-    when: () =>
-      this.weapons.volleyActive() &&
-      (meleeDistance(this.scene.bot, this.scene.target) <= MELEE_RANGE || !facing(this.scene.bot, this.scene.target)),
+    when: () => {
+      if (!this.weapons.volleyActive()) return false;
+      const defence = this.weapons.projectileDefence();
+      return meleeDistance(this.scene.bot, this.scene.target) <= MELEE_RANGE ||
+        (defence ? !defence.aligned : !facing(this.scene.bot, this.scene.target));
+    },
   };
   readonly recoverFooting = () =>
     this.scene.execution.run("recover_footing", async () => {
-      // Release the old stationary controller without waiting for the landing
-      // that this recovery now owns. No two loops may drive the same controls.
       this.footing.release();
       try {
         if ((await this.scene.footingRecovery.recover(this.scene.signal, this.protectFooting)) === "failed")
@@ -71,24 +73,71 @@ export class FightMovement {
         this.weapons.itemUse.invalidateShield();
         this.footing.start();
       }
-      // Recovery can interrupt an awaited shield or weapon cooldown. Resume
-      // that wait with a ready guard, rather than leaving it down until the
-      // caller eventually returns to the outer combat loop.
       const loadout = this.weapons.currentLoadout();
       if (loadout.kind === "melee" && loadout.shield) await this.weapons.itemUse.raiseShield();
     });
-  /** The route and the turn must agree on what counts as an attack position.
-   * A firing line only satisfies this route when the turn may actually use the
-   * bow. Arrow collection forbids bow use while the bow stays carried; admitting
-   * its firing line here arrived at once, the melee turn found nothing in reach,
-   * and the fight spun between guard and a zero-length approach without moving. */
+  async advanceUnderGuard(): Promise<boolean> {
+    const { bot, navigation, signal } = this.scene;
+    const loadout = this.weapons.currentLoadout();
+    const returning = fortressReturnTarget(bot);
+    if ((!returning && this.scene.movement !== "pursue") || this.scene.position.plan || this.scene.holdsGround ||
+      this.scene.heightLimitedTarget || this.scene.footingRecovery.needed || !bot.entity.onGround ||
+      !loadout.shield ||
+      this.scene.perception.read().some((contact) => contact.meleeImminent) ||
+      meleeDistance(bot, this.scene.target) <= MELEE_RANGE) return false;
+    if (returning) {
+      const distance = Math.hypot(bot.entity.position.x - returning.x - 0.5, bot.entity.position.z - returning.z - 0.5);
+      if (distance <= 2 || this.scene.boundaryDecision.kind !== "fight") return false;
+    } else if (!this.weapons.itemUse.shieldRaised) return false;
+    const defence = this.weapons.projectileDefence();
+    if (!defence?.projectiles.length) return false;
+    const target = returning ? { ...returning, x: returning.x + 0.5, z: returning.z + 0.5 } : this.scene.target.position;
+    const choice = guardedStrideTarget(bot, navigation.world, target, defence.facing);
+    if (!choice || (!returning && choice.exposedMoving === choice.exposedAtRest && loadout.kind === "bow" &&
+      this.weapons.hasClearShot())) return false;
+    return this.scene.execution.run("guard", async () => {
+      const from = bot.entity.position.clone();
+      this.footing.release();
+      try {
+        await bot.lookAt(defence.facing, true);
+        if (returning) await this.weapons.raiseGuard();
+        if (!this.weapons.itemUse.shieldRaised) return false;
+        await navigation.steer({
+          maximumTicks: GUARDED_STRIDE_TICKS,
+          signal,
+          arrived: () => Math.hypot(bot.entity.position.x - choice.target.x, bot.entity.position.z - choice.target.z) < 0.18,
+          target: () => {
+            if (this.scene.settled() || !bot.entity.onGround || this.scene.footingRecovery.needed ||
+              this.weapons.guardNeedsReplacement() || this.scene.perception.read().some((contact) => contact.meleeImminent) ||
+              canMeleeTarget(bot, this.scene.target)) return null;
+            if (returning && !fortressReturnTarget(bot)) return null;
+            const current = this.weapons.projectileDefence();
+            return safeGuardedStride(bot, navigation.world, choice.target, current?.facing ?? defence.facing) ? choice.target : null;
+          },
+        });
+      } finally {
+        this.footing.start();
+      }
+      const moved = Math.hypot(bot.entity.position.x - from.x, bot.entity.position.z - from.z);
+      if (moved >= 0.18) {
+        this.scene.projectileGuards++;
+        if (!bot.entity.position.floored().equals(from.floored()))
+          this.scene.execution.progress.milestone("route_step", bot.entity.position.floored().toString());
+      }
+      this.scene.reportDecision({ kind: "response", evidence: {
+        boundary: "projectile_guard", stage: "stride_completed", projectileIds: defence.projectiles.map(({ entity }) => entity.id),
+        exposedAtRest: choice.exposedAtRest, exposedMoving: choice.exposedMoving, distanceMoved: moved,
+        ...(returning && { route: "fortress_return", waypoint: { ...returning } }),
+      } });
+      return moved >= 0.18;
+    });
+  }
   readonly approachGoal = (beganOutsideContact: boolean): Goal => {
     const melee = meleeApproachGoal(this.scene.bot, this.scene.target.id, this.scene.navigation.world);
     const permitted = permittedCombatItems(
       combatItemsForTarget(this.scene.bot, this.scene.target),
       this.scene.policy.combat,
     );
-    // Nor while another attacker closes: the turn keeps its sword and guard.
     if (
       !beganOutsideContact ||
       !isRangedAttacker(this.scene.target) ||
@@ -114,18 +163,12 @@ export class FightMovement {
       if (this.scene.settled()) return null;
       await this.footing.stop();
       const stop = new AbortController();
-      // A route admitted out of reach may excavate. Once the target closes,
-      // stop that route even if its intended fighting stance is not safe yet.
-      // The next approach selects existing footing with digging disabled.
       const beganOutsideContact = !canMeleeTarget(this.scene.bot, this.scene.target);
       const watch = () => {
         if (this.scene.footingRecovery.needed) {
           stop.abort("external impulse requires footing recovery");
           return;
         }
-        // Navigation's heading may cover the selected enemy while exposing a
-        // different shooter. Incoming fire needs combat's projectile-facing
-        // guard even when the selected enemy has no ranged attack.
         const defence = this.weapons.currentLoadout().shield ? this.weapons.projectileDefence() : null;
         if (defence && (defence.imminent || !defence.aligned || !guarded)) {
           if (!stop.signal.aborted) this.scene.reportDecision({ kind: "response", evidence: {
@@ -136,13 +179,6 @@ export class FightMovement {
             coversAll: defence.coversAll, aligned: defence.aligned,
           } });
           stop.abort("incoming projectile needs combat facing");
-          // Mineflayer sends this tick's movement as soon as the physicsTick
-          // listeners return, before the guard that takes over can turn. The
-          // route's heading would reach the server first, and vanilla blocks
-          // with the head yaw it held on the tick before the hit: an arrow two
-          // ticks out then lands on the side the route faced away from
-          // (skeleton-arena-crossfire, xfire-base t00002). A forced look
-          // applies synchronously, so this tick carries the guard's facing.
           if (this.weapons.itemUse.shieldRaised)
             void this.scene.bot.lookAt(defence.facing, true).catch((error: unknown) => {
               this.scene.responseRequired.abort(error);
@@ -169,13 +205,6 @@ export class FightMovement {
         else if (this.weapons.currentLoadout().kind === "bow" && this.weapons.hasClearShot())
           stop.abort("target now calls for the carried bow with a clear shot");
       };
-      // Navigation lowers the guard only through the hands: a dig or a
-      // placement swaps or swings the main hand and a door is opened with
-      // it, and Mineflayer clears its use flag on any slot change. A route
-      // that only walked leaves the raised shield, and the five ticks of
-      // readiness already paid for it, intact. Paying readiness again after
-      // every route let a retreating skeleton step out of reach before each
-      // swing: forty-four one-step approaches and four hits in one fight.
       let handsUsed = false;
       const stopObserving = this.scene.navigation.onEvent((event) => {
         if (event.kind === "step_phase" && ["breaking", "placing", "activating"].includes(event.phase))
@@ -185,30 +214,16 @@ export class FightMovement {
       try {
         watch();
         const route = await this.scene.navigation.navigate({
-          // Sprint only between threats; active shield use owns the guarded walk.
           movements: createMovements(this.scene.bot, {
             allowSprinting: !guarded,
-            // Repositioning inside contact must use existing footing, not
-            // excavate or scaffold a fighting stance while the attacker hits.
             allowDigging: beganOutsideContact && this.scene.policy.combat.terrain.dig,
-            // Never scaffold up to a hovering shooter; the bow answers it from
-            // the fighting level instead of stranding the bot on a pillar.
             scaffolding:
               beganOutsideContact && !isRangedAttacker(this.scene.target) && this.scene.policy.combat.terrain.place,
-            // Never drop off a ledge to chase a hovering shooter. A blaze that
-            // descends off the fortress bridge is out of melee reach, not an
-            // invitation into the swarm below it; run 14's twelve-rod attempt
-            // followed one down to y79 and bled out. A dived blaze is answered
-            // by the bow or left unreached, and a walking mob still steps down
-            // the one block an ordinary approach allows.
             maximumDrop: isRangedAttacker(this.scene.target) ? 1 : undefined,
           }),
           goal: this.approachGoal(beganOutsideContact),
           signal: this.scene.signal,
           stopSignal: stop.signal,
-          // This route walks toward the thing the hostile field prices. Paying
-          // that cost here would make the approach detour around its own target
-          // or refuse it outright; combat is exempt by construction.
           stepField: null,
           searchLimits: { maximumRadius: COMBAT_APPROACH_RADIUS },
         });
@@ -260,8 +275,6 @@ export class FightMovement {
         reason: "policy",
         observation: "[COMBAT_CONSTRAINED] Combat retreat is prohibited.",
       };
-    // An incidental creeper can interrupt shielded melee. Releasing the
-    // movement hold alone leaves use-item slowdown on the escape sprint.
     this.weapons.itemUse.lowerShield();
     await this.footing.stop();
     let clearance: Awaited<ReturnType<typeof retreatFromCreepers>>;
@@ -284,8 +297,6 @@ export class FightMovement {
       scene.reportDecision({ kind: "response", evidence: { boundary: "creeper_retreat", ...evidence } });
       this.footing.start();
     }
-    // A local escape limit says nothing about reaching the quarry. Clearance
-    // stays pending and the next shared tactic selects counter-hit or cover.
     scene.reportDecision({ kind: "response", evidence: { boundary: "blast_escape", result: clearance } });
     return null;
   };

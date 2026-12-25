@@ -36,6 +36,7 @@ test("a health stop recovers and continues the same target with accumulated evid
           ...result("cancelled", 2),
           kind: "response_required",
           observation: "Health boundary selected recovery.",
+          response: null,
         };
       }
       return result("died", 3);
@@ -50,6 +51,26 @@ test("a health stop recovers and continues the same target with accumulated evid
   assert.equal(outcome.kind, "died");
   assert.equal(outcome.attacks, 5);
   assert.equal(bot.listenerCount("health"), 0);
+});
+
+test("a hide chosen during a fight is carried out even when the attacker is unseen for a tick", async () => {
+  const bot = Object.assign(new EventEmitter(), { health: 20 }) as unknown as Bot;
+  const transitions: string[] = [];
+  await runEngagement(new AbortController().signal, {
+    ...operations(bot),
+    fight: async () => {
+      transitions.push("fight");
+      return transitions.length === 1
+        ? { ...result("cancelled", 0), kind: "response_required", observation: "Outnumbered.",
+            response: { kind: "hide", threats: [], reason: "cornered" } }
+        : result("died", 1);
+    },
+    recover: async () => {
+      transitions.push("recover");
+      return { kind: "recovered" };
+    },
+  });
+  assert.deepEqual(transitions, ["fight", "recover", "fight"]);
 });
 
 test("blocked recovery reports its capability rather than retrying a wounded fight", async () => {
@@ -194,10 +215,6 @@ test("the selected deflection executes before the quarry fight", async () => {
 });
 
 test("an attacker still on the bot after impossible recovery is fought where it stands", async () => {
-  // combat-proof7 2026-10-20T23-14-14-751Z: the Cave pen at 13 health, with
-  // no blocks, no pickaxe and no regeneration, could neither shelter nor
-  // heal. Its engagement handed back a recovery limit while the skeleton it
-  // was fighting kept shooting, and it ended at 5.
   const bot = Object.assign(new EventEmitter(), { health: 9 }) as unknown as Bot;
   const base = operations(bot);
   const skeleton = {

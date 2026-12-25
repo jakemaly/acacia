@@ -5,7 +5,6 @@ function label(value: string): string {
   return value.replace(/_reflex$/, "").replaceAll("_", " ");
 }
 
-/** Routine replies show outcomes and actionable warnings; JSON retains the full snapshot. */
 export function formatSurvivalStatus(status: SurvivalStatus): string {
   const lines = [`**Vitals:** Health ${status.vitals.health}/20; hunger ${status.vitals.food}/20.`];
   if (status.summary === "dead") lines.push("**Survival:** The bot died.");
@@ -30,7 +29,6 @@ export function formatSurvivalStatus(status: SurvivalStatus): string {
   }
   if (status.policy.constraint) lines.push(`**Survival limitation:** ${status.policy.constraint}`);
 
-  // Missing oxygen is actionable in water, not a routine warning during work on land.
   for (const missing of status.observations.missing) {
     if (missing === "own_air_metadata") {
       if (status.vitals.inWater) {
@@ -47,7 +45,6 @@ export function formatSurvivalStatus(status: SurvivalStatus): string {
   return [...new Set(lines)].join("\n\n");
 }
 
-/** One outcome preview, with observed effects rather than internal phase chatter. */
 export function formatSurvivalOutcome(receipt: SurvivalReceipt): string {
   const object = (value: Facts | undefined): Record<string, Facts> =>
     value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, Facts> : {};

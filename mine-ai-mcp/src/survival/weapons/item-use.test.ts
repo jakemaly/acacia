@@ -10,7 +10,6 @@ test("drawing a bow releases server shield use even after local posture was inva
   const bot = {
     quickBarSlot: 0,
     activateItem: (offHand = false) => {
-      // Native use requests cannot switch hands while another hand is active.
       serverHand ??= offHand ? "shield" : "bow";
     },
     deactivateItem: () => {
@@ -23,7 +22,7 @@ test("drawing a bow releases server shield use even after local posture was inva
   } as unknown as Bot;
   const use = new CombatItemUse(bot, async () => {});
   await use.raiseShield();
-  use.invalidateShield(); // Refused construction did not release the native use.
+  use.invalidateShield();
   using draw = use.drawBow();
   draw.release();
   assert.equal(arrows, 1, "release must fire a bow, not merely lower the still-active shield");

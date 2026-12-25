@@ -8,7 +8,6 @@ import { FightMovement } from "./movement.js";
 import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 
-/** A skeleton six blocks away on flat ground: outside sword reach, inside a clear bow line. */
 function fixture(bow: boolean, attackerClosing = false) {
   const target = {
     id: 7,
@@ -46,10 +45,6 @@ function fixture(bow: boolean, attackerClosing = false) {
 
 test("a carried bow's firing line satisfies the approach only when the policy permits the bow", () => {
   assert.equal(fixture(true), true, "a permitted bow may answer the skeleton from this firing line");
-  // Arrow collection forbids the bow for the whole request. Arriving at once on
-  // a firing line the turn may not use left the bot spinning between guard and
-  // a zero-length approach six blocks from a skeleton it never reached.
   assert.equal(fixture(false), false, "a forbidden bow's firing line is not an attack position");
-  // Nor while another attacker closes: the turn then keeps its sword and guard.
   assert.equal(fixture(true, true), false, "a firing line the turn will not draw from is not an attack position");
 });

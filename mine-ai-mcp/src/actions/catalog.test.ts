@@ -5,15 +5,10 @@ import { temporaryBotData } from "../test-support/bot-data.js";
 import { createActions, type ActionCatalogOptions } from "./index.js";
 import { describeActionTools } from "./describe.js";
 
-/**
- * The published contract of every action, as the MCP client sees it: its name,
- * how it runs, and whether a caller may treat it as read-only or destructive.
- * One table, so a new action is listed here deliberately and an annotation
- * cannot drift on one action without the whole catalogue saying so.
- */
 const PUBLISHED: ReadonlyArray<
   readonly [name: string, execution: string, readOnly: boolean, destructive: boolean | null]
 > = [
+  ["run_objective", "resumable_task", false, true],
   ["set_survival_policy", "control", false, null],
   ["destroy_end_crystal", "resumable_task", false, true],
   ["attack_dragon_perch", "resumable_task", false, true],
@@ -23,10 +18,13 @@ const PUBLISHED: ReadonlyArray<
   ["craft_item", "task", false, true],
   ["drop_item", "task", false, true],
   ["barter", "resumable_task", false, true],
+  ["trade_villager", "task", false, true],
   ["eat_food", "task", false, true],
   ["equip", "task", false, false],
   ["explore_frontier", "resumable_task", false, false],
+  ["fire_resistance", "resumable_task", false, true],
   ["collect_mob_drop", "resumable_task", false, true],
+  ["shear_sheep", "resumable_task", false, false],
   ["hunt_endermen_under_umbrella", "resumable_task", false, true],
   ["activate_portal", "resumable_task", false, true],
   ["locate_stronghold", "resumable_task", false, true],
@@ -58,7 +56,6 @@ const DEBUG_ONLY = [
 ] as const;
 
 function published(t: { after(fn: () => void): void }, options: ActionCatalogOptions = {}) {
-  // Every factory only stores what it is given; nothing here is exercised.
   return createActions(
     {
       bot: botFixture(),
@@ -108,10 +105,6 @@ test("discovery agrees with execution ownership and publishes the async inputs",
   }
 });
 
-// Every tool input is a strict object: a misspelt or invented argument is
-// refused rather than silently ignored, so the model learns its mistake instead
-// of watching the default run. One check over the catalogue replaces the same
-// assertion in each tool's file.
 test("every published input schema refuses an unknown argument", () => {
   for (const tool of describeActionTools()) {
     const parsed = tool.inputSchema.safeParse({ not_an_argument: true });

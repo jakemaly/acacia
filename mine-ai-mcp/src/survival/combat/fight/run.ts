@@ -18,7 +18,6 @@ import { isWindingUpAtBot, meleeImminent } from "../../perception/combat/observa
 function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
-/** Compose one physical fight. The enclosing request owns recovery and resumption. */
 export async function runMobFight(
   environment: FightEnvironment,
   request: FightRequest,
@@ -57,7 +56,6 @@ export async function runMobFight(
         if (tactic.kind === "brace_blast") return blast.brace();
         if (tactic.kind === "constrained") return { ...scene.result("capability_blocked"), reason: "policy" as const,
           observation: "[COMBAT_CONSTRAINED] Blast danger requires withdrawal, but combat retreat is prohibited." };
-        // Clearance is independent of the quarry's death verdict.
         if (tactic.kind === "escape") {
           const threats = tactic.threatIds.map(id => scene.bot.entities[id])
             .filter(entity => entity?.isValid && !scene.perception.resolvedIds.has(entity.id))
@@ -65,7 +63,6 @@ export async function runMobFight(
           const threat = threats.find(entity => entity === scene.target) ?? threats[0];
           if (threat && scene.target !== threat) {
             scene.focus(threat);
-            // Reconsider with the threat's equipment and cornered melee mechanics.
             return null;
           }
           return locomotion.retreat();
@@ -77,21 +74,11 @@ export async function runMobFight(
       if (next) {
         if (scene.observed === "died" || scene.observed === "target_lost") {
           const volley = await scene.tactics.run({ kind: "guard" }, () => weapons.guardFinalVolley());
-          // An arriving blast returns to this same decision/dispatch loop,
-          // including counter-hit and placement when final escape is blocked.
           if (volley.kind === "interrupted") continue;
         }
         outcome = next;
         break;
       }
-      // A step that awaited no physical effect returns inside the same
-      // tick: a target in reach whose body terrain hides, a bystander in
-      // sweep range, a stance without knockback room. Deciding again at
-      // once observes the identical scene, and the loop then runs on
-      // resolved promises alone: physics, packets and the MCP server never
-      // get the thread, the scene can never change, and the server times
-      // the bot out. Blazes behind fortress pillars held the host this way
-      // for minutes on 9 September 2026. One tick lets the scene move.
       if (scene.elapsedTicks === tickBefore) await waitForPhysicsTicks(scene.bot, 1, scene.signal);
     }
   } catch (cause) {
@@ -99,20 +86,14 @@ export async function runMobFight(
       scene.dragonDefense.signal.aborted && !scene.parentSignal.aborted
         ? { ...scene.result("defence_required"), observation: String(scene.dragonDefense.signal.reason) }
         : scene.responseRequired.signal.aborted && !scene.parentSignal.aborted
-          ? { ...scene.result("response_required"), observation: String(scene.responseRequired.signal.reason) }
+          ? { ...scene.result("response_required"), observation: String(scene.responseRequired.signal.reason),
+              response: scene.boundaryDecision?.kind === "respond" ? scene.boundaryDecision.response : null }
           : scene.signal.aborted
             ? scene.result("cancelled")
             : scene.failure(message(cause));
   } finally {
     observation.stopEffects();
   }
-  // A fight that ends with another attacker closing hands over a raised
-  // guard. Lowered here, the next fight's shield blocks only five ticks after
-  // it rises, and a wither skeleton beside a dead partner swung inside that
-  // gap; nor does a blocked swing buy time, since these mobs strike again
-  // within two ticks of it. An owner that is cancelled still releases it.
-  // A bow drawn at the bot is as near: its arrow can leave the next tick
-  // (skeleton-arena-crossfire, xfire-fix1 t00007), and so is one in flight.
   const keepGuard =
     !scene.ownerSignal.aborted &&
     (Object.values(scene.bot.entities).some(

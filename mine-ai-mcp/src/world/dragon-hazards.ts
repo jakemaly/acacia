@@ -11,17 +11,13 @@ export interface DragonCloud {
   readonly radius: number;
 }
 
-/** How far a jump lifts the body above its take-off cell (vanilla peaks near 1.25). */
 export const JUMP_CLEARANCE = 1.3;
 
-/** Vanilla cloud damage checks a horizontal radius and a half-block-high box. */
 export function cloudExposure(cloud: DragonCloud, feet: Position3, jumpClearance = 0): number {
   if (feet.y >= cloud.y + 0.5 || feet.y + 1.8 + jumpClearance <= cloud.y) return 0;
-  // Include the player's half width so routes do not skim the visible edge.
   return Math.max(0, cloud.radius + 0.3 - Math.hypot(feet.x - cloud.x, feet.z - cloud.z));
 }
 
-/** Dragon particles identify native dragon clouds; ordinary potion clouds are not assumed harmful. */
 export function readDragonClouds(bot: Bot): DragonCloud[] {
   const clouds: DragonCloud[] = [];
   for (const entity of Object.values(bot.entities)) {
@@ -36,10 +32,6 @@ export function readDragonClouds(bot: Bot): DragonCloud[] {
   return clouds;
 }
 
-/** Vanilla 1.21.4 perched clouds stay exactly radius five. Fireball clouds
- * start at three and grow toward seven over their lifetime; reserve that
- * footprint once so their per-tick growth does not repeatedly cancel escape.
- * Keep raw observed radii in readDragonClouds for status and shot evidence. */
 export function readDragonCloudHazards(bot: Bot): DragonCloud[] {
   return readDragonClouds(bot).map((cloud) => ({
     ...cloud,
@@ -47,32 +39,16 @@ export function readDragonCloudHazards(bot: Bot): DragonCloud[] {
   }));
 }
 
-/**
- * Native breath lying on the floor beside the feet: within a step of their
- * height and reaching the neighbouring cells. Navigation refuses every step
- * that enters it, yet a body standing a block above its floor is not exposed,
- * so no escape runs and only the breath's going reopens the routes.
- */
 export function breathBesideFeet(bot: Bot, feet: Position3): DragonCloud[] {
   return readDragonCloudHazards(bot).filter((cloud) =>
     Math.abs(cloud.y - feet.y) <= 2 && Math.hypot(feet.x - cloud.x, feet.z - cloud.z) < cloud.radius + 1.3);
 }
 
-/**
- * Native breath that a body standing in any of `stances` would be inside:
- * navigation refuses each such step, so a route through them stays closed
- * until the breath goes, wherever the bot itself stands.
- */
 export function breathOverStances(bot: Bot, stances: readonly Position3[]): DragonCloud[] {
   return readDragonCloudHazards(bot).filter((cloud) =>
     stances.some((feet) => cloudExposure(cloud, { x: feet.x + 0.5, y: feet.y, z: feet.z + 0.5 }) > 0));
 }
 
-/** Native roar (phase 7) precedes flaming (5); the cloud spawns ten ticks
- * into flaming and waits twenty more before damage. Keep the warning through
- * flaming so there is no safe-looking gap before its entity arrives.
- * The native cloud lies 2.5 blocks beyond the head, on the floor beneath it.
- * Seven blocks include the uncertainty in our transmitted-pose head estimate. */
 export function readDragonBreathHazards(bot: Bot): DragonCloud[] {
   const clouds = readDragonCloudHazards(bot);
   for (const dragon of readDragonBodies(bot)) {
@@ -80,14 +56,10 @@ export function readDragonBreathHazards(bot: Bot): DragonCloud[] {
     const outward = dragon.head.minus(dragon.position);
     const length = Math.hypot(outward.x, outward.z);
     const center = dragon.head.offset((outward.x / length) * 2.5, 0, (outward.z / length) * 2.5);
-    // Vanilla searches downward from the head to its supporting floor. Only
-    // loaded terrain supplies that height; never manufacture a safe tunnel.
     for (let y = Math.floor(center.y); y >= 0; y--) {
       const block = bot.blockAt(new Vec3(center.x, y, center.z));
       if (!block) break;
       if (block.boundingBox !== "block") continue;
-      // Once its native cloud arrives, use that observation rather than
-      // retaining a second estimated cloud at a slightly different position.
       const observed =
         dragon.phase === 5 &&
         clouds.some(
@@ -100,7 +72,6 @@ export function readDragonBreathHazards(bot: Bot): DragonCloud[] {
   return clouds;
 }
 
-/** The route and combat read the same geometric predicate, including still-waiting clouds. */
 export function dragonExposure(bot: Bot, feet: Position3): number {
   return readDragonBreathHazards(bot).reduce((sum, cloud) => sum + cloudExposure(cloud, feet), 0);
 }
@@ -124,8 +95,25 @@ function readDragonFireballs(bot: Bot) {
     .map((e) => ({ id: e.id, position: e.position.clone(), velocity: e.velocity.clone() }));
 }
 
-/** Perched head/neck damage boxes and wing knockback boxes from vanilla 1.21.4.
- * Flight history is not transmitted, so this deliberately makes no flying-part claim. */
+interface ProtectedLandingStance {
+  readonly dragon: Bot["entity"];
+  readonly verified: () => boolean;
+  readonly head: () => Vec3 | null;
+}
+const protectedLandingStances = new WeakMap<Bot, ProtectedLandingStance>();
+
+export function protectDragonBedStance(bot: Bot, stance: ProtectedLandingStance, lifetime: AbortSignal): void {
+  if (lifetime.aborted) return;
+  protectedLandingStances.set(bot, stance);
+  lifetime.addEventListener("abort", () => {
+    if (protectedLandingStances.get(bot) === stance) protectedLandingStances.delete(bot);
+  }, { once: true });
+}
+
+function belowLandingBody(feet: Vec3, parent: Vec3, head: Vec3): boolean {
+  return feet.y + 1.8 + 0.5 <= Math.min(parent.y - 2, head.y - 2.5);
+}
+
 export function perchedDragonContact(bot: Bot, feet: Position3): boolean {
   return bodyContact(readDragonBodies(bot), feet);
 }
@@ -150,8 +138,6 @@ function bodyContact(bodies: ReturnType<typeof readDragonBodies>, feet: Position
   return false;
 }
 
-/** Two seconds cover walking clear of a seven-block cloud. Native dragon
- * fireballs accelerate, so constant current velocity predicts danger too late. */
 export function incomingDragonFireballs(bot: Bot, feet = bot.entity.position) {
   return incomingFireballs(readDragonFireballs(bot), feet);
 }
@@ -172,25 +158,20 @@ function incomingFireballs(projectiles: ReturnType<typeof readDragonFireballs>, 
   });
 }
 
-/** A conservative corridor for low flying/charging bodies, not reconstructed
- * flying hitboxes. Three seconds allow walking sideways out of the inflated
- * twelve-block wing corridor before the recorded native charge reaches us. */
 export function incomingDragonBodies(bot: Bot, feet = bot.entity.position) {
   return incomingBodies(readDragonBodies(bot), feet);
 }
 
-function incomingBodies(bodies: ReturnType<typeof readDragonBodies>, feet: Vec3) {
+type DragonBody = ReturnType<typeof readDragonBodies>[number];
+function incomingBodies(bodies: readonly DragonBody[], feet: Vec3, canHoldLanding?: (body: DragonBody, nearby: boolean) => boolean) {
   return bodies.filter((dragon) => {
     if (isDragonPerched(dragon.phase)) return false;
     if (dragon.landingCenter) {
-      // Landing converges on the observed fountain, not a straight velocity
-      // ray. Extrapolating that curved descent repeatedly declared cells under
-      // the arriving wings safe, then steered an idle bot back toward them.
-      // Reserve the same conservative body corridor at the destination and
-      // current body. Its lower bound leaves the prepared low notch usable.
-      return [dragon.position, dragon.landingCenter].some(center =>
+      const nearby = (center: Vec3) =>
         feet.y < center.y + 5 && feet.y + 1.8 > center.y - 5 &&
-        Math.hypot(feet.x - center.x, feet.z - center.z) < 12);
+        Math.hypot(feet.x - center.x, feet.z - center.z) < 12;
+      const actual = nearby(dragon.position);
+      return (actual || nearby(dragon.landingCenter)) && !canHoldLanding?.(dragon, actual);
     }
     const v = dragon.velocity;
     const dx = feet.x - dragon.position.x,
@@ -204,8 +185,6 @@ function incomingBodies(bodies: ReturnType<typeof readDragonBodies>, feet: Vec3)
   });
 }
 
-/** A search must keep its hazard geometry fixed. Its next resolution gets a
- * new identity if moving bodies, projectiles or clouds change the question. */
 export function observeDragonEscape(bot: Bot) {
   const clouds = readDragonBreathHazards(bot).map((c) => ({ ...c, radius: Math.max(7, c.radius) + 0.5 }));
   const bodies = readDragonBodies(bot);
@@ -222,10 +201,18 @@ export function observeDragonEscape(bot: Bot) {
 }
 
 export function dragonDanger(bot: Bot): boolean {
+  const feet = bot.entity.position;
+  const stance = protectedLandingStances.get(bot);
+  const holds = (body: DragonBody, nearby: boolean) => {
+    if (!stance || bot.entities[body.id] !== stance.dragon || !stance.verified()) return false;
+    if (!nearby) return true;
+    const head = stance.head();
+    return head !== null && belowLandingBody(feet, body.position, head);
+  };
   return (
-    dragonExposure(bot, bot.entity.position) > 0 ||
+    dragonExposure(bot, feet) > 0 ||
     incomingDragonFireballs(bot).length > 0 ||
-    incomingDragonBodies(bot).length > 0 ||
-    perchedDragonContact(bot, bot.entity.position)
+    incomingBodies(readDragonBodies(bot), feet, holds).length > 0 ||
+    perchedDragonContact(bot, feet)
   );
 }

@@ -37,11 +37,6 @@ test("protection materials must be registered full-cube placeable blocks", () =>
   assert.equal(isFullCubeBlockItem(bot, "water"), false);
 });
 
-/**
- * Vanilla replaces a fluid cell with the block being placed, source included.
- * That is how a lava face is closed before a target break and how a pour cell
- * is made in solid rock. A *site chosen for* the bot is a different question.
- */
 test("a fluid cell takes a placement, but is never chosen as a site", () => {
   for (const liquid of ["water", "lava"]) {
     assert.equal(isReplaceableForPlacement(block(liquid)), true);

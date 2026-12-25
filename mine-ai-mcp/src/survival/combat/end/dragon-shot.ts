@@ -10,11 +10,9 @@ import { CombatItemUse } from "../../weapons/item-use.js";
 import { equipCombatLoadout, readCombatItems, selectRangedLoadout } from "../../weapons/equipment.js";
 import { EndCore, type EndCombatResult } from "./core.js";
 
-/** Shoots the perched or circling dragon with a bow and reports the hit. */
 export class DragonShot {
   constructor(private readonly end: EndCore) {}
 
-  /** One flight shot from the current footing; no perch preparation or tower chase. */
   async shootDragon(signal: AbortSignal, observation: DragonShotObservation): Promise<EndCombatResult> {
     const bot = this.end.bot;
     const finish = (outcome: EndCombatResult["outcome"], reason: string | null = null): EndCombatResult => {
@@ -28,8 +26,6 @@ export class DragonShot {
         return "[DRAGON_BOW_UNAVAILABLE] Carry a permitted bow and arrows before shooting.";
       return null;
     };
-    // The body pose does not require unsent head/neck flight history. Lead its
-    // centre from observed motion; the parent's 16-wide box is not a hitbox.
     const aim = () => {
       const dragon = observation.target!, velocity = observation.velocity, previousVelocity = observation.previousVelocity;
       if (!velocity || !previousVelocity) { observation.blockedBy = "Waiting for fresh dragon motion."; return null; }
@@ -63,8 +59,6 @@ export class DragonShot {
         signal.throwIfAborted();
         if (observation.died) return finish("dragon_died");
         if (!observation.loaded) return finish("stopped", "Selected dragon is no longer loaded in the original dimension; disappearance is not a kill.");
-        // Reconcile a released arrow before checking equipment or firing again,
-        // including when a hostile reflex consumed the whole observation window.
         if (observation.attacks > 0) {
           if (observation.damageObserved > 0) {
             this.end.execution.progress.confirmedHit(true);
@@ -95,8 +89,6 @@ export class DragonShot {
         await equipCombatLoadout(bot, selectRangedLoadout(permittedCombatItems(readCombatItems(bot), this.end.policy().combat))!);
         await this.end.phase("shoot", async () => {
           using draw = use.drawBow();
-          // Re-aim throughout the charge; a flying dragon moves tens of blocks
-          // during a full draw. Revalidate again at release, after the last tick.
           for (let tick = 0; tick <= 21; tick++) {
             if (!observation.loaded || observation.died || this.end.danger || this.end.footing.needed ||
                 isDragonPerched(observation.nativePhase) || observation.nativePhase === 9 || unavailable()) return;

@@ -8,21 +8,20 @@ import { Vec3 } from "vec3";
 import type { HostileContext } from "./context.js";
 import { observeHostileResponse } from "../../combat/observation.js";
 import { DEFAULT_COMBAT_POLICY } from "../../policy/combat/contract.js";
+import { shieldFacing } from "../../weapons/shield-facing.js";
+import { hasSweepBystander } from "../../weapons/melee.js";
 import { isThreat, observeHostileContact, shouldAvoidEntity, SPIDER_PASSIVE_SKY_LIGHT } from "./threats.js";
 
 interface Mob {
   readonly id: number;
   readonly name: string;
   readonly x: number;
-  /** minecraft-data category; defaults to a hostile. */
   readonly kind?: string;
-  /** minecraft-data type, which the policy must not rely on. */
   readonly type?: string;
   readonly metadata?: readonly unknown[];
 }
 
 test("waiting for contact is distinct from a response constrained by policy", () => {
-  // Beyond reach and the guard's closing allowance: nothing to answer yet.
   const waiting = botWith({ health: 20, mobs: [{ id: 7, name: "zombie", x: 6 }] });
   assert.equal(observeHostileResponse(waiting).kind, "none");
   const contact = botWith({ health: 20, mobs: [{ id: 7, name: "zombie", x: 2 }] });
@@ -37,17 +36,14 @@ test("waiting for contact is distinct from a response constrained by policy", ()
   assert.equal(result.kind, "constrained");
 });
 
-/** Midnight; the fixtures that care about the sun say so. */
 const NIGHT_TICKS = 18_000;
 const NOON_TICKS = 6_000;
 
-/** The 1.21.4 enderman metadata layout, as minecraft-data reports it. */
 const ENDERMAN_METADATA_KEYS = registry.entitiesByName.enderman!.metadataKeys!;
 const CREEPY = ENDERMAN_METADATA_KEYS.indexOf("creepy");
 const STARED_AT = ENDERMAN_METADATA_KEYS.indexOf("stared_at");
 const PIGLIN_METADATA_KEYS = registry.entitiesByName.piglin!.metadataKeys!;
 
-/** Piglin metadata carrying `mob_flags` and, when given, `baby`, at their 1.21.4 indices. */
 function piglinMetadata(flags: unknown, baby?: boolean): unknown[] {
   const metadata: unknown[] = [];
   metadata[PIGLIN_METADATA_KEYS.indexOf("mob_flags")] = flags;
@@ -59,9 +55,7 @@ function botWith(options: {
   readonly health?: number;
   readonly items?: readonly { readonly name: string; readonly count: number }[] | readonly string[];
   readonly mobs?: readonly Mob[];
-  /** Defaults to midnight, so a spider is a threat unless a test says otherwise. */
   readonly timeOfDay?: number;
-  /** Sky light every cell reports, for the daylight-spider rule. */
   readonly skyLight?: number;
   readonly position?: Vec3;
   readonly covered?: boolean | "low_wall";
@@ -93,12 +87,10 @@ function botWith(options: {
     },
     {
       health: options.health ?? 20,
-      // Options are read per call, so a test can open cover or land a cube in place.
       blockAt: () => ({ skyLight: options.skyLight ?? 0, boundingBox: options.air ? "empty" : "block" }),
       world: {
         raycast: (from: Vec3, direction: Vec3) => {
           if (!options.covered) return null;
-          // A wall at x=1, reaching y=1.5: a ray above its top stays clear.
           if (options.covered === "low_wall" && from.y + direction.y / direction.x >= 1.5) return null;
           return { position: new Vec3(1, 0, 0) };
         },
@@ -203,7 +195,6 @@ test("withdrawal retains emergency shelter and does not invent contact with hidd
   );
 });
 
-/** What a directive commits to: the fight's target, or the withdrawal's reason and threats. */
 function summary(directive: ReturnType<typeof observeHostileResponse>) {
   if (directive.kind === "fight") return { kind: directive.kind, targetId: directive.targetId };
   if (directive.kind === "evade" || directive.kind === "hide")
@@ -211,9 +202,6 @@ function summary(directive: ReturnType<typeof observeHostileResponse>) {
   return { kind: directive.kind };
 }
 
-// One zombie in contact, walked down the health ladder: fight above and at
-// engage_min_health, evade below it, hide below critical_health, where a
-// hostile merely in sight is also reason enough to dig in.
 test("the health ladder: fight, fight at the threshold, evade when wounded, hide below the hide bar", () => {
   for (const [name, health, mobs, expected] of [
     ["fights a hostile in contact while above half health", 20, [{ id: 7, name: "zombie", x: 3 }],
@@ -230,7 +218,6 @@ test("the health ladder: fight, fight at the threshold, evade when wounded, hide
     assert.deepEqual(summary(observeHostileResponse(botWith({ health, mobs }))), expected, name);
 });
 
-// Contact range and resolution decide which body, if any, is the fight.
 test("contact range and resolution: no fight before contact or for the dead, the next body after", () => {
   for (const [name, mobs, resolved, expected] of [
     ["does not respond before a hostile enters contact range", [{ id: 7, name: "zombie", x: 9 }], [], { kind: "none" }],
@@ -279,7 +266,7 @@ test("closed cover prevents contact even with a previous attacker or critically 
 });
 
 test("opening cover makes the same nearby hostile eligible immediately", () => {
-  const options = { covered: true, mobs: [{ id: 7, name: "blaze", x: 5 }] };
+  const options = { covered: true, items: ["shield"], mobs: [{ id: 7, name: "blaze", x: 5 }] };
   const bot = botWith(options);
   assert.deepEqual(observeHostileResponse(bot), { kind: "none" });
   options.covered = false;
@@ -302,8 +289,6 @@ test("fights a crowd one body at a time, nearest first", () => {
     }),
   );
 
-  // Being outnumbered is not a condition: the nearest hostile is the target and
-  // the rest stay in the evidence rather than changing the decision.
   assert.equal(directive.kind, "fight");
   if (directive.kind !== "fight") return;
   assert.equal(directive.targetId, 7);
@@ -342,16 +327,6 @@ test("leaves an enderman alone until it turns on the bot", () => {
   assert.equal(struckBack.kind, "fight");
 });
 
-/**
- * Piglins are filed as hostile mobs, but hitting one turns every piglin that
- * can see it, and a baby piglin never attacks anybody at all. Mineflayer names
- * adults and babies alike `piglin`, so the policy cannot tell them apart and
- * must not open the fight.
- *
- * Observed live on 2026-09-04: the bot walked into the Nether, closed on two
- * piglins that had not touched it, killed both without taking a scratch, and
- * angered a bastion holding forty-eight piglins and twelve brutes.
- */
 test("leaves a piglin alone until it turns on the bot", () => {
   const calm = observeHostileResponse(botWith({ mobs: [{ id: 7, name: "piglin", x: 3 }] }));
   const struckBack = observeHostileResponse(
@@ -431,7 +406,6 @@ test("a creeper in a crowd is fought last: the zombie behind it is the target", 
   );
   assert.equal(directive.kind === "fight" ? directive.targetId : directive, 9);
 
-  // Out of contact, the zombie does not yet count; the creeper is the fight.
   const strungOut = observeHostileResponse(
     botWith({
       items: ["iron_sword"],
@@ -461,8 +435,6 @@ test("a bot without a bow evades two creepers in contact; with one it fights the
   const bow = observeHostileResponse(botWith({ items: ["bow", "arrow", "iron_sword"], mobs: pair }));
   assert.equal(bow.kind, "fight");
 
-  // The second creeper counts from anywhere in observation range: a step
-  // outside the contact boundary is a step from being the second fuse.
   const strungOut = observeHostileResponse(
     botWith({
       items: ["iron_sword"],
@@ -474,7 +446,6 @@ test("a bot without a bow evades two creepers in contact; with one it fights the
   );
   assert.equal(strungOut.kind, "evade");
 
-  // Beyond observation range it is not yet part of this encounter.
   const distant = observeHostileResponse(
     botWith({
       items: ["iron_sword"],
@@ -608,19 +579,12 @@ test("hides when the last evade could not get away, whatever the health", () => 
   if (directive.kind === "hide") assert.equal(directive.reason, "cornered");
 });
 
-/**
- * A spider is a hostile by Mineflayer's category at every hour, and vanilla
- * only sends it at anything in the dark. On 2026-09-04 a passive spider
- * standing in the open at fifteen blocks kept the hide trigger armed through
- * an entire morning, from which the bot never recovered.
- */
 test("a spider in daylight is left alone; the same spider at night is a threat", () => {
   const spider = [{ id: 7, name: "spider", x: 3 }] as const;
   const daylight = observeHostileResponse(
     botWith({ mobs: spider, timeOfDay: NOON_TICKS, skyLight: SPIDER_PASSIVE_SKY_LIGHT }),
   );
   const dusk = observeHostileResponse(botWith({ mobs: spider, timeOfDay: NIGHT_TICKS, skyLight: 15 }));
-  // Noon underground: the clock says day and the cell is unlit, so it hunts.
   const cave = observeHostileResponse(
     botWith({ mobs: spider, timeOfDay: NOON_TICKS, skyLight: SPIDER_PASSIVE_SKY_LIGHT - 1 }),
   );
@@ -635,11 +599,6 @@ test("a spider in daylight is left alone; the same spider at night is a threat",
   assert.equal(provoked.kind, "fight", "a spider that bit the bot is fought whatever the sun is doing");
 });
 
-/**
- * The livelock of 2026-09-04: below the hide bar with a hide that could not be
- * built, the policy chose the same hide every tick, and each choice claimed
- * the body and cancelled the model's way out.
- */
 test("a hide that failed here is not chosen again until something has changed", () => {
   const mobs = [{ id: 7, name: "zombie", x: 3 }];
   const options = {
@@ -662,11 +621,6 @@ test("a hide that failed here is not chosen again until something has changed", 
   );
 });
 
-/**
- * Standing still is the better answer only while nothing is landing. The plan
- * that introduced the stand-down said so outright: being hit where the bot
- * stands is worse than the worst evade.
- */
 test("damage re-arms the run even with a failed hide on record", () => {
   const mobs = [{ id: 7, name: "zombie", x: 3 }];
   const options = { health: DEFAULT_COMBAT_POLICY.critical_health - 1, mobs };
@@ -693,8 +647,6 @@ test("a failed hide is not the answer to a failed evade either", () => {
   const spent = observeHostileResponse(bot, context({ blocked: ["evade", "hide"] }));
 
   assert.equal(cornered.kind, "hide");
-  // Healthy and out of holes: back to fighting rather than digging the hole
-  // that already refused to be dug.
   assert.equal(spent.kind, "fight");
 });
 
@@ -790,7 +742,7 @@ test("angry head attention starts defense before a hit, not body orientation or 
     metadata[STARED_AT] = true;
     const bot = botWith({ health, mobs: [{ id: 7, name: "enderman", x: 6, metadata }] });
     const mob = bot.entities[7]!;
-    mob.yaw = -Math.PI / 2; // Body away, head toward this bot.
+    mob.yaw = -Math.PI / 2;
     Reflect.set(mob, "headYaw", Math.PI / 2);
     mob.pitch = Math.atan2(1.62 - 2.55, 6);
     assert.equal(isThreat(bot, mob, context()), true);
@@ -811,10 +763,6 @@ test("angry head attention starts defense before a hit, not body orientation or 
 });
 
 test("an Enderman angry at a mob glancing at the bot is not a pre-hit cue", () => {
-  // Recorded in combat-base 19-33-40-191Z, one second in: an enderman angry
-  // at a held pig (creepy set, stared_at never raised) turned its head onto
-  // the bot between attacks. Its look-at-player goal does that to any player
-  // within eight blocks; only the player-targeting goal raises stared_at.
   const metadata: unknown[] = [];
   metadata[CREEPY] = true;
   const bot = botWith({
@@ -833,12 +781,27 @@ test("an Enderman angry at a mob glancing at the bot is not a pre-hit cue", () =
   assert.equal(isThreat(bot, mob, context()), true, "the same look once its anger is at a player");
 });
 
+test("a second enderman that has turned on the bot is swept and shielded against, a calm one is neither", () => {
+  const metadata: unknown[] = [];
+  const bot = botWith({
+    position: new Vec3(0.5, 0, 0.5),
+    mobs: [{ id: 7, name: "enderman", x: 2, metadata: [] }, { id: 8, name: "enderman", x: 0, metadata }],
+  });
+  bot.entities[7]!.position = new Vec3(2.5, 0, 0.5);
+  bot.entities[8]!.position = new Vec3(0.5, 0, 2.5);
+  const target = bot.entities[7]!;
+  const bearing = () => shieldFacing(bot, target, new Set()).minus(bot.entity.position);
+
+  assert.equal(hasSweepBystander(bot, target), true);
+  assert.ok(Math.abs(bearing().z) < 0.001);
+  metadata[CREEPY] = true;
+  assert.equal(hasSweepBystander(bot, target), true, "anger at another mob");
+  metadata[STARED_AT] = true;
+  assert.equal(hasSweepBystander(bot, target), false);
+  assert.ok(bearing().z > 0.5 && bearing().x > 0.5, "the shield covers both attackers");
+});
+
 test("a wounded bot with a shield and no shelter holds against an enderman rather than running from it", () => {
-  // Recorded in combat-diag2 19-52-26-113Z, 1.34 s in: CliffBot at 6.94
-  // health, no food and so no shelter to recover in, with the enderman that
-  // had just struck it 1.6 blocks off and a block above. An enderman
-  // teleports to its target; the evade this used to choose was caught in
-  // every run and ended in death in four of five.
   const metadata: unknown[] = [];
   metadata[CREEPY] = true;
   metadata[STARED_AT] = true;
@@ -850,7 +813,7 @@ test("a wounded bot with a shield and no shelter holds against an enderman rathe
       mobs: [{ id: 7, name: "enderman", x: 71.4, metadata }],
     });
     bot.entities[7]!.position = new Vec3(71.4, 66, -18.3);
-    bot.food = 17; // Below the regeneration threshold, as the fixture holds it.
+    bot.food = 17;
     const directive = observeHostileResponse(bot, context({ attackers: [7] }));
     if (items.includes("shield")) assert.deepEqual(directive.kind === "fight" ? directive.targetId : directive, 7);
     else assert.equal(directive.kind, "evade", "without a shield, running is still the only answer");

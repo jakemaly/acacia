@@ -14,14 +14,10 @@ function persistentFile(data: SqlBotData): string {
   return data.location.file;
 }
 
-/** A table every isolation test writes its one observation into. */
 function withObservations(data: SqlBotData): SqlBotData {
   data.transaction((database) => database.exec("CREATE TABLE observations (name TEXT PRIMARY KEY) STRICT"));
   return data;
 }
-
-// Every persistent store reports its opening and closing, and every lock
-// failure, to operators; a test's stores report to `storage.log` instead.
 
 test("runtime lock contention reports an error without consuming the watchdog allowance", (t) => {
   const storage = persistentBotData(t);
@@ -49,8 +45,6 @@ test("runtime lock contention reports an error without consuming the watchdog al
       return true;
     },
   );
-  // A broad one-second ceiling distinguishes immediate rejection from the
-  // observed five-second synchronous SQLite wait, without timing normal SQL.
   assert.ok(performance.now() - began < 1000, "Lock contention must not block the runtime for seconds.");
   assert.equal(data.diagnostics().lockFailures, 1, "Diagnostic reads must work while the other writer holds its lock.");
   const reported = storage.log.filter((record) => "sqliteCode" in record && record.sqliteCode === 5);
@@ -74,8 +68,6 @@ test("distinguishes a stale read snapshot from an active competing writer", (t) 
   data.transaction((db) => db.exec("INSERT INTO observations VALUES ('one'), ('two')"));
   const writer = new DatabaseSync(persistentFile(data));
   storage.alsoClose(() => closeSqlDatabase(writer));
-  // Deliberately leave a native cursor open to reproduce SQLITE_BUSY_SNAPSHOT.
-  // isTransaction is false here: that property does not detect this implicit read snapshot.
   const cursor = data.withReadOnlyDatabase((db) => db.prepare("SELECT * FROM observations").iterate());
   try {
     cursor.next();
@@ -123,7 +115,6 @@ test("waits for a transient database lock while configuring persistent storage",
   const initial = storage.open("locked-startup");
   const file = persistentFile(initial);
   initial.close();
-  // Release on another thread: opening SqlBotData blocks this thread in SQLite.
   const locker = new Worker(
     `
     const { DatabaseSync } = require("node:sqlite");
@@ -149,7 +140,6 @@ test("persistent files are stable per world and scope, and neither shares the ot
   const storage = persistentBotData(t);
   const shared = storage.open("local/world");
   const sameShared = storage.open("local/world");
-  // A world id that differs only where the file name would be sanitised.
   const collisionSafeWorld = storage.open("local-world");
   const collector = storage.open("local/world", { kind: "bot", botId: "collector" });
   const builder = storage.open("local/world", { kind: "bot", botId: "builder" });
@@ -160,7 +150,6 @@ test("persistent files are stable per world and scope, and neither shares the ot
   assert.notEqual(persistentFile(collector), persistentFile(builder));
   assert.match(persistentFile(shared), /[\\/]shared[\\/]bot-data\.sqlite$/);
   assert.match(persistentFile(collector), /[\\/]bots[\\/].+[\\/]bot-data\.sqlite$/);
-  // Lifecycle records let an operator correlate a lock with the connection holding this exact file.
   const opened = storage.log.flatMap((record) => ("event" in record && record.event === "opened" ? [record.file] : []));
   for (const data of [shared, collisionSafeWorld, collector, builder])
     assert.ok(opened.includes(persistentFile(data)), `an opened record names ${persistentFile(data)}`);
@@ -259,8 +248,6 @@ test("migrates a version 1 store on open, keeping its notes and dropping retired
   const file = persistentFile(data);
   data.close();
 
-  // Turn the fresh file back into what version 1 left behind: the old cursor
-  // table name, a retired event beside a current one, and a note to keep.
   const database = new DatabaseSync(file);
   database.exec("ALTER TABLE event_read_state RENAME TO notification_state");
   database
@@ -282,13 +269,6 @@ test("migrates a version 1 store on open, keeping its notes and dropping retired
   assert.deepEqual(tables.map((row) => row.name), ["event_read_state"]);
 });
 
-/**
- * A development-era store, world 879121 on the author's machine, had both the
- * old status table and the old response table. Dropping the status table left
- * frontier_navigation pointing at nothing, and the response table's rename then
- * re-checked every view and failed, so the upgrade rolled back and the store
- * could not open at all.
- */
 test("migrates a version 1 store whose views read the status table it replaces", (t) => {
   const storage = persistentBotData(t);
   const data = storage.open("world");

@@ -107,8 +107,6 @@ test("an excavating approach stops when its target reaches an unsafe ledge", asy
   const navigation: NavigationRuntime = {
     ...navigationFixture(),
     navigate: async (options) => {
-      // The route was allowed to dig while the target was far away. It walks
-      // into reach with void behind us before the planned stance is reached.
       fixture.target.position.set(5.5, 64, 0.5);
       fixture.bot.emit("physicsTick");
       stoppedForContact = options.stopSignal?.aborted === true;
@@ -339,8 +337,6 @@ test("a guarded approach that only walked swings without paying shield readiness
     },
   };
   fixture.script.onAttack = () => {
-    // A retreating skeleton steps out of reach in the five ticks a second
-    // readiness wait costs; the guard raised before the route is still up.
     assert.ok(
       fixture.clock.tick <= returnedAt + 2,
       `swing at tick ${fixture.clock.tick} after the route returned at ${returnedAt}`,
@@ -408,7 +404,6 @@ test("a pack member in reach is answered before chasing the requested target, wi
   bot.attack = (entity) => {
     attacked.push(entity.id);
     bot.emit("entityDead", entity);
-    // Dying entities remain valid briefly. They must not hold the guard.
     if (entity.id === contact.id) target.position = new Vec3(2, 64, 0);
   };
   const result = await createCombatController(bot, navigationFixture()).engage(
@@ -455,10 +450,6 @@ test("melee cooldown guards a nearer pack member behind the bot without spending
 });
 
 test("a kill hands the guard over raised while the partner is closing", async () => {
-  // The 2026-10-20 crossing: the first wither skeleton died with its partner
-  // 3.3 blocks off. The release lowered the shield and the next fight raised
-  // it 50 ms later; the partner's swing landed with four ticks of use, one
-  // short of a block. A blocked swing bought no time: the next came 2 ticks on.
   for (const partnered of [true, false]) {
     const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 2 });
     const { bot, target, script } = fixture;
@@ -487,14 +478,9 @@ test("a kill hands the guard over raised while the partner is closing", async ()
 });
 
 test("a kill hands the guard over raised while another shooter draws at the bot", async () => {
-  // skeleton-arena-crossfire, xfire-fix1 2026-10-22T02-33-59-604Z (t00007):
-  // skeleton #191 died while #189 drew at the bot from eleven blocks. The
-  // release lowered the shield, and #189 released a tick later; a guard raised
-  // after that blocks only five ticks on, about when the arrow lands.
   for (const drawing of [true, false]) {
     const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 2 });
     const { bot, target, script } = fixture;
-    // A drawn bow is aimed at a body, not a point.
     Object.assign(bot.entity, { width: 0.6, height: 1.8 });
     bot.entities[8] = {
       ...target, id: 8, name: "skeleton", kind: "Hostile mobs", height: 1.99, position: new Vec3(-11, 64, 0),
@@ -524,9 +510,6 @@ test("a kill hands the guard over raised while another shooter draws at the bot"
 
 for (const lavaBesideCube of [true, false])
   test(`a pursued cube below ${lavaBesideCube ? "at a lava shore is not followed off the shelf" : "away from lava is still approached"}`, async () => {
-    // The 2026-10-20 basalt hunt: a cube bounced off the shelf, the approach
-    // followed it from y 47 to the shore at y 33, and a pack's knockback there
-    // put the bot in the lava (hunts-basalt 2026-10-20T20-32-02-466Z-t00008).
     const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 9 });
     const { bot, target } = fixture;
     const world = new GoalTestWorld();
@@ -560,9 +543,6 @@ for (const lavaBesideCube of [true, false])
 
 for (const fromShelf of [true, false])
   test(`a cube one drop below at a lava shore ${fromShelf ? "is not followed when the hunt began higher" : "is approached by a pursuit begun at that level"}`, async () => {
-    // hunts-basalt-proof 2026-10-20T21-52-36-663Z-t00001: each drop of the
-    // chase from y 47 was within a safe drop of the bot, until the bot stood
-    // at y 35 and dropped to a cube at the shore at y 32 and into the lava.
     const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 9 });
     const { bot, target } = fixture;
     const world = new GoalTestWorld();
@@ -586,9 +566,6 @@ for (const fromShelf of [true, false])
   });
 
 test("a pursued blaze hovering above sword reach is waited for under the guard, not routed to", async () => {
-  // hunts-transit 2026-10-21T04-35-46-887Z-t00005: the blaze's feet rose to
-  // 5.4 blocks above the floor, two approach searches found no stance in
-  // reach, and the hunt gave up; six seconds later it was on the ground.
   const fixture = combatFixture(["iron_sword", "shield"]);
   const { bot, target, script, clock } = fixture;
   Object.assign(target, { name: "blaze", kind: "Hostile mobs", height: 1.8, width: 0.6, metadata: [] });
@@ -667,7 +644,6 @@ test("an exposed cube face still receives contact defense when a ledge hides its
     bot.emit("entityDead", entity);
     if (entity.id === contact.id) {
       target.position = new Vec3(2, 64, 0);
-      // The remaining target walks into the open after the cube dies.
       bot.world.raycast = () => null;
     }
   };
@@ -757,9 +733,6 @@ test(
   async () => {
     const fixture = combatFixture(["iron_sword", "shield"]);
     const { bot, target, clock } = fixture;
-    // Every ray from the eyes to the body hits terrain: a blaze in reach behind
-    // a fortress pillar. The approach's melee goal is already satisfied, so
-    // navigation returns at once, and the step has nothing to await.
     (bot as { world: unknown }).world = { raycast: () => ({ position: new Vec3(1, 64, 0) }) };
     const navigation = {
       ...navigationFixture(),
@@ -775,8 +748,6 @@ test(
     );
     assert.equal(outcome.kind, "target_lost", JSON.stringify(outcome));
     assert.equal(fixture.directAttacks.count, 0);
-    // Without a tick between decisions the loop never reaches tick 8 and the
-    // test times out; with one tick each it ends a decision or two later.
     assert.ok(clock.tick >= 8 && clock.tick <= 12, `ended after ${clock.tick} ticks`);
   },
 );
@@ -964,7 +935,6 @@ test("holds its ground against a flier and swings when it dives into reach", asy
   const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 10, startingHeld: "iron_sword" });
   fixture.target.name = "phantom";
   fixture.script.onWait = () => {
-    // Each tick the phantom closes two blocks; nothing on the ground is asked for a route.
     fixture.target.position = fixture.target.position.offset(-2, 0, 0);
   };
 
@@ -1031,9 +1001,6 @@ for (const threat of ["gap-exposed charge", "incoming fireball"] as const) {
     Reflect.set(fixture.target.metadata, flag, 1);
     let hidden = true;
     fixture.bot.world.raycast = ((_eye, direction, distance) => {
-      // The opening reveals only the nearest face at eye height, while the
-      // ray toward the blaze's centre remains blocked. Short projectile rays
-      // on the bot's side of the wall remain clear.
       if (distance <= 3 || (!hidden && Math.abs(direction.y) < 0.01)) return null;
       return { position: new Vec3(1, 65, 0) };
     }) as Bot["world"]["raycast"];
@@ -1045,7 +1012,6 @@ for (const threat of ["gap-exposed charge", "incoming fireball"] as const) {
       ...navigationFixture(),
       navigate: async (options) => {
         routes++;
-        // Navigation looks away from the target to dig its approach step.
         fixture.bot.entity.yaw = Math.PI / 2;
         fixture.bot.emit("physicsTick");
         stayedOnDig = options.stopSignal?.aborted === false;
@@ -1073,14 +1039,12 @@ for (const threat of ["gap-exposed charge", "incoming fireball"] as const) {
 
 test("a guarded approach stops for a draw from outside the shield's arc, meets it facing, and walks on after", async () => {
   const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 10 });
-  // Looking south along the route while the skeleton is east: outside the arc.
   fixture.bot.entity.yaw = 0;
   const skeleton = armWithBow(fixture.target);
   const stops: string[] = [];
   let ticks = 0;
   fixture.script.onWait = () => {
     ticks += 1;
-    // The draw the route was stopped for clears after a few ticks.
     if (ticks >= 6) skeleton.drawing(false);
   };
   let routes = 0;
@@ -1090,7 +1054,6 @@ test("a guarded approach stops for a draw from outside the shield's arc, meets i
     navigate: async (options: { stopSignal?: AbortSignal }) => {
       routes += 1;
       if (routes === 1) {
-        // Two blocks into the walk the skeleton starts drawing.
         fixture.bot.entity.position = new Vec3(2, 64, 0);
         fixture.bot.entity.yaw = 0;
         skeleton.drawing(true);
@@ -1201,7 +1164,6 @@ for (const name of ["small_fireball", "arrow"]) {
 
 test("a draw inside the shield's arc does not stop the walk while the target remains out of reach", async () => {
   const fixture = combatFixture(["iron_sword", "shield"], { targetDistance: 10 });
-  // Looking east, straight at the skeleton.
   fixture.bot.entity.yaw = -Math.PI / 2;
   const skeleton = armWithBow(fixture.target);
   skeleton.drawing(true);
@@ -1244,7 +1206,6 @@ test("a target that dies during the approach is reported dead, not unreachable",
     ...navigationFixture(),
     cancel: () => undefined,
     navigate: async () => {
-      // An arrow already in flight lands while the route is being planned.
       fixture.bot.emit("entityDead", fixture.target);
       return { status: "stopped", reason: "Entity 7 is not currently observed.", elapsedMs: 1 };
     },
@@ -1270,7 +1231,6 @@ for (const afterRelease of [1, 13]) {
         skeleton.drawing(true);
         await fixture.bot.waitForTicks(1);
         skeleton.drawing(false);
-        // The arrow is now in flight; turn away before the grace period ends.
         await fixture.bot.waitForTicks(afterRelease - 1);
         fixture.bot.entity.yaw = 0;
         await fixture.bot.waitForTicks(1);
@@ -1525,8 +1485,6 @@ for (const species of ["skeleton", "blaze"]) {
       const navigation: NavigationRuntime = {
         ...navigationFixture(),
         navigate: async (options) => {
-          // Navigation owns the traversability verdict. A supported staircase
-          // must not be reclassified as unreachable solely for changing height.
           fixture.bot.entity.position.set(6.5, 64 + rise, 0.5);
           fixture.bot.emit("physicsTick");
           rejectedHeight = options.stopSignal?.aborted === true;

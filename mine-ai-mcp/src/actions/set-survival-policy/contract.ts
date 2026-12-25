@@ -12,7 +12,6 @@ export const SET_SURVIVAL_POLICY_DESCRIPTION =
   "expected_revision comes from survivalPolicy in any reply. Every edit needs a reason in your own words; it is kept beside the override and in the policy's history. " +
   "Waits for affected responses to release the body; does not dig an exit or choose a destination. Fire, breath, and footing reflexes remain independent.";
 
-/** The tool's flat input; the discriminated policy edit schema validates the combination. */
 export const setSurvivalPolicyInputSchema = z.strictObject({
   operation: z
     .enum(["set", "clear", "reset"])

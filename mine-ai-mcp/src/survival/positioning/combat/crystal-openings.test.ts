@@ -6,8 +6,6 @@ import { findCrystalOpenings } from "./crystal-openings.js";
 
 function searchFixture() {
   const world = new MemoryWorld();
-  // Native caged-crystal incident: most standing cells have no firing slit.
-  // A sparse opening must survive the search, even after it yields.
   for (const [x, z] of [[0, 0], [16, 0], [31, 15]]) {
     world.load({ x, y: 57, z }, { stateId: 1 });
     world.load({ x, y: 58, z }, { stateId: 0 });

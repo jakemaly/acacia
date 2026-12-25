@@ -1,7 +1,9 @@
 const OMIT = Symbol('omit');
-const playerListKeys = new Set(['players', 'otherplayers', 'onlineplayers', 'connectedplayers', 'nearbyplayers', 'collectedbyother']);
+const privateKeys = new Set(['players', 'otherplayers', 'onlineplayers', 'connectedplayers', 'nearbyplayers',
+  'collectedbyother', 'username', 'playername', 'chat', 'recentpreview', 'lastdeath']);
 const playerListLine = /^\s*(?:[-*]\s*)?(?:(?:online|nearby|other|connected|active|visible)\s+)?players\b[^:]*:/i;
-const playerListHeading = /^\s*#{1,6}\s+(?:(?:nearby|other)\s+)?players\b/i;
+const privateHeading = /^\s*#{1,6}\s+(?:(?:(?:nearby|other)\s+)?(?:players|chat|notifications)\b|event \d+: player (?:message|death)\b)/i;
+const privateLine = /^\s*(?:[-*]\s*)?(?:chat|whisper|player name|username|last death)\s*:/i;
 
 const keyName = value => String(value).replace(/[^a-z0-9]/gi, '').toLowerCase();
 
@@ -9,7 +11,8 @@ function filterStatusText(text) {
   const trimmed = text.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      return JSON.stringify(filterStatusValue(JSON.parse(text)));
+      const safe = filterStatusValue(JSON.parse(text));
+      return safe === OMIT ? '' : JSON.stringify(safe);
     } catch {}
   }
 
@@ -17,7 +20,7 @@ function filterStatusText(text) {
   let skippingPlayerSection = false;
   let skippingPlayerList = false;
   for (const line of text.split(/\r?\n/)) {
-    if (playerListHeading.test(line)) {
+    if (privateHeading.test(line)) {
       skippingPlayerSection = true;
       continue;
     }
@@ -25,7 +28,7 @@ function filterStatusText(text) {
     if (skippingPlayerSection) continue;
     if (skippingPlayerList && /^\s{2,}[-*]\s/.test(line)) continue;
     skippingPlayerList = false;
-    if (playerListLine.test(line)) {
+    if (playerListLine.test(line) || privateLine.test(line)) {
       skippingPlayerList = /:\s*$/.test(line);
       continue;
     }
@@ -34,23 +37,24 @@ function filterStatusText(text) {
   return lines.join('\n');
 }
 
-function filterStatusValue(value, key = '') {
-  if (playerListKeys.has(keyName(key))) return OMIT;
+function filterStatusValue(value) {
   if (typeof value === 'string') return filterStatusText(value);
   if (Array.isArray(value)) {
     return value.map(item => filterStatusValue(item)).filter(item => item !== OMIT);
   }
   if (!value || typeof value !== 'object') return value;
+  if ([value.type, value.kind].some(kind => ['chat', 'whisper', 'player_message', 'player_death'].includes(kind))) return OMIT;
 
-  const filtered = {};
+  const fields = [];
   for (const [childKey, child] of Object.entries(value)) {
-    if (playerListKeys.has(keyName(childKey))) continue;
-    const safeChild = filterStatusValue(child, childKey);
-    if (safeChild !== OMIT) filtered[childKey] = safeChild;
+    if (privateKeys.has(keyName(childKey))) continue;
+    const safeChild = filterStatusValue(child);
+    if (safeChild !== OMIT) fields.push([childKey, safeChild]);
   }
-  return filtered;
+  return Object.fromEntries(fields);
 }
 
 export function filterStatusPlayers(result) {
-  return filterStatusValue(result) ?? {};
+  const filtered = filterStatusValue(result);
+  return filtered === OMIT ? {} : filtered ?? {};
 }

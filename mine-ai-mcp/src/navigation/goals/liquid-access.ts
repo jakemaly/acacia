@@ -10,7 +10,7 @@ import { obstaclesOf, worldViewRaycaster } from "../world/line-of-sight.js";
 import { blockLabel, samePosition, type BlockPosition, type Position3, type WorldView } from "../world/world.js";
 
 type Liquid = "water" | "lava";
-const SOURCE_SHAPE = [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }];
+const FULL_CELL_SHAPE = [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }];
 
 function dryFooting(world: WorldView, position: Position3): boolean {
   const feet = navigationFeet(position, true);
@@ -41,19 +41,18 @@ function sourceRay(world: WorldView, position: Position3, source: BlockPosition,
   const toward = new Vec3(source.x + 0.5, source.y + 0.9, source.z + 0.5).minus(eye);
   const distance = toward.norm();
   if (distance > USE_RAY_REACH) return null;
-  // Empty buckets stop at source liquid too. A nearer source must not be
-  // mistaken for an unobstructed ray to the requested, more distant source.
   const ray = worldViewRaycaster((x, y, z) => {
     const cell = world.blockAt(x, y, z);
-    return cell.kind === "loaded" && cell.traits.liquid !== null && cell.traits.liquidSource
-      ? SOURCE_SHAPE
-      : obstaclesOf(cell);
+    if (cell.kind === "loaded" &&
+        ((cell.traits.liquid !== null && cell.traits.liquidSource) || cell.traits.liquidUseObstruction)) {
+      return FULL_CELL_SHAPE;
+    }
+    return obstaclesOf(cell);
   });
   const hit = ray.raycast(eye, toward.normalize(), distance);
   return hit ? ("position" in hit ? hit.position : hit) : source;
 }
 
-/** The actual use precondition, shared by goal planning and the bucket's final observation. */
 export function canAccessLiquid(
   world: WorldView,
   position: Position3,
@@ -66,7 +65,6 @@ export function canAccessLiquid(
   return hit !== null && samePosition(hit, source);
 }
 
-/** Reach a source from dry support looking down at it, pricing excavation needed to expose it. */
 export function liquidAccessGoal(sources: readonly BlockPosition[], liquid: Liquid): Goal {
   return {
     resolve(observation) {
@@ -117,7 +115,6 @@ export function liquidAccessGoal(sources: readonly BlockPosition[], liquid: Liqu
                 if (best === null || finish.cost < best.cost) best = finish;
                 break;
               }
-              // Open from above, retaining both the pocket's sides and our floor.
               if (hit.y <= source.y || (hit.x === feet.x && hit.z === feet.z && hit.y < feet.y)) break;
               const excavation = prepareExcavation({
                 world,

@@ -25,9 +25,7 @@ export interface HostOptions {
   readonly version: string;
   readonly connectTimeoutMs: number;
   readonly debugExecuteJavaScript: boolean;
-  /** Slow the bot and stop it sprinting while an item is in use, as the vanilla client does. */
   readonly vanillaItemUseMovement: boolean;
-  /** Defaults to true; false retains the SDK's previous output-schema representation. */
   readonly outputSchemaReferences?: boolean;
   readonly botData: {
     readonly storage: BotDataStorage;
@@ -98,7 +96,6 @@ function positiveInteger(name: string, raw: string): number {
   return value;
 }
 
-/** Narrow an argument to one of its allowed values, so no caller has to assert it later. */
 function choiceArgument<Choice extends string>(name: string, value: string, choices: readonly Choice[]): Choice {
   const choice = choices.find((candidate) => candidate === value);
   if (!choice) {

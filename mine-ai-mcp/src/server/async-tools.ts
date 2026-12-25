@@ -34,7 +34,6 @@ export function isForeground(action: Action): boolean {
   return action.execution.kind === "task" || action.execution.kind === "resumable_task";
 }
 
-/** Protocol tools delegate execution lifetime to the bot-owned service. */
 export function registerAsyncTools(server: Pick<McpServer, "registerTool">, runtime: Runtime, render: Render): void {
   const foreground = runtime.actions.filter(isForeground);
   if (foreground.length === 0) return;
@@ -56,11 +55,9 @@ export function registerAsyncTools(server: Pick<McpServer, "registerTool">, runt
     ]);
   }
 
-  // Initial and subsequent waits share observation, timeout, and retrieval behavior.
   async function wait(actionId: string, timeoutMs: number, signal: AbortSignal) {
     const before = runtime.survivalStatus?.()?.vitals;
     const outcome = await runtime.asyncActions.wait(actionId, timeoutMs, signal);
-    // A settled result carries the policy in force at retrieval, so the Markdown reminder can sit beside its reflex counts.
     if (outcome.state === "settled" && outcome.wakeReason === "settled") {
       const survival = runtime.survivalStatus?.();
       return survival ? { ...outcome, survival } : outcome;

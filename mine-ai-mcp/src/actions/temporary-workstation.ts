@@ -61,7 +61,6 @@ export function workstationOperations(bot: Bot, navigation: NavigationRuntime): 
   };
 }
 
-/** Own only this call's placed block; a failed operation still returns its workstation. */
 export async function useTemporaryWorkstation<Evidence extends object>(
   bot: Bot,
   name: WorkstationName,
@@ -78,8 +77,6 @@ export async function useTemporaryWorkstation<Evidence extends object>(
   if (placement.kind === "no_item" || placement.kind === "no_cell") {
     return failure(`[WORKSTATION_PLACEMENT_FAILED] ${name}: ${placement.kind}.`);
   }
-  // A placement may report unsettled inventory even though the block appeared.
-  // That cell is still ours to recover, but no crafting/cooking may begin.
   const placed = bot.blockAt(placement.position)?.name === name;
   if (!placed) {
     return failure(
@@ -98,7 +95,6 @@ export async function useTemporaryWorkstation<Evidence extends object>(
     context.signal?.throwIfAborted();
     result = failure(`[WORKSTATION_OPERATION_FAILED] ${cause instanceof Error ? cause.message : String(cause)}`);
   } finally {
-    // Cancellation hands the body to the session/reflex. Do not move after that handoff.
     if (!context.signal?.aborted) {
       try {
         const collected = await operations.collect(name, placement.position, context);

@@ -46,8 +46,6 @@ function checkReferences(value: unknown, root: Schema): number {
 
 const annotationKeywords = ["title", "description", "default", "examples", "readOnly", "writeOnly", "deprecated"];
 
-// Compare validation keywords and annotations after expanding references. A repeated
-// ancestor is a recursive backedge, not a reason to expand indefinitely.
 function contract(value: any, root: Schema, ancestors = new Set<object>()): any {
   if (Array.isArray(value)) return value.map((child) => contract(child, root, ancestors));
   if (!value || typeof value !== "object") return value;
@@ -65,7 +63,6 @@ function contract(value: any, root: Schema, ancestors = new Set<object>()): any 
     const { allOf, ...annotations } = result;
     return { ...allOf[0], ...annotations };
   }
-  // Zod can represent a nullable primitive as either a type array or anyOf.
   if (result.anyOf?.length === 2 && Object.keys(result).every((key) => key === "anyOf" || annotationKeywords.includes(key))) {
     const nil = result.anyOf.find((node: Schema) => Object.keys(node).length === 1 && node.type === "null");
     const other = result.anyOf.find((node: Schema) => node !== nil);
@@ -87,15 +84,11 @@ async function connect(t: TestContext, server: McpServer): Promise<Client> {
   return client;
 }
 
-// The public request API fetches the entire catalogue without compiling every
-// large legacy output validator. Ordinary listTools/callTool are tested below.
 const discover = (client: Client) => client.request({ method: "tools/list" }, ListToolsResultSchema);
 
 for (const debugExecuteJavaScript of [false, true]) {
 test(`the complete production catalogue defaults to equivalent reference schemas with an explicit inline fallback (debug=${debugExecuteJavaScript})`, async (t) => {
   const botData = temporaryBotData({ closeAfter: t });
-  // Factories only: no Minecraft connection or action execution. Unused
-  // execution services deliberately cannot be invoked by this test.
   const actions = createActions({ bot: botFixture(), botData,
     budgets: {} as never, frontier: {} as never, navigation: {} as never, strongholdEyeFlights: {} as never,
     combat: { policy: { declareQuarry() {}, reserveArrows() {} } } as never,
@@ -109,7 +102,8 @@ test(`the complete production catalogue defaults to equivalent reference schemas
   const references = await discover(await connect(t, createMinecraftMcpServer(runtime, "TestBot")));
   const explicitReferences = await discover(await connect(t, createMinecraftMcpServer(runtime, "TestBot", { outputSchemaReferences: true })));
   assert.deepEqual(explicitReferences, references);
-  assert.equal(baseline.tools.length, debugExecuteJavaScript ? 40 : 38);
+  assert.equal(baseline.tools.length, debugExecuteJavaScript ? 44 : 42);
+  for (const name of ["trade_villager", "fire_resistance"]) assert.ok(baseline.tools.some(tool => tool.name === name));
   for (let i = 0; i < baseline.tools.length; i++) {
     const { outputSchema: inline, ...before } = baseline.tools[i]!;
     const { outputSchema: refs, ...after } = references.tools[i]!;
@@ -228,7 +222,7 @@ test("an empty session preserves the absence of a tools capability in both modes
 });
 
 async function exercise(client: Client) {
-  const listed = await client.listTools(); // Compiles output validators in SDK 1.30.
+  const listed = await client.listTools();
   const schema = listed.tools[0]!.outputSchema!;
   assert.ok(checkReferences(schema, schema) > 0);
   const validator = new AjvJsonSchemaValidator().getValidator(schema);
@@ -280,8 +274,6 @@ test("server Zod output validation remains active and the SDK rejects invalid su
   await client.listTools();
   assert.equal((await client.callTool({ name: action.name, arguments: {} })).isError, true,
     "McpServer must still reject malformed handler output using Zod");
-  // Bypass only server validation in this adversarial fixture to prove that
-  // an ordinary client actively applies the discovered reference validator.
   server.server.setRequestHandler(CallToolRequestSchema, () => invalid);
   await assert.rejects(client.callTool({ name: action.name, arguments: {} }), /Structured content does not match the tool's output schema/);
 });

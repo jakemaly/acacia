@@ -38,7 +38,6 @@ export function storageConnection(file: string): StorageConnection {
   });
 }
 
-/** SQLite exposes the failing connection, not the process holding its conflicting lock. */
 export class BotDataLockError extends Error {
   readonly code = "BOT_DATA_LOCKED";
 
@@ -54,7 +53,6 @@ export class BotDataLockError extends Error {
   }
 }
 
-/** Node reports errcode; Bun's node:sqlite reports errno. Preserve extended codes such as 517 (BUSY_SNAPSHOT). */
 export function sqliteLock(
   cause: unknown,
 ): { nativeCode: string | null; sqliteCode: number | null; message: string; stack: string | null } | null {

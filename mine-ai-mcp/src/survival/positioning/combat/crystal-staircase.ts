@@ -9,18 +9,7 @@ import { DIG_REACH } from "../../../navigation/movements/excavation.js";
 import { placeBlock } from "../../../world/index.js";
 import type { SurvivalPolicy } from "../../policy/contract.js";
 
-
 import type { CrystalStaircase } from "../../perception/combat/crystal.js";
-/** Fixed clockwise square spiral ending at the north-east attack corner.
- * Treads attach directly to obsidian; only gaps around the tower's round
- * corners need a lower support beside the preceding tread.
- *
- * The tower itself is never excavated. Narrow towers offer a covered stance on
- * the rim, one block below the pedestal's top face, within melee reach. Wider
- * ones put that rim out of reach, and the answer is to step onto the top layer
- * and swing from the disc cell farthest from the crystal that still reaches
- * it: the pedestal shields the lower body there, so the hit is survivable in
- * armor, and mining minutes of obsidian for full cover is not worth it. */
 export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase {
   const center = crystal.floored(), top = center.y - 2;
   if (!crystalBlastCovered(bot, crystal, center.offset(2, -2, -2)))
@@ -33,8 +22,6 @@ export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase 
   }
   if (radius < 1 || radius > 5) throw new Error("[CRYSTAL_TOWER_UNSUPPORTED] Expected an observed native obsidian tower.");
   const edge = radius + 1;
-  // Survey outside the staircase footprint; completed treads cannot raise the
-  // next request's ground estimate and change the spiral's orientation.
   let ground: number | undefined;
   for (let y = top; y >= 1; y--) {
     const block = bot.blockAt(new Vec3(center.x, y, center.z - edge - 3));
@@ -53,7 +40,6 @@ export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase 
     const point = ring[((end - rise + i) % ring.length + ring.length) % ring.length]!;
     path.push(new Vec3(center.x + point.x, ground + 1 + i, center.z + point.z));
   }
-  // Walk the attack column inward only while the top layer leaves it open.
   for (let z = -edge + 1; z <= -2; z++) {
     const cell = new Vec3(center.x + 2, top, center.z + z);
     const block = bot.blockAt(cell);
@@ -76,8 +62,6 @@ export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase 
     const feet = path[i]!;
     const floor = feet.offset(0, -1, 0);
     floors.set(floor.toString(), floor);
-    // Use the native wall, not previously built treads, so retrying produces
-    // the same support layout even after partial construction.
     const wallFace = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => {
       const block = bot.blockAt(floor.offset(x!, 0, z!));
       return block?.name === "obsidian" && block.boundingBox === "block";
@@ -87,7 +71,6 @@ export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase 
       floors.set(support.toString(), support);
     }
   }
-  // Anchor the first tread to observed terrain if this side is lower than the survey.
   const first = path[0]!;
   for (let depth = 1; depth <= 32; depth++) {
     const position = first.offset(0, -depth, 0), block = bot.blockAt(position);
@@ -105,14 +88,11 @@ export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase 
     if (floors.has(position.toString())) throw new Error("Staircase clearance overlaps a tread");
     cells.set(position.toString(), { position, blockName: "air" });
   }
-  // The feet/head clearance above opens the attack corner. Keep the rest of
-  // the cage intact; the attack checks actual reach and line of sight.
   const pedestal = center.offset(0, -1, 0);
   cells.set(pedestal.toString(), { position: pedestal, blockName: bot.blockAt(pedestal)!.name });
   return { cells: [...cells.values()], stance, covered, pedestal, tower, pillarBlocks: rise };
 }
 
-/** Carried blocks from the policy's scaffold list against what a pillar to the stance needs. */
 export function pillarShortfall(bot: Bot, policy: Readonly<SurvivalPolicy>, plan: CrystalStaircase): string | null {
   if (!policy.combat.terrain.place)
     return "[CRYSTAL_PILLAR_CONSTRAINED] The pillar approach places scaffold blocks, which the survival policy's combat.terrain.place prohibits.";
@@ -123,12 +103,9 @@ export function pillarShortfall(bot: Bot, policy: Readonly<SurvivalPolicy>, plan
     : `[CRYSTAL_PILLAR_SHORTFALL] Tower at ${plan.pedestal}: about ${plan.pillarBlocks} scaffold blocks (${names.join(", ")}) are needed to pillar to the stance; carrying ${carried}. Gather at least ${plan.pillarBlocks - carried} more, or use approach "staircase".`;
 }
 
-/** The top-layer cell farthest from the crystal with a clear hit in reach, nearest the rim path on ties. */
 function topStance(bot: Bot, crystal: Vec3, center: Vec3, radius: number, rim: Vec3, eyeAt: (feet: Vec3) => Vec3): Vec3 | null {
   let best: { cell: Vec3; distance: number; walk: number } | null = null;
   for (let x = -radius; x <= radius; x++) for (let z = -radius; z <= radius; z++) {
-    // Guarded towers wrap their crystal in bars two cells out; a stance inside
-    // that ring could only be reached through them.
     if (Math.max(Math.abs(x), Math.abs(z)) < 3) continue;
     const cell = center.offset(x, -1, z);
     if (bot.blockAt(cell.offset(0, -1, 0))?.name !== "obsidian") continue;
@@ -153,7 +130,6 @@ export function staircaseShortfall(bot: Bot, plan: CrystalStaircase): string | n
   return null;
 }
 
-/** Same re-auditing builder as build_structure, under the combat body's owner. */
 export async function buildCrystalStaircase(bot: Bot, navigation: NavigationRuntime,
   policy: Readonly<SurvivalPolicy>, plan: CrystalStaircase, signal: AbortSignal): Promise<string | null> {
   const needsBlocks = plan.cells.some(cell => cell.blockName !== "air" &&
@@ -166,7 +142,6 @@ export async function buildCrystalStaircase(bot: Bot, navigation: NavigationRunt
     cells: plan.cells, removeWrongBlocks: policy.combat.terrain.dig,
     movements: protectedCells => createMovements(bot, {
       allowDigging: policy.combat.terrain.dig, scaffolding: false,
-      // Keep the builder's live set: copying it would let later routes mine newly placed treads.
       protectedCells,
     }),
     route: navigation.navigate, breakInPlace: navigation.breakBlockInPlace,
@@ -180,8 +155,6 @@ export async function buildCrystalStaircase(bot: Bot, navigation: NavigationRunt
   if (result.status === "complete") return null;
   const left = result.cells.filter(cell => cell.state.kind !== "correct");
   const first = left[0];
-  // Name the first wrong cell's own reason: "refused" alone sent a live run's
-  // caller back to retry blind.
   const why = first
     ? `${first.state.kind} at ${JSON.stringify(first.cell.position)}${"reason" in first.state && first.state.reason ? `: ${first.state.reason}` : ""}`
     : "build stopped";

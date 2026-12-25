@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { deferred } from "../../test-support/async.js";
 import { botFixture } from "../../test-support/bot.js";
 import { Vec3 } from "vec3";
 import { placeBlock, type InventoryItem } from "./placement.js";
 import type { WorldBlock } from "../block-classification.js";
 
-/** A creative-mode bot with whatever placement surface the test watches. */
 const placer = (overrides: Record<string, unknown>) => botFixture({ gameMode: "creative" }, overrides);
 
 test("placement settles the last item before another caller can select the emptied stack", async () => {
@@ -101,6 +101,37 @@ test("ordinary placement requests immediate native face aiming", async () => {
   });
   assert.equal(result.kind, "placed");
   assert.deepEqual(controls, [true, false]);
+});
+
+test("fast oriented placement lets Mineflayer send its look before the placement packet", async () => {
+  const target = new Vec3(1, 64, 0);
+  const forced = deferred();
+  let orientationSent = false, placed = false;
+  const bot = placer({
+    look: async (yaw: number, pitch: number, force: boolean) => {
+      assert.equal(yaw, -Math.PI / 2);
+      assert.equal(pitch, 0);
+      assert.equal(force, true);
+      forced.resolve();
+    },
+    blockAt: () => ({ name: placed ? "red_bed" : "air", position: target }),
+    placeBlock: async () => {
+      assert.equal(orientationSent, true);
+      placed = true;
+    },
+  });
+  const pending = placeBlock(bot, {
+    item: { name: "red_bed" } as InventoryItem,
+    support: { name: "stone", position: target.offset(0, -1, 0) } as WorldBlock,
+    face: new Vec3(0, 1, 0), expectedCells: [target], matches: (block) => block.name === "red_bed",
+    lookDirection: new Vec3(1, 0, 0), fastOrientation: true, signal: new AbortController().signal,
+  });
+  await forced.promise;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(placed, false);
+  bot.emit("physicsTick");
+  orientationSent = true;
+  assert.equal((await pending).kind, "placed");
 });
 
 for (const entersDuringAim of [false, true]) {

@@ -32,7 +32,6 @@ export interface MobObservation {
   policyUse(value: "fight" | "recovery"): void;
 }
 
-/** Bind the shared request coordinator to physical responses under one owner's signal. */
 export async function runMobEngagement(
   environment: FightEnvironment,
   targetId: number,
@@ -89,7 +88,6 @@ export async function runMobEngagement(
       observe.policyUse("fight");
     }
   };
-  // Evidence belongs to the engagement, including intervals between physical responses.
   let explosions = 0;
   const onExplosion = () => {
     explosions++;
@@ -107,12 +105,12 @@ export async function runMobEngagement(
         return runMobFight(
           environment,
           {
+            ...options,
             target,
             movement: defending ? "hold" : movement,
             minimumHealth: defending ? 0 : minimumHealth,
             signal,
             ownerSignal: signal,
-            ground: options.ground,
           },
           protectedProgress,
           observe,

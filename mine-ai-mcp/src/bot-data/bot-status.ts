@@ -4,12 +4,10 @@ import { chunkPosition } from "../world/chunks.js";
 import type { SqlBotData } from "./sql-bot-data.js";
 import { snapshotTools, type ToolSnapshot } from "../world/tool-tiers.js";
 
-/** Player inventory window slots that hold worn or off-hand equipment. */
 export const EQUIPMENT_SLOTS = Object.freeze({ head: 5, torso: 6, legs: 7, feet: 8, "off-hand": 45 });
 export type EquipmentSlot = keyof typeof EQUIPMENT_SLOTS;
 export type InventoryLocation = "main" | "hotbar" | EquipmentSlot;
 
-/** Main inventory plus hotbar: the slots `bot.inventory.items()` reports. */
 export const CARRIED_SLOT_COUNT = 36;
 const HOTBAR_START = 36;
 
@@ -19,7 +17,6 @@ export interface InventoryStack {
   readonly name: string;
   readonly count: number;
   readonly held: boolean;
-  /** Null when the item has no reported durability, including ordinary stackable items. */
   readonly durability: { readonly remaining: number; readonly maximum: number } | null;
 }
 
@@ -47,7 +44,6 @@ export interface BotStatusSnapshot {
   readonly updatedAt?: string;
 }
 
-/** Capture the live bot facts represented by main.bot_status and main.bot_inventory. */
 export function snapshotBotStatus(bot: Bot): BotStatusSnapshot {
   const position = bot.entity?.position ?? { x: 0, y: 0, z: 0 };
   const { chunkX, chunkZ } = chunkPosition(position);
@@ -76,12 +72,8 @@ export function snapshotBotStatus(bot: Bot): BotStatusSnapshot {
   };
 }
 
-/** Every slot the connection owner can see, in player-inventory coordinates. */
 export function snapshotInventory(bot: Bot): InventoryStack[] {
   const heldSlot = HOTBAR_START + (bot.quickBarSlot ?? 0);
-  // Container packets update this window's player slots. Mineflayer copies
-  // them back into bot.inventory only on close. Keep published slot numbers
-  // in player-inventory coordinates without mutating Mineflayer's items.
   const window = bot.currentWindow ?? bot.inventory;
   const slotOffset = bot.currentWindow ? bot.currentWindow.inventoryStart - bot.inventory.inventoryStart : 0;
   const carried = (window?.items() ?? []).map((item): InventoryStack => {
@@ -120,12 +112,10 @@ function itemDurability(item: Item): InventoryStack["durability"] {
   return { remaining: Math.max(0, maximum - used), maximum };
 }
 
-/** The stacks occupying the 36 carried slots, as opposed to worn equipment. */
 export function carriedStacks(inventory: readonly InventoryStack[]): InventoryStack[] {
   return inventory.filter((stack) => stack.location === "main" || stack.location === "hotbar");
 }
 
-/** Replace this bot's queryable live-status row and inventory rows in one transaction. */
 export function updateBotStatus(data: SqlBotData, status: BotStatusSnapshot): void {
   const updatedAt = status.updatedAt ?? new Date().toISOString();
   data.transaction((database) => {

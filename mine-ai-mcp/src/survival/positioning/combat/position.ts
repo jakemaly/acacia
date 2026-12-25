@@ -33,22 +33,16 @@ import { isReplaceableForPlacement } from "../../../world/block-classification.j
 
 type Entity = Parameters<Bot["attack"]>[0];
 
-/**
- * Existing combat detour bound: unreachable moving targets otherwise renew
- * search budgets while holding the body indefinitely. Also applies to protection.
- */
 export const COMBAT_APPROACH_RADIUS = 32;
 
 export type ProtectionRefusal =
   | { readonly kind: "materials_missing"; readonly reason: string }
   | { readonly kind: "unreachable"; readonly reason: string };
 
-/** Geometry and movement for one engagement. It never owns shield, aim or attack controls. */
 export class CombatPosition {
   plan: CombatPositionPlan | null = null;
   readonly #origin: Vec3;
 
-  /** The same supported cell navigation reached, including lowered floors. */
   get cell(): Vec3 {
     const { x, y, z } = navigationFeet(this.bot.entity.position, this.bot.entity.onGround);
     return new Vec3(x, y, z);
@@ -58,7 +52,6 @@ export class CombatPosition {
     const scope = this.searchScope();
     return this.answered.find(scope.capability, scope.scope) === null;
   }
-  /** Refuges tried and rejected for this target; each one narrows the next cover search. */
   get rejectedCoverCount(): number {
     return this.answered
       .snapshot()
@@ -98,15 +91,12 @@ export class CombatPosition {
     plan.placements.every(this.canPlaceProtection) &&
     this.answered.find("combat.cover", `target:${this.target.id}:${this.coverKey(plan)}`) === null;
 
-  /** Passable plants are not necessarily replaceable. Price the cells the
-   * server can actually fill before provoking a quarry or starting a wall. */
   private canPlaceProtection = (cell: Vec3): boolean => {
     const observed = this.navigation.world.blockAt(cell.x, cell.y, cell.z);
     const block = observed.kind === "loaded" ? this.bot.registry.blocksByStateId[observed.stateId] : null;
     return isReplaceableForPlacement(block ?? null) && occupiedCell(this.bot, cell) === null;
   };
 
-  /** Reject this geometry for this target position, not the target or the hunt. */
   rejectCover(reason = "The protected position offered no usable attack opening."): void {
     if (this.plan)
       this.answered.remember(
@@ -170,8 +160,6 @@ export class CombatPosition {
 
   roofNeedsRelocation(eyeHeight: number): boolean {
     if (roofEngagementAvailable(this.navigation.world, this.cell, positionThreat(this.bot, this.target), eyeHeight)) return false;
-    // Do not confuse a temporarily distant quarry with an unusable shelter.
-    // Early relocation needs positive evidence of enclosure or a different level.
     return Math.abs(this.cell.y - this.target.position.y) > 3 || PROTECTION_SIDES.every((side) =>
       fullProtectionBlock(this.bot.blockAt(this.cell.plus(side))) ||
       fullProtectionBlock(this.bot.blockAt(this.cell.plus(side).offset(0, 1, 0))));
@@ -183,14 +171,11 @@ export class CombatPosition {
       isUnderEndermanUmbrella(this.bot.entity.position, full);
   }
 
-  /** A complete hunt canopy protects the tucked player regardless of the target's current side. */
   hasHuntUmbrellaProtection(): boolean {
     const full = (cell: Vec3) => fullProtectionBlock(this.bot.blockAt(cell));
     return isUnderEndermanUmbrella(this.bot.entity.position, full);
   }
 
-  /** A failed construction belongs to its site. Knockback can leave another
-   * supported cell, whose roof has not been attempted. */
   roofPreparationFailure() {
     return this.answered.find("combat.roof_preparation", `target:${this.target.id}:cell:${this.cell}`);
   }
@@ -202,7 +187,6 @@ export class CombatPosition {
     );
   }
 
-  /** Read-only construction admission, shared by pursuit preflight and execution. */
   planRoof(opening: RoofOpening): { readonly kind: "ready"; readonly plan: RoofPosition } | ProtectionRefusal {
     if (
       this.hasHeightProtection() &&
@@ -230,12 +214,7 @@ export class CombatPosition {
           kind: "unreachable",
           reason: "[COMBAT_CONSTRAINED] No usable existing roof; construction is prohibited.",
         };
-      // Search the same finite set of positions without the inventory filter to
-      // distinguish missing material from geometry. Existing roofs cost zero.
       const buildable = available > 0 ? findRoof(Infinity).plan : null;
-      // The local search covers six steps. A chase can carry the body further
-      // from a roof that still stands, and with the blocks spent on it the
-      // missing-material verdict would abandon the hunt beside its shelter.
       const standing = findRoofPosition(
         this.navigation.world,
         this.cell,
@@ -283,7 +262,6 @@ export class CombatPosition {
     return this.buildRoof(roof, signal);
   }
 
-  /** A failed local roof search is not a verdict on reachable terrain. */
   async approachRoof(
     opening: () => RoofOpening,
     signal: AbortSignal,
@@ -314,8 +292,6 @@ export class CombatPosition {
         },
       },
       createMovements(this.bot, {
-        // Contact interrupts terrain work through the fight's route watcher.
-        // A sheltered attacker behind a wall does not forbid opening an exit.
         allowDigging: this.policy().terrain.dig,
         scaffolding: this.policy().terrain.place,
         allowSprinting: false,
@@ -330,7 +306,6 @@ export class CombatPosition {
     return this.planRoof(opening());
   }
 
-  /** Build the admitted plan after the controller has observed hostility. */
   async buildRoof(roof: RoofPosition, signal: AbortSignal): Promise<ProtectionRefusal | null> {
     const built = await buildProtection(this.bot, roof.placements, {
       signal,
@@ -366,8 +341,6 @@ export class CombatPosition {
       standingCell(this.navigation.world, plan.protected) &&
       [plan.corner, plan.entrance, plan.fighting].every((cell) => {
         const world = this.navigation.world;
-        // Fire obstructs travel until extinguished; it does not remove the
-        // walls protecting a safe refuge. Solid obstructions still invalidate it.
         return (
           isSafeSupport(world.blockAt(cell.x, cell.y - 1, cell.z)) &&
           (isPassable(world.blockAt(cell.x, cell.y, cell.z)) || this.fireAt(cell)) &&
@@ -381,7 +354,6 @@ export class CombatPosition {
     );
   }
 
-  /** The body remains on this refuge's observed protected return path. */
   canReturn(): boolean {
     const plan = this.plan;
     return (
@@ -404,7 +376,6 @@ export class CombatPosition {
     return findCombatPosition(
       this.navigation.world,
       this.cell,
-      // A deliberate hunt can select a target beyond the nearby-threat census.
       [target, ...this.threats().filter((threat) => threat.id !== target.id)],
       target,
       blocks,
@@ -413,7 +384,6 @@ export class CombatPosition {
     );
   }
 
-  /** Price the same local cover that execution can build, including existing terrain. */
   planCover(): { readonly kind: "ready"; readonly plan: CombatPositionPlan } | ProtectionRefusal {
     const available = this.policy().terrain.place ? countCapBlocks(this.bot) : 0;
     const plan = this.findCover(available);
@@ -435,7 +405,6 @@ export class CombatPosition {
     };
   }
 
-  /** Keep the same refuge and bend while peeking one supported step around its entrance. */
   findAttackOpening(canAttack: (feet: Vec3) => boolean): void {
     const plan = this.plan;
     if (!plan || canAttack(plan.fighting.offset(0.5, 0, 0.5))) return;
@@ -455,7 +424,6 @@ export class CombatPosition {
     if (fighting) this.plan = { ...plan, fighting };
   }
 
-  /** One finite arrangement attempt. Each placement checks the body and the preserved passage again. */
   async establish(signal: AbortSignal, footing: SupportedPositionHold): Promise<ProtectionRefusal | null> {
     const searchScope = this.searchScope();
     let planned = this.planCover();
@@ -482,9 +450,6 @@ export class CombatPosition {
           scaffolding: false,
           allowSprinting: false,
           allowParkour: false,
-          // Seek a verified protected destination using navigation's ordinary
-          // safe descent. A one-block limit strands this search on a two-high
-          // fortress parapet even when the supported floor is reachable.
         }),
         signal,
         footing,
@@ -536,7 +501,6 @@ export class CombatPosition {
       this.plan = plan;
       return this.protected() ? null : reject("The finished position is still exposed or its return path is blocked.");
     } finally {
-      // The engagement still owns this hold, including after a failed build.
       footing.start();
     }
   }
@@ -545,7 +509,6 @@ export class CombatPosition {
     return fireAt(this.bot, cell);
   }
 
-  /** Punch only fire, without excavation, changing tools or releasing the body's hold. */
   async extinguishFireAt(cell: Vec3, signal: AbortSignal): Promise<"clear" | "blocked"> {
     for (const at of [cell, cell.offset(0, 1, 0)]) {
       if ((await extinguishFireAt(this.bot, at, signal, this.policy().terrain.dig)) === "blocked") return "blocked";
@@ -577,8 +540,6 @@ export class CombatPosition {
         stepField: null,
         searchLimits: { maximumRadius: Math.max(4, Math.ceil(cell.distanceTo(this.bot.entity.position)) + 2) },
       });
-      // A hit can arrive as navigation releases its successful route. Finish
-      // that physical handoff before judging the standing-cell postcondition.
       footing.start();
       await footing.stop();
       if (
@@ -603,7 +564,6 @@ export class CombatPosition {
     }
   }
 
-  /** Navigation owns reachability; the supplied goal owns the protection geometry. */
   private async seekPosition(
     goal: Goal,
     movements: MovementPolicy,

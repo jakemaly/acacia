@@ -17,7 +17,6 @@ function kinds(result: BuildResult): string[] {
   return result.cells.map(({ state }) => state.kind);
 }
 
-/** The shell of a 3×3×3 hollow box whose interior is the bot's own cell column. */
 function hollowBox(): [number, number, number][] {
   const shell: [number, number, number][] = [];
   for (let x = 0; x <= 2; x += 1)
@@ -28,7 +27,6 @@ function hollowBox(): [number, number, number][] {
 
 test("places supported cells lowest first from where it stands, and the top row only once its supports exist", async () => {
   const { bot, physics, placements, routes } = structureWorld();
-  // A 2-wide, 3-tall pillar pair with a lintel: the lintel needs the pillars first.
   const structure = cells([
     [2, 66, 0],
     [3, 66, 0],
@@ -101,14 +99,6 @@ test("a sealed box is finished from outside: the bot walks out before the last b
   assert.ok(finalFeet.x < 0 || finalFeet.x > 2 || finalFeet.z < 0 || finalFeet.z > 2, `ended outside, at ${finalFeet}`);
 });
 
-/**
- * The first-entry End fight of 20 October: a fall saved by water left the bot
- * on a staircase support at -37,87,19, standing in the cell its next tread
- * needed. The way out it was given lay two blocks past the corner of the
- * staircase's bounds at its own height, 87, in the air beside the tower, and
- * every search for it ran out of its 2000 ms: "could not step out of the
- * structure", three requests running. The tread beside it was a step away.
- */
 test("a bot standing where a tread belongs steps onto the nearest open stance, not out past the bounds", async () => {
   const { bot, put, physics } = structureWorld({ feet: new Vec3(-37, 87, 19) });
   put(new Vec3(-37, 86, 19), "end_stone");
@@ -133,13 +123,6 @@ test("a bot standing where a tread belongs steps onto the nearest open stance, n
   assert.ok(checked, "the bot was asked to step out");
 });
 
-/**
- * A step-out route that ends without moving the bot, because its goal already
- * held where the bot stood or the body never left the cell, sent the build
- * straight back to the same step-out. Each pass awaited only a route that
- * settled at once, so the loop never yielded: a live End client stopped
- * answering the server mid-staircase and was timed out.
- */
 test("a step-out that leaves the bot where it was stops the build instead of spinning", async () => {
   const { bot, physics } = structureWorld({ feet: new Vec3(2, 64, 0) });
   let routes = 0;
@@ -170,15 +153,6 @@ test("enclosesBot reads a roofed box as sealed and a doorway as open", () => {
   assert.equal(enclosesBot(bot, new Vec3(1, 64, 1), filled, bounds), true, "a wall beyond the doorway seals it again");
 });
 
-/**
- * A cell the run cannot place is named by its own state rather than by a
- * whole-run reason, and the run gives up on it instead of passing over it
- * forever.
- *
- * The unsupported row is the live portal call of 3 September: the two
- * top-middle cells of a frame whose corners were missing, so nothing was beside
- * or below them to place against. The audit said "2 cells still wrong" in 0 ms.
- */
 test("a cell that cannot be placed is reported by its own state, and the run stops without spinning", async () => {
   const refusal = "the server did not update the block";
   const refuse: BuildRequest["place"] = async () => ({ kind: "failed", error: refusal });
@@ -237,11 +211,6 @@ test("a cell that cannot be placed is reported by its own state, and the run sto
   }
 });
 
-/**
- * The live shelter call of 3 September: the upper wall cells held leaves, the
- * request left wrong blocks alone, and the audit said only "4 cells still
- * wrong". The state has to name the block so the next request can ask to dig it.
- */
 test("a wrong block is reported by name when left, and dug first when asked", async () => {
   const { bot, put, physics } = structureWorld();
   put(new Vec3(2, 64, 0), "oak_leaves");
@@ -289,14 +258,6 @@ test("a hidden wrong block is approached from a visible stance instead of perman
   assert.equal(routes.length, 1);
 });
 
-/**
- * The End staircase of 20 October, moved onto this floor 10 east, 1 up and 36
- * south. A route dropped the bot at 4.46,64,1.62, in the cell whose centre
- * sees the clearance cell at 1,63,0 but 0.12 blocks off it, where the bot
- * stood, the ray clipped the ground beside it. The goal said "arrived" from
- * the centre, the work in reach found nothing from the body, and every pass
- * and every retry ended there without moving: "2 passes changed nothing".
- */
 test("the cell the bot stands in is judged from the body, not its centre, so arrival and work agree", async () => {
   const { bot, physics } = structureWorld({ feet: new Vec3(4, 64, 1) });
   bot.entity.position = new Vec3(4.46, 64, 1.62);
@@ -311,8 +272,6 @@ test("the cell the bot stands in is judged from the body, not its centre, so arr
       assert.ok(centred(bot.entity.position), `dug only where the face is seen, not at ${bot.entity.position}`);
       return physics.breakInPlace(request);
     },
-    // The navigator's arrival rule: a goal satisfied where the bot stands ends
-    // the leg there; otherwise walk to the centre of the nearest cell it accepts.
     route: async ({ goal, onArrival }) => {
       for (let legs = 0; legs < 8; legs += 1) {
         const resolved = goal.resolve(here());
@@ -338,12 +297,6 @@ test("the cell the bot stands in is judged from the body, not its centre, so arr
   assert.equal(result.dug, 1);
 });
 
-/**
- * The live portal of 3 September had cobblestone scaffolded up through its
- * interior, which a portal cannot be lit through. A cell asked to be air is
- * dug whether or not wrong blocks may be removed elsewhere, and it is never
- * counted as short of anything.
- */
 test("a cell asked to be air is dug clear without being asked to remove wrong blocks", async () => {
   const { bot, put, physics } = structureWorld();
   put(new Vec3(2, 64, 0), "cobblestone");

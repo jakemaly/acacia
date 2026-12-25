@@ -1,16 +1,3 @@
-/**
- * The live world as navigation sees it: block state ids read from a typed
- * array per chunk section, described by one shared observation per state.
- *
- * Search reads tens of thousands of cells per second, so a lookup must not
- * build a Prismarine `Block`. Instead the view keeps a `Uint16Array` per
- * 16×16×16 section, filled cell by cell as cells are first asked for (a
- * search touches a fraction of the sections it crosses), kept current from
- * `blockUpdate`, and dropped when its column loads or unloads.
- * `observeMineflayerBlock` reduces a state to its collision boxes and the
- * handful of traits planning cares about, once per state id, and is the only
- * place those traits are derived from block names.
- */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import {
@@ -28,7 +15,6 @@ import { damagesOnContact } from "../../world/block-classification.js";
 
 export type MineflayerBlock = NonNullable<ReturnType<Bot["blockAt"]>>;
 
-/** Blocks a player climbs rather than walks through. */
 export const CLIMBABLES = new Set([
   "ladder",
   "vine",
@@ -37,12 +23,6 @@ export const CLIMBABLES = new Set([
   "twisting_vines",
   "twisting_vines_plant",
 ]);
-// Blocks that damage on contact. Upstream's `blocksToAvoid` covers only fire,
-// cobweb, and lava, and only for the cell entered — never the floor — so a
-// magma walkway read as perfectly safe and the bot burned its way across.
-// Blocks whose face answers a right-click. Placing against one operates it
-// instead: the block never lands, the ledger sees no mutation, and the route
-// replans straight back onto the same support.
 const INTERACTIVE = new Set([
   "chest",
   "trapped_chest",
@@ -71,7 +51,6 @@ const INTERACTIVE = new Set([
   "bell",
 ]);
 
-
 function traits(block: MineflayerBlock): BlockTraits {
   const empty = block.boundingBox === "empty";
   const liquid = block.name === "water" ? "water" : block.name === "lava" ? "lava" : null;
@@ -83,25 +62,16 @@ function traits(block: MineflayerBlock): BlockTraits {
       : block.name === "soul_sand"
         ? "short"
         : "normal";
-  // Iron doors and iron trapdoors have no hand interaction: only redstone
-  // opens them. Matching them as openable offers an activate operation that
-  // can never succeed, so execution burns the confirmation deadline and the
-  // route fails where it should simply have planned around the door.
   const openable =
     !block.name.startsWith("iron_") && (block.name.endsWith("_door") || block.name.endsWith("_fence_gate"));
   return {
     empty,
     liquid,
-    // Prismarine models water's integer-looking `level` property as the
-    // registry enum string "0". Accept a numeric zero as well for older
-    // registries and test doubles.
     liquidSource: liquid !== null && (properties.level === "0" || properties.level === 0),
     waterlogged:
       properties.waterlogged === true ||
       properties.waterlogged === "true" ||
       ["seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"].includes(block.name),
-    // The registry gives a waterloggable block the property whatever its
-    // current value, so the key alone answers whether water would sink in.
     waterloggable: "waterlogged" in properties,
     climbable: CLIMBABLES.has(block.name),
     openable,
@@ -111,6 +81,7 @@ function traits(block: MineflayerBlock): BlockTraits {
     falling: block.name === "sand" || block.name === "gravel" || block.name.endsWith("concrete_powder"),
     yielding: block.name === "big_dripleaf",
     damaging: damagesOnContact(block.name),
+    ...((block.name === "tall_grass" || block.name === "short_grass") && { liquidUseObstruction: true }),
     interactive:
       INTERACTIVE.has(block.name) ||
       openable ||
@@ -123,7 +94,6 @@ function traits(block: MineflayerBlock): BlockTraits {
   };
 }
 
-/** Describe one block state as the compact observation planning and policy read. Position-free. */
 export function observeMineflayerBlock(block: MineflayerBlock): LoadedBlock {
   return loadedObservation(
     block.stateId,
@@ -134,7 +104,6 @@ export function observeMineflayerBlock(block: MineflayerBlock): LoadedBlock {
   );
 }
 
-/** Read the bot's world cell by cell as planning does: an observation, or `UNLOADED` where there is no chunk. */
 export function blockReader(bot: Pick<Bot, "blockAt">): (x: number, y: number, z: number) => BlockObservation {
   return (x, y, z) => {
     const block = bot.blockAt(new Vec3(x, y, z));
@@ -142,32 +111,26 @@ export function blockReader(bot: Pick<Bot, "blockAt">): (x: number, y: number, z
   };
 }
 
-/** The Prismarine chunk column surface the section store copies from. */
 interface PrismarineColumn {
   readonly minY: number;
   readonly worldHeight: number;
-  /** Reads with x and z local to the column and y absolute, as Prismarine's column does. */
   getBlockStateId(position: Vec3): number;
 }
 
 interface CachedColumn {
   readonly source: PrismarineColumn;
   readonly minY: number;
-  /** One typed array per 16-block section, made on first use and filled as its cells are read. */
   readonly sections: (Uint16Array | null)[];
 }
 
 const SECTION_CELLS = 16 * 16 * 16;
-/** A cell the store has not read from Prismarine yet; no block state has this id. */
 const UNREAD = 0xffff;
-/** The one position handed to Prismarine, reused so a lookup allocates nothing. */
 const CURSOR = new Vec3(0, 0, 0);
 
 function columnKey(chunkX: number, chunkZ: number): number {
   return packKey(chunkX, 0, chunkZ);
 }
 
-/** Prismarine's section layout: y, then z, then x. */
 function cellIndex(x: number, y: number, z: number): number {
   return ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
 }
@@ -175,10 +138,8 @@ function cellIndex(x: number, y: number, z: number): number {
 export class MineflayerWorldView implements WorldView {
   readonly #listeners = new Set<(change: WorldChange) => void>();
   readonly #columns = new Map<number, CachedColumn>();
-  /** The column of the last lookup: search reads the same one hundreds of times in a row. */
   #lastColumnKey = -1;
   #lastColumn: CachedColumn | null = null;
-  /** One shared observation per block state id, built on first sight. */
   readonly #observations: BlockObservation[] = [];
   readonly #Block: ReturnType<typeof blockClass>;
   #revision = 0;
@@ -198,7 +159,6 @@ export class MineflayerWorldView implements WorldView {
     const column = this.#column(x >> 4, z >> 4);
     if (!column) return UNLOADED;
     const sectionIndex = (y - column.minY) >> 4;
-    // Prismarine reads above and below the world as air.
     if (sectionIndex < 0 || sectionIndex >= column.sections.length) return this.#observation(0);
     const section = (column.sections[sectionIndex] ??= new Uint16Array(SECTION_CELLS).fill(UNREAD));
     const index = cellIndex(x, y, z);
@@ -247,7 +207,6 @@ export class MineflayerWorldView implements WorldView {
   }
 
   #loadColumn(chunkX: number, chunkZ: number, key: number): CachedColumn | null {
-    // `WorldSync.getColumn` is synchronous at runtime; Prismarine's typings only declare the async world's.
     const world = this.bot.world as unknown as { getColumn(chunkX: number, chunkZ: number): PrismarineColumn | null };
     const source = world.getColumn(chunkX, chunkZ);
     if (!source) return null;

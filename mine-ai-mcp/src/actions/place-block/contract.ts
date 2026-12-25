@@ -18,7 +18,6 @@ export const placeBlockInputSchema = z.strictObject({
 
 export interface PlaceBlockRequest {
   readonly blockName: string;
-  /** Null when the action chooses the cell itself. */
   readonly target: { readonly x: number; readonly y: number; readonly z: number } | null;
 }
 
@@ -47,7 +46,6 @@ export const blockPlacementEvidenceSchema = z.strictObject({
   afterBlock: z.string().nullable(),
   inventoryBefore: z.number().int().nonnegative(),
   inventoryAfter: z.number().int().nonnegative(),
-  /** Whether `inventoryAfter` is the count the action expected; false when the server had not sent it in time. */
   confirmed: z.boolean(),
   placed: z.boolean(),
   support: positionSchema.optional(),

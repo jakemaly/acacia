@@ -3,7 +3,6 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { ExecutionScope, observeExecution, type ExecutionEvent } from "./execution-scope.js";
 
-/** Every execution event, until the scope that declared it ends. */
 function recordExecution() {
   const events: ExecutionEvent[] = [];
   const remove = observeExecution((event) => events.push(event));
@@ -17,8 +16,6 @@ test("resolved-promise decisions yield to timers and become cancellable", async 
   const timer = setTimeout(() => abort.abort(new Error("operator cancellation")), 5);
   try {
     await assert.rejects(async () => {
-      // Finite independent bound makes a broken checkpoint fail this test
-      // instead of starving the test runner's own timeout forever.
       const until = performance.now() + 500;
       while (performance.now() < until) await execution.checkpoint(abort.signal);
     }, /operator cancellation/);

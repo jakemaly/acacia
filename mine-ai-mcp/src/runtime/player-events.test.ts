@@ -1,5 +1,6 @@
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { readRecentEvents } from "../actions/read-recent-events/read-recent-events.js";
 import { readLastDeath, readNotificationSummary } from "../bot-data/index.js";
@@ -16,7 +17,7 @@ test("incoming chat and whispers do not enter the agent's event stream", (t) => 
   const data = temporaryBotData({ botId: bot.username, closeAfter: t });
   const stop = observePlayerEvents(bot, data, () => undefined);
   t.after(stop);
-  bot.emit("chat", "aycelol", "private spectator message", null, {} as never, null);
+  bot.emit("chat", "Visitor", "private spectator message", null, {} as never, null);
   bot.emit("whisper", "OtherPlayer", "private whisper", null, {} as never, null);
   assert.deepEqual(readNotificationSummary(data, bot.username), { unreadCount: 0 });
   assert.deepEqual(readRecentEvents(data, bot.username, 50).events, []);
@@ -67,6 +68,22 @@ test("death requests cancellation once, records one event, and detaches without 
   assert.equal(unrelatedDeaths, 2);
   assert.deepEqual(cancellations, ["RuntimeBot died."]);
   assert.equal(readRecentEvents(data, bot.username, 50).events.length, 0);
+});
+
+test("native death cancellation and model events do not expose a player named in the server cause", (t) => {
+  const bot = playerBot();
+  const client = new EventEmitter();
+  Object.assign(bot, { _client: client });
+  const data = temporaryBotData({ botId: bot.username, closeAfter: t });
+  const privateName = "SpectatorFromDeathPacket";
+  const causes: string[] = [];
+  t.after(observePlayerEvents(bot, data, (reason) => causes.push(reason)));
+  client.emit("death_combat_event", { message: { text: `The bot died next to ${privateName}.` } });
+  bot.emit("death");
+
+  assert.deepEqual(causes, ["MineAI died."]);
+  assert.doesNotMatch(JSON.stringify(readRecentEvents(data, bot.username, 50)), /SpectatorFromDeathPacket/);
+  assert.match(readLastDeath(data, bot.username)?.cause ?? "", /SpectatorFromDeathPacket/);
 });
 
 test("a respawn into another dimension records one event; a respawn in the same dimension records none", (t) => {

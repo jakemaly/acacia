@@ -1,13 +1,3 @@
-/**
- * The bot as the engine sees it: what it can observe of the bot, and what it
- * can do to it.
- *
- * This is the one port at the Mineflayer boundary. The run, search, and the
- * executor are written against it and never against a Mineflayer `Bot`,
- * which is what lets them run under a fake. The production implementation is
- * `mineflayer/bot.ts`; the test double is `test-support/navigation.ts`.
- * Nothing in this file may import Mineflayer.
- */
 import type {
   MovementControlIntent,
   MovementController,
@@ -30,9 +20,7 @@ export type MovementPreparation =
   | { readonly kind: "failed"; readonly observation: string };
 
 export interface NavigationBot {
-  /** One reading of the bot and what is around it; see `NavigationObservation`. */
   observe(): NavigationObservation;
-  /** The per-physics-tick position and velocity sample that movement controllers steer by. */
   movementSnapshot(): MovementSnapshot;
   prepareMovement(
     step: PlannedStep,
@@ -51,9 +39,7 @@ export interface NavigationBot {
     signal: AbortSignal,
   ): EffectHandle;
   stabilize(signal: AbortSignal): Promise<{ kind: "stable" } | { kind: "failed"; observation: string }>;
-  /** Fit the body inside its current stance before a neighbouring passage can close. */
   centerOnCell(cell: Position3, signal: AbortSignal): Promise<boolean>;
-  /** Retain supported footing or the water column while calculating; release before moving. */
   holdPosition(world: WorldView): () => void;
   clearOwnedControls(): void;
   readonly ownedControlCount: number;

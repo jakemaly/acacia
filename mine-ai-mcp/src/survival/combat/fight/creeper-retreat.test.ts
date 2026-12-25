@@ -17,7 +17,6 @@ test("an escape with no physical progress expires without claiming clearance", a
   let ticks = 0;
   const clearance = new CreeperClearance(bot);
   {
-    // Physics stops here: the cancellation below must settle without another tick.
     using _physics = physicsEveryMillisecond(bot, () => ticks++);
     assert.equal(await retreatFromCreepers(bot, new AbortController().signal, () => false,
       { clearance, tick: () => ticks, dead: new Set() }), "expired");
@@ -44,18 +43,10 @@ test("a retreat releases sprint even when enabling forward movement fails", asyn
 
   await assert.rejects(retreatFromCreepers(bot, new AbortController().signal, () => false), /forward rejected/);
 
-  // Both controls end released; the order is only DisposableStack's unwinding.
   assert.equal(controls.get("forward"), false);
   assert.equal(controls.get("sprint"), false);
 });
 
-/**
- * The playthrough observation behind creeper-retreat-interception: escaping a
- * fuse froze crowd awareness, so a mob that stepped into the escape line after
- * the heading was committed was run straight into. Here a held husk appears
- * 2.5 blocks down the committed line on the third tick of a retreat from a
- * creeper three blocks east.
- */
 test("a hostile stepping into the committed escape line turns the retreat around it, never toward the fuse", async () => {
   const bot = botFixture();
   bot.entity.position.set(0, 64, 0);
@@ -82,7 +73,6 @@ test("a hostile stepping into the committed escape line turns the retreat around
   const before = headings.filter(({ tick }) => tick < 3);
   const after = headings.filter(({ tick }) => tick >= 3);
   assert.ok(before.length > 0 && after.length > 0);
-  // Committed straight away from the fuse, which is the line the husk entered.
   assert.ok(before.every(({ heading }) => heading.x < -0.99));
   const away = bot.entity.position.minus(creeper);
   for (const { heading } of after) {
@@ -95,11 +85,6 @@ test("a hostile stepping into the committed escape line turns the retreat around
 });
 
 test("the sprint clear holds once every creeper is past clearance, so a lagging creeper keeps its chase", async () => {
-  // Recorded in combat-diag2 19-54-43-579Z as the sprint began: the target
-  // creeper 4.1 blocks east closing at 0.124 blocks a tick, the other 2.2
-  // blocks off with its fuse lit for another eleven ticks and then standing
-  // where it was. The bot sprinted 0.27 blocks a tick. A creeper chases a
-  // player only within its sixteen-block follow range.
   const bot = botFixture();
   bot.entity.position.set(2.3, 64, 0.5);
   const swell = bot.registry.entitiesByName.creeper!.metadataKeys!.indexOf("swell_dir");

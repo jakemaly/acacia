@@ -38,7 +38,6 @@ test("restoration waits for the whole opening to be acknowledged, and stops once
   assert.equal(passages.nextToClose(observation(3)), null, "Never toggle a door that still reads closed.");
   assert.match(passages.pending(observation(3))[0]!.observation, /not been confirmed/);
 
-  // One half open is not the door open: toggling now would close the other.
   world.load(
     { ...position, y: 64 },
     { stateId: 3, traits: { activationGroup: "oak_door", openable: true, open: true, upperHalf: true } },

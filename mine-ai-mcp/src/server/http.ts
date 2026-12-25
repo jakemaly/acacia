@@ -1,8 +1,3 @@
-/**
- * Persistent localhost Streamable HTTP transport for the Minecraft MCP
- * adapter. MCP client sessions are disposable; the supplied Minecraft action
- * session belongs to the process hosting this application.
- */
 import { randomUUID } from "node:crypto";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from
@@ -10,7 +5,6 @@ import { StreamableHTTPServerTransport } from
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 
-/** The transport host needs lifecycle operations, not one SDK build's nominal server class. */
 export interface MinecraftMcpHostedServer {
   connect(transport: Transport): Promise<void>;
   close(): Promise<void>;
@@ -30,15 +24,6 @@ export interface MinecraftMcpHttpApplicationOptions {
   log?(message: string): void;
 }
 
-/**
- * Purpose: Host any number of short-lived MCP client sessions above one
- * process-owned Minecraft session without coupling transport closure to bot
- * shutdown.
- *
- * Removal condition: Delete when the MCP SDK provides an equivalent
- * multi-session localhost application host with origin validation and explicit
- * lifecycle cleanup.
- */
 export function createMinecraftMcpHttpApplication(
   options: MinecraftMcpHttpApplicationOptions,
 ) {
@@ -80,7 +65,6 @@ export function createMinecraftMcpHttpApplication(
         return;
       }
     } catch {
-      // The invalid origin is rejected below.
     }
     response.status(403).json({
       error: "Minecraft MCP accepts requests only from localhost origins.",
@@ -171,8 +155,6 @@ export function createMinecraftMcpHttpApplication(
     }
   });
 
-  // A GET opens a session's server-to-client stream and a DELETE ends the
-  // session; either way the transport does the work once the session is found.
   for (const method of ["get", "delete"] as const) {
     app[method]("/mcp", async (request, response) => {
       const sessionId = request.headers["mcp-session-id"];

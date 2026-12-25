@@ -39,7 +39,6 @@ export interface FootingRecoverySnapshot {
   readonly reason?: string;
 }
 
-/** Remembers support across owners; only recover() is allowed to drive the body. */
 export class FootingRecovery implements Disposable {
   #support: BlockPosition | null = null;
   #state: FootingRecoverySnapshot | null = null;
@@ -95,8 +94,6 @@ export class FootingRecovery implements Disposable {
     }
     this.#peakY = this.bot.entity.position.y;
     const support = safeSupportingCell(this.world, this.bot.entity.position);
-    // A grounded body can overlap the lava beside its last scaffold. That
-    // unsafe observation must not erase the last known landing to recover to.
     if (support) this.#support = support;
   };
 
@@ -120,7 +117,6 @@ export class FootingRecovery implements Disposable {
     this.#state = { phase: "pending", support: { ...this.#support }, impulse, startedAt: Date.now(), placement: null };
   };
 
-  /** One exclusive owner corrects movement and, if needed, extends the nearby floor. */
   async recover(parentSignal: AbortSignal, protect?: () => Promise<void>): Promise<"landed" | "failed"> {
     if (this.bucketNeeded && !this.#running) return this.#recoverWater(parentSignal);
     const initial = this.#state;
@@ -147,7 +143,6 @@ export class FootingRecovery implements Disposable {
       if (protect) await protect();
       else this.bot.deactivateItem();
       steer();
-      // The velocity packet can precede the physics tick that leaves the floor.
       await this.bot.waitForTicks(1);
       while (this.bot.health > 0) {
         signal.throwIfAborted();
@@ -173,8 +168,6 @@ export class FootingRecovery implements Disposable {
         if (protect) await protect();
         const landing = projectedFooting(position, this.bot.entity.velocity, landingSupport.y);
         const cell = { x: Math.floor(landing.x), y: landingSupport.y - 1, z: Math.floor(landing.z) };
-        // Place the first missing cell along the outgoing flight, so each new
-        // block has a real attachment face even when the landing is two cells out.
         const distance = Math.hypot(landing.x - position.x, landing.z - position.z);
         const samples = Math.max(1, Math.ceil(distance * 4));
         for (let step = 0; step <= samples; step++) {

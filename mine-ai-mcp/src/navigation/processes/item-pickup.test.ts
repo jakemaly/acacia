@@ -17,11 +17,6 @@ import { DROPPED_ITEM_OBSERVATION_EVENTS, droppedItemName, findNewItemEntity, sn
 
 const DROP = new Vec3(3, 64, 0);
 
-/**
- * A bot carrying `filledSlots` full stacks, with one observed white wool drop
- * as entity 7. The carried array is the live one, so a route can fill the last
- * slot the way tunnel spoil does.
- */
 function pickupBot(filledSlots: number, drop: Record<string, unknown> = { name: "white_wool" }) {
   const items: FakeStack[] = Array.from({ length: filledSlots }, () => ({ name: "cobblestone", count: 64 }));
   const bot = botFixture({
@@ -33,10 +28,6 @@ function pickupBot(filledSlots: number, drop: Record<string, unknown> = { name: 
 
 const OBSERVED_ITEM = { entityId: 7, movements: {} as MovementPolicy, hasArrived: () => false } as const;
 
-/**
- * Both readings of a full inventory are the same fact for the caller: a
- * capacity refusal names the item, rather than blaming the route or arrival.
- */
 const capacityCases = [
   { name: "an inventory already full before any route starts", carried: 36, fillsDuringRoute: false },
   { name: "a route whose spoil takes the last slot", carried: 35, fillsDuringRoute: true },
@@ -78,15 +69,9 @@ test("an item disappearing during a stopped route is gone, not an unreachable pi
 });
 
 test("a pickup observed during the arrival approach is collected, and stopping the approach crashes nothing", async () => {
-  // The bow-range ledge: a blaze rod rolled into reach while a partial route
-  // was walked, the approach began closing on it, and the inventory proved the
-  // pickup mid-approach. The route's stop then rejected the approach's tick
-  // wait with "pickup_observed" where nothing was listening, and Bun ended the
-  // client process although the request itself succeeded.
   const { bot } = pickupBot(0);
   let collected = false;
   let approaching = false;
-  // The approach steers once per tick; its first steering is the pickup's cue.
   (bot as unknown as { setControlState: () => void }).setControlState = () => {
     if (approaching || collected) return;
     approaching = true;
@@ -105,7 +90,6 @@ test("a pickup observed during the arrival approach is collected, and stopping t
       this.current = { ...dropAt(-5), entities: dropAt(5).entities };
     }
     override async prepareMovement(step: PlannedStep, _token?: unknown, signal?: AbortSignal) {
-      // The drop rolls to where the body is before the step reports itself done.
       this.arrive(step.to, dropAt(step.to.x));
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 30);
@@ -120,7 +104,6 @@ test("a pickup observed during the arrival approach is collected, and stopping t
     ...OBSERVED_ITEM,
     movements: createMovementPolicy({ allowSprinting: false }),
     hasArrived: () => collected,
-    // Commit a partial route at once, so a plan-ahead search runs beside it.
     navigate: (options) => runNavigation(navigator, { ...options, searchLimits: { primaryTimeoutMs: 0, failureTimeoutMs: 1_000 } }),
   });
 

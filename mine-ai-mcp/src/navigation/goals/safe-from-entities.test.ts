@@ -8,7 +8,6 @@ import type { PlanningNode } from "../movements/catalogue.js";
 
 const goalTestWorld = new GoalTestWorld();
 
-/** The bot at the origin, watching threat 7 at `entityX`; nothing observed when it is absent. */
 function watching(entityX?: number): NavigationObservation {
   return {
     ...observation(0, 0, 0),
@@ -37,8 +36,6 @@ test("safe-from-entities grades the distance still owed and follows the threat i
   assert.equal(first.isSatisfied(node(15), goalTestWorld), false);
   assert.notEqual(first.revision, moved.revision);
 
-  // The blocked-retreat scenario lost its creeper to an explosion. Navigation
-  // must still satisfy the same last-observed separation checked by survival.
   const gone = goal.resolve(watching());
   assert.equal(gone.kind, "active");
   if (gone.kind !== "active") return;

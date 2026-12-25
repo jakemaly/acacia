@@ -21,7 +21,6 @@ function clear(bot: Bot, cell: Vec3): boolean {
   return block !== null && block.boundingBox === "empty" && block.name !== "lava" && block.name !== "water";
 }
 
-/** End portals need a supported edge; Nether portals have supported cells inside their vertical opening. */
 function entries(bot: Bot, target: Vec3, block: PortalBlock): PortalEntry[] {
   const seen = new Set<string>();
   const pending = [target];
@@ -55,7 +54,6 @@ function entries(bot: Bot, target: Vec3, block: PortalBlock): PortalEntry[] {
   return result;
 }
 
-/** Pathfinder must reach actual footing, never treat the horizontal End opening as a floor. */
 export function portalApproachGoal(bot: Bot, target: Vec3, block: PortalBlock): Goal {
   return {
     resolve(observation) {
@@ -70,7 +68,6 @@ export function portalApproachGoal(bot: Bot, target: Vec3, block: PortalBlock): 
   };
 }
 
-/** Centre in the opening and wait through native portal charging for a server-positioned arrival. */
 export async function enterPortal(
   bot: Bot,
   target: Vec3,
@@ -119,8 +116,6 @@ export async function enterPortal(
     const step = await driveHorizontalSteering(
       {
         ...port,
-        // Physics pauses during a dimension change. A positioned arrival also
-        // releases this wait, so no movement input survives into the new world.
         waitForTick: async () => {
           await Promise.race([port.waitForTick(), arrival.promise]);
         },
@@ -133,8 +128,6 @@ export async function enterPortal(
         arrived: () =>
           positioned ||
           Math.hypot(bot.entity.position.x - entry.portal.x - 0.5, bot.entity.position.z - entry.portal.z - 0.5) < 0.17,
-        // A single horizontal block takes about five walking ticks. Two seconds
-        // detects a blocked final step; server arrival has no deadline below.
         maximumTicks: 40,
         signal,
       },

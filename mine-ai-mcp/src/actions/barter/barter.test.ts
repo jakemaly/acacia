@@ -15,7 +15,6 @@ function fixture(t: TestContext) {
   const gold = { name: "gold_ingot", count: 3, type: registry.itemsByName.gold_ingot!.id };
   const pearl = { name: "ender_pearl", count: 0, stackSize: 16, type: registry.itemsByName.ender_pearl!.id };
   const metadata: unknown[] = [];
-  // Default adult spawn packets omit the false baby flag.
   const target = {
     id: 7,
     name: "piglin",
@@ -37,13 +36,10 @@ function fixture(t: TestContext) {
       events.emit("entityEquip", target);
     },
   });
-  // A stack spent to nothing leaves the inventory, and a test sets how many
-  // slots are free on its own.
   Object.assign(bot.inventory, {
     emptySlotCount: () => 1,
     items: () => [gold, pearl].filter((item) => item.count > 0),
   });
-  /** The server's side of the connection, which sends untyped entities. */
   const events = bot as unknown as { emit(event: string, ...args: unknown[]): boolean };
   const navigation = {
     navigate: async () => {
@@ -73,7 +69,6 @@ function fixture(t: TestContext) {
 const request = (gold_budget = 1) =>
   barterInputSchema.parse({ piglin_id: 7, item_name: "ender_pearl", count: 2, gold_budget });
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-/** An acknowledgement window short enough that a test can let it lapse for real. */
 const acknowledgementMs = 50;
 
 test("existing desired drops satisfy a zero-gold request without activating a recipient", async (t) => {
@@ -141,10 +136,6 @@ function runnerAction(f: ReturnType<typeof fixture>) {
   };
 }
 
-// Whatever the reflex changes while it holds the body, the resumed barter
-// reads the world rather than its own memory: pearls arriving then satisfy the
-// request, and gold that left then (the piglin took it late) is the offer
-// already made, not a second one.
 test("runner takeover preserves a pending offer and reconciles what the reflex saw", async (t) => {
   const rows = [
     { label: "desired gain during the reflex", pickedUpDuringReflex: false },
@@ -228,7 +219,6 @@ test("a recipient moving out of reach while equipping receives no reserved offer
 
 test("gold hand release without a new output does not make another offer or report success", async (t) => {
   const f = fixture(t);
-  // With no output to see, the offer's acknowledgement window lapses.
   const pending = beginBarter(f.bot, f.navigation, request(2), f.lifetime.signal, { acknowledgementMs })({});
   await turn();
   f.target.equipment[1] = null;
@@ -317,8 +307,6 @@ test("a partial pickup revisits the remaining desired stack before another gold 
   assert.equal(result.barter.goldOffers, 0);
 });
 
-// Pearls that appear while the bot equips gold, on the ground or already
-// picked up, are counted before any gold is reserved.
 test("desired items seen while equipping satisfy the request before reserving gold", async (t) => {
   const rows = [
     { label: "a desired drop on the ground", arrive: (f: ReturnType<typeof fixture>) => f.spawn() },

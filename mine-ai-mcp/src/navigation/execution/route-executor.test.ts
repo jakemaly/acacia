@@ -1,11 +1,3 @@
-/**
- * The route executor: one plan, its steps, their effects, and how it hands the
- * body from one movement to the next or gives it back on cancellation.
- *
- * Every test constructs a `RouteExecutor`. The Mineflayer actuator the
- * executor drives in production has its own tests in `../mineflayer/bot.test.ts`;
- * a test that builds a `MineflayerBot` belongs there, not here.
- */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -42,7 +34,6 @@ function routeExecutor(request: Omit<RouteExecutionRequest, "passages">): RouteE
   });
 }
 
-/** An executor for `plan` whose caller takes no interest in step progress. */
 function planExecutor(options: {
   readonly plan: RouteExecutionRequest["plan"];
   readonly bot: FakeNavigationBot;
@@ -76,10 +67,6 @@ function executeSingleStep(options: {
   return planExecutor({ ...options, plan: routePlan([options.step]) }).execute();
 }
 
-/**
- * A fake bot that drives the real movement controllers, one injected physics
- * tick at a time, and counts what the executor asks of it.
- */
 class TickDrivenBot extends FakeNavigationBot {
   subscriptions = 0;
   preparations = 0;
@@ -131,13 +118,11 @@ class TickDrivenBot extends FakeNavigationBot {
     this.subscriptions += 1;
     return super.subscribePhysicsTick(listener);
   }
-  /** One physics tick with the body supported at `x`, carrying `velocity` into it. */
   tickAt(x: number, velocity: Position3 = STILL) {
     this.current = observation(x);
     this.nextVelocity = velocity;
     for (const tick of [...this.ticks]) tick();
   }
-  /** One physics tick with the body thrown airborne to `(x, y)` at `velocity`, as a hit would. */
   knockback(x: number, y: number, velocity: Position3) {
     this.current = { ...observation(x, y), stance: "airborne" };
     this.nextVelocity = velocity;
@@ -145,13 +130,6 @@ class TickDrivenBot extends FakeNavigationBot {
   }
 }
 
-// ── Effects and their confirmation ───────────────────────────────────────────
-
-/**
- * A break followed by a move. Each row is one stance the bot may be in when
- * the world confirms the break, and whether the executor must settle the body
- * before moving on: never for a downward step, whose fall is its own.
- */
 const CONFIRMATIONS = [
   { name: "a supported walk", kind: "walk", stance: "supported", airborneAfterBreak: false, stabilizes: false },
   { name: "an airborne walk", kind: "walk", stance: "airborne", airborneAfterBreak: false, stabilizes: true },
@@ -301,8 +279,6 @@ test("route cancellation waits for an active physical effect to settle", async (
   assert.equal((await execution).kind, "cancelled");
 });
 
-// ── Ticks, handoffs, and steering ────────────────────────────────────────────
-
 test("one physics-tick subscription advances a complete movement-only route", async () => {
   const bot = new TickDrivenBot();
   const steps = [walkStep("first", 0, 1), walkStep("second", 1, 2)];
@@ -389,8 +365,6 @@ test("the route applies a gap controller's per-tick landing steering", async () 
   bot.tickAt(0.3);
   assert.equal((await result).kind, "cancelled");
 });
-
-// ── Giving the body back ─────────────────────────────────────────────────────
 
 test("route cancellation clears controls and detaches its physics-tick subscription", async () => {
   const bot = new TickDrivenBot();
@@ -500,7 +474,6 @@ test("a cancelled landing brakes knockback before it carries the bot off its new
   bot.knockback(2.3, 64, { x: 0.3, y: -0.2, z: 0 });
   bot.tickAt(2.3, { x: 0.3, y: 0, z: 0 });
   const landingIntent = bot.lastIntent;
-  // Its centre has crossed the edge, but the 0.6-wide body still rests on it.
   bot.tickAt(2.6, { x: 0.1, y: 0, z: 0 });
   const edgeIntent = bot.lastIntent;
   bot.tickAt(2.3);

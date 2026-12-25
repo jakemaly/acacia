@@ -1,6 +1,6 @@
 import { exactBlockGoal } from "./goals/index.js";
 import { createMovementPolicy } from "./movements/policy.js";
-import { avoidingObservedBreath, createMovements, createNavigationRuntime } from "./runtime.js";
+import { avoidingObservedBreath, createMovements, createNavigationRuntime, penalizingObservedBreath } from "./runtime.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { botFixture } from "../test-support/bot.js";
@@ -20,7 +20,6 @@ test("builds and closes one navigation runtime for a bot", async () => {
   assert.equal(bot.listenerCount("death"), 0);
   assert.equal(bot.listenerCount("end"), 0);
   assert.equal(bot.listenerCount("physicsTick"), physicsListeners);
-  // A closed runtime is spent: there is no registry to look a live one up in.
   await assert.rejects(navigation.navigate({} as never), /closed/);
 });
 
@@ -65,14 +64,6 @@ test("navigation uses observed perched-cloud clearance", async () => {
   }
 });
 
-/**
- * Staircase fight of 22 October (run 2026-10-22T01-41-26-600Z-t00001): a
- * fireball's breath lay on the tread at y 79.92 above the climb. Standing on
- * -46,78,1 the head stops 0.12 below it, so the step was admitted, but the
- * step-up from -46,77,2 lifts the head into it. The route jumped through it
- * three times, six damage each, and the bot died. These are the recorded
- * cloud (its fireball footprint reserved at radius seven) and steps.
- */
 test("a step-up whose jump rises into breath above its landing is refused", () => {
   const cloud = { id: 123, x: -45.49348371844987, y: 79.92159999847412, z: 0.40520858723854586, radius: 7 };
   const movements = avoidingObservedBreath(createMovementPolicy(), [cloud], { x: -45.5, y: 76, z: 3.5 });
@@ -87,15 +78,20 @@ test("a step-up whose jump rises into breath above its landing is refused", () =
     "beyond the radius a jump is free");
 });
 
-/**
- * pathfinder/flowing-lava-course, Spreader (bisect-df85fa5-b,
- * 2026-10-22T07-34-51-145Z-t00001): a cup's lava had landed at 332,-59,0 and
- * spread to level 4 two cells out when the bot, held up by a 1.2 s stall of
- * its client, replanned from 325,-59,0. The route skirted that ring through
- * 330,1, 331,3 and 332,3, cells the level-4 lava fills on its next update; it
- * filled 332,3 as the bot entered it, and the bot burned. Level-6 lava, the
- * ring three out, is spent. This is the recorded world at that replan.
- */
+test("penalizingObservedBreath allows stepping up out of a breath-covered basin with a penalty", () => {
+  const cloud = { id: 456, x: 0, y: 63, z: 0, radius: 7 };
+  const start = { x: -1.5, y: 63, z: -0.5 };
+  const strict = avoidingObservedBreath(createMovementPolicy(), [cloud], start);
+  const fallback = penalizingObservedBreath(createMovementPolicy(), [cloud], start);
+  const world = flatWorld();
+  assert.equal(strict.decideStep(-1, 63, 0, world).kind, "prohibited", "strict mode blocks deeper breath steps");
+  const stepped = fallback.decideStep(-1, 63, 0, world);
+  assert.equal(stepped.kind, "penalized", "fallback escape penalizes breath steps instead of prohibiting them");
+  assert.ok(stepped.cost >= 25, "exposed steps carry a strong cost so A* takes the shortest exit");
+  assert.equal(fallback.decideMovement?.("step_up", { x: -2, y: 63, z: -1 }, { x: -3, y: 64, z: -1 }).kind ?? "allowed", "allowed",
+    "fallback escape allows stepping up over a 1-block rim to exit the cloud");
+});
+
 test("a route skirts spreading lava outside the cells its next update fills", async () => {
   const bot = botFixture();
   bot.entity.position.set(325.5, -59, 0.5);

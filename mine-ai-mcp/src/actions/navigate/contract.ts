@@ -1,4 +1,3 @@
-/** MCP contract and factual outcomes for one absolute navigation request. */
 import { z } from "zod";
 import { actionResultSchema } from "../action.js";
 
@@ -44,13 +43,11 @@ export const navigateInputSchema = z
 
 export interface NavigateRequest {
   readonly x: number;
-  /** Null asks for the ground at x,z at any height. */
   readonly y: number | null;
   readonly z: number;
   readonly range: number;
   readonly scaffold: boolean;
   readonly dig: boolean;
-  /** The caller means to end on scaffolding it places: a mid-air target is accepted. */
   readonly build: boolean;
 }
 
@@ -73,7 +70,6 @@ const positionSchema = z.strictObject({
   z: z.number(),
 });
 
-/** The requested target; `y` is null when the request asked for the ground at x,z. */
 const targetSchema = z.strictObject({
   x: z.number(),
   y: z.number().nullable(),

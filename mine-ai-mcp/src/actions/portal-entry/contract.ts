@@ -5,9 +5,9 @@ import { navigationEvidenceSchema } from "../navigate/contract.js";
 export const ENTER_NETHER_PORTAL = "enter_nether_portal" as const;
 export const ENTER_END_PORTAL = "enter_end_portal" as const;
 export const ENTER_NETHER_PORTAL_DESCRIPTION =
-  "Enter the active Nether portal block at x,y,z and wait for server-positioned arrival. From the Overworld this enters the Nether; from the Nether it returns to the Overworld. Entry checks food and arrows unless allow_low_supplies is true; return is exempt. It is the same action as enter_end_portal, for a Nether portal.";
+  "Enter the active Nether portal block at x,y,z and wait for server-positioned arrival. From the Overworld this enters the Nether; from the Nether it returns to the Overworld. Entry checks food and arrows unless allow_low_supplies is true; Hardcore requires worn diamond chestplate, diamond leggings and golden boots, 64 scaffold blocks, 16 food and 18 health with no override. Return is exempt. It is the same action as enter_end_portal, for a Nether portal.";
 export const ENTER_END_PORTAL_DESCRIPTION =
-  "Enter the active End portal block at x,y,z and wait for server-positioned arrival. Entering the End requires a personal respawn bed observed through this session's sleep action within respawn_within blocks (default 128), unless allow_distant_respawn is true. Returning from the End is exempt. It is the same action as enter_nether_portal, for an End portal, plus the respawn guard.";
+  "Enter the active End portal block at x,y,z and wait for server-positioned arrival. Hardcore requires 12 beds, 16 obsidian, a diamond or netherite pickaxe, 64 usable scaffold blocks, and 16 auto-edible food items. Survival checks food, arrows, and a personal respawn bed observed through this session's sleep action within respawn_within blocks (default 128). Returning from the End is exempt.";
 
 const coordinates = {
   x: z.number().int().describe("Absolute X coordinate of an active portal block."),
@@ -22,9 +22,9 @@ export const enterNetherPortalInputSchema = z.strictObject({
 
 export const enterEndPortalInputSchema = z.strictObject({
   ...coordinates,
-  allow_low_supplies: z.boolean().default(false).describe("Proceed despite carrying fewer than 16 usable food items or 32 regular arrows."),
-  respawn_within: z.number().nonnegative().default(128).describe("Maximum distance in blocks from the portal to a personal respawn bed confirmed through this session's sleep action."),
-  allow_distant_respawn: z.boolean().default(false).describe("Enter the End when the personal respawn bed is distant or unknown. This bypasses only the respawn-distance guard."),
+  allow_low_supplies: z.boolean().default(false).describe("Survival only: proceed despite missing food or arrows. Hardcore End entry always requires the bed kit or the crystal kit."),
+  respawn_within: z.number().nonnegative().default(128).describe("In Survival, maximum distance from the portal to a personal respawn bed confirmed through this session's sleep action."),
+  allow_distant_respawn: z.boolean().default(false).describe("In Survival, enter the End when the personal respawn bed is distant or unknown. This bypasses only the respawn guard."),
 });
 
 export interface PortalEntryRequest {

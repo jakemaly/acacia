@@ -2,6 +2,8 @@ import type { Acceptance, AsyncActions, LiveProgress, WaitOutcome } from "../run
 import type { CombatResources, Progress, ProgressPosition, ReflexState } from "../session/progress.js";
 import type { BuildStructureRequest } from "../actions/build-structure/contract.js";
 import type { RequestSnapshot } from "../session/request.js";
+import type { Facts } from "../utils/facts.js";
+import { RUN_OBJECTIVE } from "../actions/objective/contract.js";
 
 import { formatSurvivalStatus } from "../survival/evidence/format.js";
 import type { SurvivalStatus } from "../survival/evidence/contract.js";
@@ -42,7 +44,6 @@ function combatResources(resources: CombatResources): string | null {
   return parts.length ? parts.join("; ") + "." : null;
 }
 
-/** Policy-withheld responses are listed apart from other exclusions: only the former change by editing survival policy. */
 function reflexActivity(states: readonly ReflexState[]): string | null {
   const count = (state: ReflexState) => `×${state.entries} (${duration(state.activeMs)})`;
   const reason = (state: ReflexState) => (state.detail === null ? "" : ` ${text(state.detail)}`);
@@ -61,9 +62,6 @@ function reflexActivity(states: readonly ReflexState[]): string | null {
   return parts.length ? parts.join("; ") + "." : null;
 }
 
-/** A reminder of the live policy whenever combat, or a policy refusal, shaped the interval. A
- * forgotten override is visible here beside the reflex counts it caused; defaults are stated
- * so a withdrawal under defaults is not mistaken for one caused by an earlier edit. */
 export function formatPolicyReminder(survival: SurvivalStatus | undefined, activity: readonly ReflexState[]): string | null {
   if (!survival) return null;
   const combat = activity.some((state) =>
@@ -74,7 +72,6 @@ export function formatPolicyReminder(survival: SurvivalStatus | undefined, activ
   return `**Survival policy in effect:** ${overrides.length ? overrides.join(", ") : "defaults, no overrides"} (revision ${text(survival.policy.revision)}).`;
 }
 
-/** Render action-owned fields without assuming that attempts imply success. */
 function facts(value: unknown, path = ""): string[] {
   if (value !== null && typeof value === "object") {
     if (Array.isArray(value)) {
@@ -82,7 +79,6 @@ function facts(value: unknown, path = ""): string[] {
     }
     const entries = Object.entries(value);
     if (!entries.length) return [`- **${path}:** none`];
-    // Coordinates are easier to compare as one tuple than as three separate rows.
     if (entries.length === 3 && entries.every(([key, item]) => ["x", "y", "z"].includes(key) && typeof item === "number")) {
       const point = value as { x: number; y: number; z: number };
       return [`- **${path}:** (${number(point.x)}, ${number(point.y)}, ${number(point.z)})`];
@@ -94,6 +90,20 @@ function facts(value: unknown, path = ""): string[] {
   return [`- **${path}:** ${rendered}`];
 }
 
+const objectiveStepFacts = new Set([
+  "phase", "stage", "state", "remainingDistance", "gained", "targetDeathsObserved", "correct", "requested", "completed", "health", "blockedBy",
+  "explosionObserved", "dragonHealthAfter", "depth", "targetY",
+]);
+
+function objectiveEvidence(checkpoint: Facts): Facts {
+  if (!checkpoint || typeof checkpoint !== "object" || Array.isArray(checkpoint)) return checkpoint;
+  const { steps: _history, childCheckpoint, ...current } = checkpoint as Readonly<Record<string, Facts>>;
+  const stepProgress = childCheckpoint && typeof childCheckpoint === "object" && !Array.isArray(childCheckpoint)
+    ? Object.fromEntries(Object.entries(childCheckpoint).filter(([key]) => objectiveStepFacts.has(key)))
+    : null;
+  return stepProgress && Object.keys(stepProgress).length ? { ...current, stepProgress } : current;
+}
+
 function evidence(request: RequestSnapshot | null | undefined): string {
   if (!request) return "Action evidence unavailable.";
   const parts: string[] = [];
@@ -101,8 +111,9 @@ function evidence(request: RequestSnapshot | null | undefined): string {
   if (request.observationError) parts.push(`**Observation error:** ${text(request.observationError)}`);
   if (!request.evidence) return [...parts, "Action evidence unavailable."].join("\n\n");
   const { baseline, checkpoint, completion } = request.evidence;
-  if (baseline !== null) parts.push(`**Starting evidence**\n\n${facts(baseline).join("\n")}`);
-  parts.push(`**Action progress**\n\n${facts(checkpoint).join("\n")}`);
+  const isObjective = request.action === RUN_OBJECTIVE;
+  if (baseline !== null && !isObjective) parts.push(`**Starting evidence**\n\n${facts(baseline).join("\n")}`);
+  parts.push(`**Action progress**\n\n${facts(isObjective ? objectiveEvidence(checkpoint) : checkpoint).join("\n")}`);
   const observation = completion.kind === "event" ? "Event observed" : "Currently satisfied";
   parts.push(`**Completion:** ${observation}: ${completion.observed ? "yes" : "no"}. ${text(completion.owes)}`);
   return parts.join("\n\n");
@@ -128,6 +139,8 @@ export function formatFinalProgress(progress: Progress, request?: RequestSnapsho
 }
 
 function objective(request: RequestSnapshot): string {
+  if (request.action === RUN_OBJECTIVE && typeof request.objective === "object" && request.objective &&
+      "kind" in request.objective && typeof request.objective.kind === "string") return label(request.objective.kind);
   if (request.action !== "build_structure") return facts(request.objective).join("\n");
   const { cells, removeWrongBlocks } = request.objective as BuildStructureRequest;
   const materials = new Map<string, number>();

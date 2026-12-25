@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { botFixture } from "../../test-support/bot.js";
-import { type LoadedBlock, loadedObservation } from "../../navigation/world/world.js";
+import { type LoadedBlock, loadedObservation, packKey } from "../../navigation/world/world.js";
 import { TERRAIN_BREAK_PENALTY } from "../../navigation/mineflayer/movement-policy.js";
 import { observeMineflayerBlock } from "../../navigation/mineflayer/world.js";
 import { createCollectionMovements, type CollectionMovementOptions } from "./collection-movements.js";
@@ -11,7 +11,6 @@ import { flatWorld } from "../../test-support/navigation.js";
 import { createMovements } from "../../navigation/runtime.js";
 import { blockClass } from "../../world/block-class.js";
 
-/** Air around the origin: no liquid beside any cell these tests break. */
 const world = flatWorld();
 
 function observation(stateId: number): LoadedBlock {
@@ -36,7 +35,6 @@ function observation(stateId: number): LoadedBlock {
 }
 
 function collectionBot(harvestable: boolean) {
-  // A pickaxe is what makes stone harvestable; without one the registry says no tool can.
   const items = [
     { name: "dirt", count: 2 },
     { name: "cobblestone", count: 3 },
@@ -45,7 +43,6 @@ function collectionBot(harvestable: boolean) {
   return botFixture({ items });
 }
 
-/** The policy Collect builds, with only the constraint under test named. */
 function collectionPolicy(bot: Bot, options: Partial<CollectionMovementOptions> = {}) {
   return createCollectionMovements(bot, {
     exactTarget: null,
@@ -74,10 +71,6 @@ test("expresses Collect's constraints through the production policy factory", ()
       .decision.kind,
     "prohibited",
   );
-  // A walking route pays a stiff penalty per block destroyed so it goes round a
-  // wall instead of through it. Collection's whole purpose is removing blocks,
-  // so it carries Baritone's mining figure instead — the same penalty on a
-  // collect route would price its own job out of every plan.
   const breaking = policy.evaluateBreak(
     observation(bot.registry.blocksByName.stone.defaultState),
     { x: 0, y: 63, z: 0 },
@@ -99,8 +92,6 @@ test("collects a requested door without giving navigation permission to mine oth
   assert.equal(policy.evaluateBreak(birchDoor, position, world).decision.kind, "penalized");
   assert.equal(policy.evaluateBreak(oakDoor, position, world).decision.kind, "prohibited");
   assert.equal(createMovements(bot).evaluateBreak(birchDoor, position, world).decision.kind, "prohibited");
-  // Collect adds nothing to the liquid rule; opening a path into liquid is
-  // refused by the shared policy (movement-policy.test.ts) for every caller.
   assert.equal(
     policy.evaluateBreak({ ...birchDoor, traits: { ...birchDoor.traits, safeToBreak: false } }, position, world)
       .decision.kind,
@@ -111,6 +102,30 @@ test("collects a requested door without giving navigation permission to mine oth
     protectedBlockNames: ["birch_door"],
   });
   assert.equal(protectedDoor.evaluateBreak(birchDoor, position, world).decision.kind, "prohibited");
+});
+
+test("only an explicitly requested mature wart cell escapes crop protection", () => {
+  const bot = collectionBot(true);
+  const block = bot.registry.blocksByName.nether_wart;
+  const Block = blockClass(bot);
+  const wart = (state: number) => observeMineflayerBlock(Block.fromStateId(state, 0));
+  const mature = wart(block.maxStateId);
+  const immature = wart(block.minStateId);
+  const target = { x: 2, y: 64, z: 0 };
+  assert.equal(Block.fromStateId(block.maxStateId, 0).getProperties().age, "3");
+  const requested = collectionPolicy(bot, { matchingStateIds: new Set([mature.stateId]) });
+  assert.equal(requested.evaluateBreak(mature, target, world).decision.kind, "penalized");
+  assert.equal(requested.evaluateBreak(immature, target, world).decision.kind, "prohibited");
+  assert.equal(createMovements(bot).evaluateBreak(mature, target, world).decision.kind, "prohibited");
+  assert.equal(collectionPolicy(bot).evaluateBreak(mature, target, world).decision.kind, "prohibited");
+  assert.equal(collectionPolicy(bot, { matchingStateIds: new Set([mature.stateId]), protectedBlockNames: ["nether_wart"] })
+    .evaluateBreak(mature, target, world).decision.kind, "prohibited");
+  assert.equal(collectionPolicy(bot, { matchingStateIds: new Set([mature.stateId]), protectedCells: new Set([packKey(2, 64, 0)]) })
+    .evaluateBreak(mature, target, world).decision.kind, "prohibited");
+  bot.blockAt = () => Block.fromStateId(block.maxStateId, 0);
+  const exact = collectionPolicy(bot, { matchingStateIds: new Set([mature.stateId]), exactTarget: new Vec3(3, 64, 0) });
+  assert.equal(exact.evaluateBreak(mature, target, world).decision.kind, "prohibited");
+  assert.equal(exact.evaluateBreak(mature, { x: 3, y: 64, z: 0 }, world).decision.kind, "penalized");
 });
 
 test("requires a harvestable route block and disables scaffolding when requested", () => {
@@ -167,7 +182,6 @@ test("only the requested interactive block state may be broken, and only at a na
     assert.equal(policy.evaluateBreak(other!, position, world).decision.kind, "prohibited", `only ${asked} was requested`);
   }
 
-  // An exact target names one cell; another chest of the same state is not it.
   bot.blockAt = () => chestBlock;
   const exact = collectionPolicy(bot, {
     exactTarget: new Vec3(4, 64, 0),

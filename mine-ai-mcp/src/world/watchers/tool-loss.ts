@@ -20,11 +20,6 @@ function toolClass(name: string): ToolClass | null {
   return null;
 }
 
-/**
- * Stop at the navigator/process safe boundary when a tool class actually
- * selected for a break loses material tier, harvest capability, or its last
- * carried item. Inventory classes merely carried by the bot are irrelevant.
- */
 export function observeToolTierLoss(bot: Bot): {
   signal: AbortSignal;
   loss: () => ToolTierLoss | null;

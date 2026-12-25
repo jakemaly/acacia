@@ -1,4 +1,3 @@
-/** Deterministic attack schedule for LOS/cancellation tests; physical damage remains a Mine Labs assertion. */
 export class ScriptedBlaze {
   #step = 0;
   #remaining = 0;
@@ -7,8 +6,6 @@ export class ScriptedBlaze {
 
   tick(hasSight: boolean): "charge" | "shot" | "rest" | null {
     this.#remaining--;
-    // Losing sight does not spend an attack step. Reopening a wall can
-    // release an overdue shot immediately, even after a long hidden wait.
     if (!hasSight || this.#remaining > 0) return null;
     this.#step++;
     if (this.#step === 1) {

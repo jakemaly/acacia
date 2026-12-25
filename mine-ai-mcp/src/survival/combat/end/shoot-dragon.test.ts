@@ -10,9 +10,6 @@ import { DragonShotObservation } from "../../perception/combat/dragon-shot.js";
 import type { FootingRecovery } from "../../responses/footing.js";
 import { DragonShot } from "./dragon-shot.js";
 
-// A full bow draw is 20 ticks; a test that needs the world to change while an
-// arrow is charged waits that long with the bow up, rather than counting the
-// aim loop's head turns.
 const FULL_DRAW_TICKS = 20;
 
 function fixture() {
@@ -24,10 +21,8 @@ function fixture() {
     clearControlStates() {}, setQuickBarSlot() { drawing = false; },
     activateItem() { drawing = true; }, deactivateItem() { if (drawing) releases++; drawing = false; },
   });
-  // The shot runs against the shared core, so a test can stub its danger and escape.
   const end = new TestEndCore(bot, {} as NavigationRuntime, { needed: false } as FootingRecovery);
   const shot = new DragonShot(end);
-  // Server ticks, counting those that pass with the bow drawn.
   const physics = () => physicsEveryMillisecond(bot, () => { drawnTicks = drawing ? drawnTicks + 1 : 0; });
   return { bot, dragon, end, shot, physics, releases: () => releases, charged: () => drawnTicks >= FULL_DRAW_TICKS };
 }
@@ -66,8 +61,6 @@ test("a released arrow without health loss is a miss and is not retried", async 
   assert.equal(observation.damageObserved, 0);
 });
 
-// The perch lands while the bot turns its head with a charged arrow: the
-// revalidation after each aim, not only the check before it, must hold fire.
 test("a perch update during the final aim cancels the charged arrow", async () => {
   const f = fixture();
   using _physics = f.physics();

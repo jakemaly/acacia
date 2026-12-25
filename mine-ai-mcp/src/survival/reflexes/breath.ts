@@ -8,18 +8,14 @@ import { type AirRoute, ESCAPE_SEARCH, surface } from "../responses/breath.js";
 import { airSupplyTicks } from "../../world/air-supply.js";
 import { decideBreathResponse, needsBreathResponse } from "../policy/environment.js";
 
-/** What the runner reports as the body's owner while the bot surfaces for air. */
 export const BREATH_REFLEX = "breath_reflex" as const;
-/** Check air every quarter second while another action or idle buoyancy owns movement. */
 const CHECK_INTERVAL_TICKS = 5;
 
-/** Why the body went back without full air, when navigation found no way to it. */
 function noRouteToAir(routes: readonly AirRoute[]): string | null {
   const last = routes.at(-1);
   return last?.status === "stopped" ? `No route to air: ${last.reason}` : null;
 }
 
-/** The breathing response owns only its registration; runtime attaches idle buoyancy separately. */
 export function attachBreathReflex(
   bot: Bot,
   driver: ReflexDriver,
@@ -43,8 +39,6 @@ export function attachBreathReflex(
     },
     facts: () => {
       const origin = bot.entity.position.floored();
-      // A failed escape stays answered until a block changes within the
-      // route search's reach, or the carried tools change what it may dig.
       return geometryAnswer(navigation.world, origin, ESCAPE_SEARCH.maximumRadius, {
         capability: "breath",
         response: "surface",

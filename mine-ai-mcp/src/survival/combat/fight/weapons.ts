@@ -5,6 +5,7 @@ import type { Item } from "prismarine-item";
 import { Vec3 } from "vec3";
 import { waitForPhysicsTicks } from "../../../utils/physics-ticks.js";
 import { observedEyeHeight, STANDING_EYE_HEIGHT } from "../../../world/block-visibility.js";
+import { entityDimensions } from "../../../world/entity-dimensions.js";
 import { exposedBodyFrom, nearestBodyPoint } from "../../../world/entity-geometry.js";
 import { hasExposedBody } from "../../../world/entity-visibility.js";
 import { arrowImpact, incomingShieldProjectiles } from "../../perception/combat/shield-projectiles.js";
@@ -15,7 +16,9 @@ import { isThreat } from "../../perception/combat/threats.js";
 import { permittedCombatItems } from "../../policy/combat/permissions.js";
 import { positionWorld } from "../../positioning/combat/geometry.js";
 import { aimPoint } from "../../weapons/aim.js";
-import { bowTrajectory, clearBowTrajectory } from "../../positioning/combat/bow-trajectory.js";
+import {
+  bowLaunchSpeed, bowTrajectory, clearBowTrajectory, firstBowContact, type BowTrajectory,
+} from "../../positioning/combat/bow-trajectory.js";
 import { assessBowWindow } from "../../weapons/bow-window.js";
 import { CombatItemUse } from "../../weapons/item-use.js";
 import {
@@ -27,7 +30,7 @@ import {
 import { isCreeper } from "../../perception/combat/creepers.js";
 import type { FightScene } from "./scene.js";
 import { meleeDistance, MELEE_RANGE } from "../../perception/combat/reach.js";
-import { isRangedAttacker, positionThreat } from "../../perception/combat/observations.js";
+import { isRangedAttacker, isWindingUpAtBot, positionThreat } from "../../perception/combat/observations.js";
 import {
   BOW_DRAW_TICKS,
   ensureOffHandShield,
@@ -40,24 +43,32 @@ import {
 } from "../../weapons/equipment.js";
 
 type Entity = Parameters<Bot["attack"]>[0];
-/** Weapon use and readiness belong to this fight; movement can interrupt a wait. */
+const SHORT_DRAW_TICKS = 12;
+const SHORT_SHOT_RANGE = 10;
+const GROUND_LIVESTOCK = new Set(["chicken", "cow", "mooshroom", "pig", "sheep"]);
 export class FightWeapons {
   readonly itemUse: CombatItemUse;
   weaponReadyAt = 0;
   shieldRetryAt = 0;
   volleyTicksRemaining: number;
+  private volleyTargetId: number;
   constructor(
     readonly scene: FightScene,
     readonly interruptions: { recoverFooting(): Promise<void>; returnToCover(): boolean },
   ) {
     this.itemUse = new CombatItemUse(scene.bot, (ticks) => this.holdFacing(ticks),
       (event) => scene.reportDecision({ kind: "response", evidence: { boundary: "item_use", ...event } }));
+    this.volleyTargetId = scene.target.id;
     this.volleyTicksRemaining =
       (scene.perception.read().find((entry) => entry.id === scene.target.id)?.windingUp ?? false)
         ? ARROW_RELEASE_GRACE_TICKS
         : 0;
   }
   observeVolley() {
+    if (this.volleyTargetId !== this.scene.target.id) {
+      this.volleyTargetId = this.scene.target.id;
+      this.volleyTicksRemaining = 0;
+    }
     this.volleyTicksRemaining =
       (this.scene.perception.read().find((entry) => entry.id === this.scene.target.id)?.windingUp ?? false)
         ? ARROW_RELEASE_GRACE_TICKS
@@ -90,13 +101,9 @@ export class FightWeapons {
   };
   readonly projectileDefence = () => {
     const velocity = this.scene.bot.entity.velocity;
-    // Reserve the distance the current horizontal motion can cover during
-    // shield readiness. Actual hits always take priority over this warning.
     const allowance = Math.hypot(velocity?.x ?? 0, velocity?.z ?? 0) * 5;
     return observeProjectileDefence(this.scene.bot, allowance);
   };
-  /** Mineflayer sends movement immediately after physicsTick listeners return.
-   * Forced look applies synchronously; awaiting the next tick would miss that send. */
   readonly aimGuardBeforeMovement = (): void => {
     if (!this.itemUse.shieldRaised || this.scene.signal.aborted || this.scene.footingRecovery.needed) return;
     const phase = this.scene.execution.snapshot(this.scene.attacks).phase;
@@ -143,7 +150,6 @@ export class FightWeapons {
       }
       return this.scene.settled();
     });
-  /** Death ends attacking, but does not remove the volley already in flight. */
   readonly guardFinalVolley = async (): Promise<void> => {
     const pending = new Set(incomingShieldProjectiles(this.scene.bot, 2));
     if (!pending.size) return;
@@ -162,7 +168,6 @@ export class FightWeapons {
         const incoming = incomingShieldProjectiles(this.scene.bot, 2);
         for (const entity of pending)
           if (!incoming.includes(entity) && defence?.heldProjectileId !== entity.id) pending.delete(entity);
-        // Do not extend this handoff for new shots or a surviving shooter's draw.
         const volley = incoming.filter((entity) => pending.has(entity));
         const held = defence && [...pending].some((entity) => entity.id === defence.heldProjectileId);
         if (!volley.length && !held) break;
@@ -171,7 +176,6 @@ export class FightWeapons {
         await this.scene.bot.lookAt(held ? defence.facing : this.scene.bot.entity.position.offset(0, STANDING_EYE_HEIGHT, 0).plus(heading), true);
         this.scene.signal.throwIfAborted();
         await this.itemUse.raiseShield();
-        // holdFacing intentionally stops at target death; this wait follows projectile lifetime instead.
         await waitForPhysicsTicks(this.scene.bot, 1, this.scene.signal);
       }
       this.scene.reportDecision({ kind: "response", evidence: {
@@ -193,8 +197,6 @@ export class FightWeapons {
     const previous = this.scene.bot.heldItem?.name ?? null;
     const shieldChanged = await equipCombatLoadout(this.scene.bot, loadout,
       { tolerateShieldFailure: true, signal: this.scene.signal });
-    // A navigation dig can replace the sword with a pickaxe. Switching back
-    // resets vanilla attack strength even if the previous swing was long ago.
     if (shieldChanged || previous !== (this.scene.bot.heldItem?.name ?? null)) {
       this.itemUse.invalidateShield();
       if (loadout.kind === "melee" && previous !== (this.scene.bot.heldItem?.name ?? null))
@@ -210,8 +212,6 @@ export class FightWeapons {
       )
         await this.holdFacing(this.weaponReadyAt - this.scene.elapsedTicks);
     });
-  /** One ready hit, without owning a cooldown wait or stopping locomotion.
-   * Sword attacks retain the active off-hand guard and reassert it afterward. */
   readonly strike = (target: Entity, loadout: Extract<CombatLoadout, { kind: "melee" }>): boolean => {
     this.scene.signal.throwIfAborted();
     if (!this.scene.policy.combat.melee || this.scene.elapsedTicks < this.weaponReadyAt ||
@@ -227,12 +227,20 @@ export class FightWeapons {
     if (loadout.shield && holdsShield(this.scene.bot)) this.itemUse.activateShield();
     return true;
   };
-  readonly bowWindow = (remainingDrawTicks: number) => assessBowWindow(
-    this.projectileDefence(), remainingDrawTicks,
-    // Preserve the blaze charge/release grace: an accelerating volley has no
-    // dependable impact deadline. Hidden charges still permit approaching.
-    this.scene.target.name === "blaze" && this.volleyActive(),
-  );
+  readonly bowWindow = (remainingDrawTicks: number) => {
+    const firstBlazeShot = new Map<number, number>();
+    for (const { id, entity, firstShotInTicks } of this.scene.perception.read())
+      if (entity.name === "blaze" && firstShotInTicks !== null && firstShotInTicks > 0)
+        firstBlazeShot.set(id, firstShotInTicks);
+    const { target, bot } = this.scene;
+    const uncertainVolley = target.name === "blaze" && this.volleyTargetId === target.id &&
+      this.volleyTicksRemaining > 0 && !firstBlazeShot.has(target.id) && hasExposedBody(bot, target);
+    return assessBowWindow(this.projectileDefence(), remainingDrawTicks, { uncertainVolley, firstBlazeShot });
+  };
+  private canShootShort(): boolean {
+    return meleeDistance(this.scene.bot, this.scene.target) <= SHORT_SHOT_RANGE &&
+      this.clearShot(this.scene.bot.entity.position, SHORT_DRAW_TICKS) !== null;
+  }
   readonly guardRangedAttack = async (): Promise<GuardOutcome> =>
     this.scene.execution.run("guard", async () => {
       this.scene.projectileGuards += 1;
@@ -241,16 +249,16 @@ export class FightWeapons {
       return await this.itemUse.guardUntil<GuardOutcome>(() => {
         if (this.scene.settled()) return "fight_ended";
         if (this.interruptions.returnToCover()) return "return_to_cover";
-        if (this.bowWindow(BOW_DRAW_TICKS).safe) {
+        if (this.bowWindow(BOW_DRAW_TICKS).safe || (this.bowWindow(SHORT_DRAW_TICKS).safe && this.canShootShort())) {
           this.scene.execution.progress.volleyFinished();
           return "volley_finished";
         }
         return held++ >= this.scene.policy.combat.volley_wait_ticks ? "windup_limit" : null;
       });
     });
-  readonly clearShot = (feet = this.scene.bot.entity.position) => {
+  readonly clearShot = (feet = this.scene.bot.entity.position, drawTicks = BOW_DRAW_TICKS, target = this.scene.target) => {
     const eye = feet.offset(0, observedEyeHeight(this.scene.bot.entity), 0);
-    const trajectory = bowTrajectory(eye.offset(0, -0.1, 0), aimPoint(this.scene.bot, this.scene.target));
+    const trajectory = bowTrajectory(eye.offset(0, -0.1, 0), aimPoint(this.scene.bot, target), undefined, bowLaunchSpeed(drawTicks));
     return trajectory &&
       clearBowTrajectory(trajectory, (from, direction, distance) =>
         this.scene.bot.world.raycast(from, direction, distance),
@@ -259,56 +267,78 @@ export class FightWeapons {
       : null;
   };
   readonly hasClearShot = (): boolean => this.clearShot() !== null;
-  readonly aimBow = async (): Promise<boolean> => {
-    const trajectory = this.clearShot();
+  readonly aimBow = async (drawTicks = BOW_DRAW_TICKS): Promise<boolean> => {
+    const trajectory = this.clearShot(this.scene.bot.entity.position, drawTicks);
     if (!trajectory) return false;
     const eye = this.scene.bot.entity.position.offset(0, observedEyeHeight(this.scene.bot.entity), 0);
     await this.scene.bot.lookAt(eye.plus(trajectory.velocity), true);
     this.scene.signal.throwIfAborted();
     return true;
   };
-  readonly shoot = async (shield: Item | null): Promise<GuardOutcome | "shot" | "obstructed" | "melee_imminent"> =>
+  private focusBowInterceptor(trajectory: BowTrajectory, drawTicks: number): boolean {
+    const { bot, dead, perception, target } = this.scene;
+    const bodies = Object.values(bot.entities).filter((entity) =>
+      entity.id !== bot.entity.id && entity.isValid && !dead.has(entity.id) && !perception.resolvedIds.has(entity.id) &&
+      entity.type !== "projectile" && entity.kind !== "Projectiles" && entity.name !== "item" && entity.name !== "experience_orb",
+    ).map((entity) => ({ entity, position: entity.position, ...entityDimensions(bot, entity) }))
+      .filter(({ width, height }) => Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0);
+    const front = firstBowContact(bot.world, trajectory, bodies)?.entity;
+    if (!front || front === target || front.name === "enderman" || !isThreat(bot, front, perception) ||
+        (!perception.attackerIds.has(front.id) && !isWindingUpAtBot(bot, front))) return false;
+    const direct = this.clearShot(bot.entity.position, drawTicks, front);
+    if (!direct || firstBowContact(bot.world, direct, bodies)?.entity !== front) return false;
+    this.scene.focus(front);
+    return true;
+  }
+  readonly shoot = async (shield: Item | null): Promise<GuardOutcome | "shot" | "obstructed" | "melee_imminent" | "refocused"> =>
     this.scene.execution.run("shoot", async () => {
-      if (!this.hasClearShot()) return "obstructed";
-      const guardIfUnsafe = async (remaining: number, stage: string) => {
-        if (!shield) return null;
+      if (shield && this.meleeOutpacesDraw()) return "melee_imminent";
+      const clear = this.clearShot();
+      if (!clear) return "obstructed";
+      const windowAllows = (remaining: number, stage: string, drawTicks: number) => {
+        if (!shield) return true;
         const window = this.bowWindow(remaining);
         if (stage !== "drawing" || !window.safe) this.scene.reportDecision({ kind: "response", evidence: {
-          boundary: "bow_window", stage, remainingDrawTicks: remaining, ...window,
+          boundary: "bow_window", stage, drawTicks, remainingDrawTicks: remaining, ...window,
         } });
-        return window.safe ? null : await this.guardRangedAttack();
+        return window.safe;
       };
-      const admission = await guardIfUnsafe(BOW_DRAW_TICKS, "admission");
-      if (admission) return admission;
+      const drawTicks = shield && !this.bowWindow(BOW_DRAW_TICKS).safe &&
+        this.bowWindow(SHORT_DRAW_TICKS).safe && this.canShootShort() ? SHORT_DRAW_TICKS : BOW_DRAW_TICKS;
+      if (!windowAllows(drawTicks, "admission", drawTicks)) return this.guardRangedAttack();
+      if (shield && this.scene.request.automaticDefense && this.scene.movement === "pursue" &&
+          this.scene.target === this.scene.requestedTarget) {
+        const trajectory = drawTicks === BOW_DRAW_TICKS ? clear : this.clearShot(this.scene.bot.entity.position, drawTicks);
+        if (trajectory && this.focusBowInterceptor(trajectory, drawTicks)) return "refocused";
+      }
       using draw = this.itemUse.drawBow();
-      for (let drawn = 0; drawn < BOW_DRAW_TICKS; drawn += 1) {
+      const release = async (drawn: number) => {
+        if (!(await this.aimBow(drawn))) return "obstructed" as const;
+        if (shield && this.meleeOutpacesDraw()) return "melee_imminent" as const;
+        if (!windowAllows(0, "release", drawn)) return this.guardRangedAttack();
+        draw.release();
+        this.scene.attacks += 1;
+        return "shot" as const;
+      };
+      for (let drawn = 0; drawn < drawTicks; drawn += 1) {
         if (this.interruptions.returnToCover()) return "return_to_cover";
         if (this.scene.settled()) {
-          // The target is gone mid-draw; the arrow would fly at nothing.
           return "fight_ended";
         }
-        const interrupted = await guardIfUnsafe(BOW_DRAW_TICKS - drawn, "drawing");
-        if (interrupted) return interrupted;
-        // An attacker that closed during the draw: leaving this scope cancels
-        // the draw, and the next turn raises the guard against it.
         if (shield && this.meleeOutpacesDraw()) return "melee_imminent";
-        if (!(await this.aimBow())) return "obstructed";
+        if (!windowAllows(drawTicks - drawn, "drawing", drawTicks)) {
+          if (drawn >= SHORT_DRAW_TICKS && this.canShootShort() && this.bowWindow(0).safe) return await release(drawn);
+          return await this.guardRangedAttack();
+        }
+        if (!(await this.aimBow(drawTicks))) return "obstructed";
         await waitForPhysicsTicks(this.scene.bot, 1, this.scene.signal);
       }
       this.scene.signal.throwIfAborted();
       if (this.scene.settled()) return "fight_ended";
-      // A target can disappear behind a ledge on the final draw tick. Disposal
-      // cancels by changing slots; deactivating the item here would fire it.
-      if (!(await this.aimBow())) return "obstructed";
-      const interrupted = await guardIfUnsafe(0, "release");
-      if (interrupted) return interrupted;
-      draw.release();
-      this.scene.attacks += 1;
-      return "shot";
+      if (shield && this.meleeOutpacesDraw()) return "melee_imminent";
+      return await release(drawTicks);
     });
   readonly defendContact = async (): Promise<boolean> => {
-    // The shared tactic admitted this attack window and interrupts it if a
-    // fuse becomes urgent. The quarry's species cannot veto another attacker.
     if (!this.scene.policy.combat.melee) return false;
     const defender = this.contact();
     if (!defender) return false;
@@ -334,65 +364,46 @@ export class FightWeapons {
     });
   };
   readonly #available = () =>
-    // Endermen evade arrows by teleporting; a carried bow cannot answer this target.
     permittedCombatItems(combatItemsForTarget(this.scene.bot, this.scene.target), this.scene.policy.combat)
       .filter((item) => (this.scene.target.name !== "enderman" || item.name !== "bow") &&
         (item.name !== "shield" || holdsShield(this.scene.bot) || this.scene.elapsedTicks >= this.shieldRetryAt));
-  /**
-   * Another walking attacker would swing while a bow is drawn.
-   *
-   * A draw lowers the shield for twenty ticks, and the shield blocks only five
-   * ticks after it rises again. An attacker inside melee imminence (in reach,
-   * or closing within the shield's readiness) covers that ground long before
-   * the arrow leaves. The quarry's own distance already chooses its weapon;
-   * this is everyone else. In creeper-navigation's Cave pen (creeper2
-   * 2026-10-22T01-39-20-451Z-t00004) the bot drew at skeleton #24 twice with
-   * zombie #26 imminent and was hit at both releases, 20 to 17 and 14 to 11;
-   * t00007 drew the same way. A chosen firing position keeps its bow, as it
-   * does against the quarry: the position, not the guard, answers contact.
-   */
   readonly meleeOutpacesDraw = (): boolean =>
     this.scene.policy.combat.melee &&
     this.scene.policy.combat.shield &&
     !this.scene.position.plan &&
-    this.scene.perception.read().some((threat) => threat.meleeImminent && threat.id !== this.scene.target.id);
+    this.scene.perception.read().some((threat) => threat.meleeImminent);
   readonly loadoutFrom = (feet: Vec3) => {
     const available = this.#available();
+    if (this.scene.policy.combat.melee && this.scene.movement === "pursue" &&
+        this.scene.target === this.scene.requestedTarget && GROUND_LIVESTOCK.has(this.scene.target.name ?? "")) {
+      const melee = selectMeleeLoadout(available);
+      if (melee.weapon) return melee;
+    }
     if (this.scene.position.plan || this.scene.movement === "hold") {
       const eye = feet.offset(0, STANDING_EYE_HEIGHT, 0);
-      // Holding a position forbids chasing. The six-block open-ground
-      // weapon cutoff must not strand an otherwise reachable bow target.
       if (nearestBodyPoint(eye, positionThreat(this.scene.bot, this.scene.target)).distanceTo(eye) > MELEE_RANGE) {
         const ranged = selectRangedLoadout(available);
         if (ranged) return ranged;
       }
     }
-    // Body reach can include an elevated target's feet. Choose the sword
-    // when it can actually connect, rather than repeatedly choosing a bow
-    // whose centre-directed trajectory is blocked by the ledge.
     if (!this.scene.policy.combat.melee) {
       const ranged = selectRangedLoadout(available);
       if (ranged) return ranged;
     }
     if (feet.equals(this.scene.bot.entity.position) && canMeleeTarget(this.scene.bot, this.scene.target))
       return selectMeleeLoadout(available);
-    // The six-block cutoff anticipates a walking melee attacker closing
-    // during the draw. A shooter outside swing reach can be answered here
-    // when its bow trajectory is already clear, including a hovering blaze.
     if (isRangedAttacker(this.scene.target) && this.clearShot(feet)) {
       const ranged = selectRangedLoadout(available);
       if (ranged) return ranged;
     }
     return selectCombatLoadout(available, this.scene.target.position.minus(feet));
   };
-  /** The loadout for this tick: a shielded sword instead of a bow while another attacker closes. */
   readonly currentLoadout = (): CombatLoadout => {
     const loadout = this.loadoutFrom(this.scene.bot.entity.position);
     if (loadout.kind !== "bow" || !loadout.shield || !this.meleeOutpacesDraw()) return loadout;
     const guarded = selectMeleeLoadout(this.#available());
     return guarded.weapon && guarded.shield ? guarded : loadout;
   };
-  /** A commanded guard is not proof that the off-hand item survived a hit. */
   readonly maintainGuard = async (): Promise<void> => {
     if (!this.itemUse.shieldRaised || holdsShield(this.scene.bot)) return;
     this.itemUse.invalidateShield();
@@ -416,8 +427,6 @@ export class FightWeapons {
         }
       }
       this.scene.signal.throwIfAborted();
-      // An inaccessible spare cannot keep selecting the guard tactic forever.
-      // Fight without it briefly, then try again as inventory state changes.
       if (!holdsShield(this.scene.bot)) this.shieldRetryAt = this.scene.elapsedTicks + 40;
       if (holdsShield(this.scene.bot)) await this.itemUse.raiseShield();
     });
@@ -432,22 +441,9 @@ export class FightWeapons {
       hasMeleeKnockbackRoom(this.scene.navigation.world, feet, this.scene.target.position)
     );
   };
-  /**
-   * An arrow in flight that misses the standing body can still meet it once
-   * the bot moves. An approach that lowers its shield sprints about 1.4 blocks
-   * in the five ticks a raised shield needs before it blocks, so a shot within
-   * the retreat's two-block warning keeps the approach guarded. Unguarded, the
-   * approach's own stop sees the arrow only once the stride carries the body
-   * into its line, too late to ready the shield (skeleton-arena-crossfire,
-   * xfire-base t00006: arrow #59 passed 0.8 blocks off the standing bot and
-   * hit three ticks after the sprint began).
-   */
   readonly projectileWithinStride = (): boolean =>
     incomingShieldProjectiles(this.scene.bot, RETREAT_PROJECTILE_ALLOWANCE).length > 0;
   readonly volleyActive = (): boolean => {
-    // A blaze can retain its charge behind terrain. Guarding that flag
-    // stopped every turn toward an approach dig, then retried the same dig.
-    // A projectile already in flight still matters even if its shooter is hidden.
     if (incomingShieldProjectiles(this.scene.bot).length > 0) return true;
     const windingUp =
       this.scene.perception.read().find((entry) => entry.id === this.scene.target.id)?.windingUp ?? false;

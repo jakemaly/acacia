@@ -1,12 +1,3 @@
-/**
- * The MCP protocol boundary, and nothing else. It publishes whatever actions
- * the list holds, hands their arguments to the action runner, and records each
- * accepted request with the response produced for its caller. It knows nothing
- * about Minecraft.
- *
- * Built on `McpServer` rather than the low-level `Server`, which the SDK
- * deprecates for everything except advanced protocol work.
- */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { DEBUG_EXECUTE_JAVASCRIPT } from "../actions/debug-execute-javascript/contract.js";
 import type { Action, ActionOutput, ActionResult, RuntimeFailure } from "../actions/index.js";
@@ -36,14 +27,6 @@ function isRuntimeFailure(result: ActionResult | RuntimeFailure): result is Runt
   return "kind" in result && result.kind === "runtime_failure";
 }
 
-/**
- * Why a stopped action stopped, in one line.
- *
- * Every failed or cancelled result carries an `error`, whether it came from the
- * action or from the runtime, so there is always something to say. Kept to a
- * line: the JSON caller is reading the full evidence from `structuredContent`,
- * and only needs `content` to say what went wrong.
- */
 function failureText<Name extends string, Result extends ActionResult>(
   output: ActionOutput<Name, Result>,
 ): string {
@@ -52,7 +35,6 @@ function failureText<Name extends string, Result extends ActionResult>(
   return `${output.action} ${result.status}: ${reason}`;
 }
 
-/** The Markdown account of one action output, before any notifications. */
 function formatOutput<Name extends string, Result extends ActionResult>(
   action: Action<Name, unknown, Result>,
   output: ActionOutput<Name, Result>,
@@ -88,19 +70,10 @@ function serverInstructions(runtime: ActionRuntime, username: string): string {
 }
 
 export interface McpCatalogueOptions {
-  /**
-   * Emit equivalent, self-contained local references in outputSchema by default.
-   * Set false to use the SDK's previous inline conversion strategy for hosts
-   * whose reference handling is incompatible. Input schemas and call-time
-   * validation are unchanged; actual Claude/Codex host support is unverified.
-   */
   readonly outputSchemaReferences?: boolean;
 }
 
-/** Create one disposable MCP protocol session over the process-owned bot session. */
 export function createMinecraftMcpServer(runtime: ActionRuntime, username: string, options: McpCatalogueOptions = {}): McpServer {
-  // No `capabilities` here: registerTool declares the tools capability itself,
-  // and declaring it by hand only restates what the first registration does.
   const server = new McpServer(
     { name: "mine-ai-mcp", version: "0.1.0" },
     {
@@ -128,8 +101,6 @@ export function createMinecraftMcpServer(runtime: ActionRuntime, username: strin
           rationale: givenRationale,
           response_format: givenFormat,
         });
-        // Persist before admission so another connection can observe the action
-        // as pending for its entire execution.
         const requestId = runtime.recordActionRequest({
           actionName: action.name,
           rationale,
@@ -137,7 +108,6 @@ export function createMinecraftMcpServer(runtime: ActionRuntime, username: strin
           request: { ...input, rationale, response_format: format },
         });
         const output = await runtime.run(action, input, extra.signal, requestId);
-        // A partial result kept some ground; only a total stop is reported as an error.
         const isError = output.result.status === "failed" || output.result.status === "cancelled";
         const rendered = mcpReply(format, {
           data: () => action.outputSchema.parse(output),
@@ -162,9 +132,6 @@ export function createMinecraftMcpServer(runtime: ActionRuntime, username: strin
             respondedAt: new Date().toISOString(),
             durationMs: output.durationMs,
             status: output.result.status,
-            // The reply the client saw, plus the action's own structured result,
-            // which a markdown reply carries only as prose: the call log is
-            // read afterwards by people and scripts asking what actually happened.
             response: { ...reply, result: output.result, interruptions: output.interruptions ?? [] },
           },
           action.name,

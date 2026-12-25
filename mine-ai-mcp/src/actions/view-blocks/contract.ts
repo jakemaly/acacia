@@ -10,25 +10,11 @@ export const VIEW_BLOCKS_DESCRIPTION =
   "Each reports the block name and whether it is solid, open, or liquid, and a liquid's source or flowing level. " +
   "Use it to locate obsidian, water, lava, ore, or chests before acting, and to see what is under and around the bot or a target.";
 
-/**
- * How many find hits are listed per name. Twelve covers a portal's worth of
- * obsidian or every chest at a base in one read; the count found is reported
- * whatever the limit, and a caller can raise it to sixty-four, past which a
- * list stops being readable. Per name, because a world holds tens of thousands
- * of lava blocks and a handful of obsidian, and one nearest-first list would
- * be all lava.
- */
 export const DEFAULT_FIND_LIMIT = 12;
 export const MAX_FIND_LIMIT = 64;
-/** How many kinds one find may name; more than a handful is a query, not a look. */
 export const MAX_FIND_NAMES = 8;
-/**
- * A box is drawn as one grid per layer, so its size is bounded by what reads
- * as a picture: nine across at most, and seven layers at most, 567 cells.
- */
 export const MAX_BOX_HALF_WIDTH = 4;
 export const MAX_BOX_HALF_HEIGHT = 3;
-/** Exact cells are the bot's own choice; thirty-two is a whole small structure. */
 export const MAX_CELLS = 32;
 
 const coordinate = (axis: string) => z.number().int().safe().describe(`Absolute ${axis} coordinate.`);
@@ -108,7 +94,6 @@ export function parseViewBlocksRequest(raw: unknown): ViewBlocksRequest {
   };
 }
 
-/** Whether a cell can be walked through, stood on, or swum in. */
 export const BLOCK_SHAPES = ["solid", "open", "liquid"] as const;
 
 export const observedBlockSchema = z.strictObject({
@@ -117,7 +102,6 @@ export const observedBlockSchema = z.strictObject({
   z: z.number().int(),
   name: z.string(),
   shape: z.enum(BLOCK_SHAPES),
-  /** A liquid's level: 0 is a source, higher is flowing and thinner. */
   level: z.number().int().nonnegative().optional(),
   waterlogged: z.boolean().optional(),
 });
@@ -131,14 +115,11 @@ export const foundBlockSchema = observedBlockSchema.extend({
 export const viewBlocksReportSchema = z.strictObject({
   dimension: z.string(),
   feet: z.strictObject({ x: z.number().int(), y: z.number().int(), z: z.number().int() }),
-  /** Loaded chunk columns, which is the extent a find covers. */
   loadedChunks: z.number().int().nonnegative(),
-  /** One entry per name asked for, in the order asked. */
   find: z
     .array(
       z.strictObject({
         name: z.string(),
-        /** Matching blocks loaded, before the limit. */
         found: z.number().int().nonnegative(),
         listed: z.array(foundBlockSchema),
       }),
@@ -149,7 +130,6 @@ export const viewBlocksReportSchema = z.strictObject({
       center: z.strictObject({ x: z.number().int(), y: z.number().int(), z: z.number().int() }),
       halfWidth: z.number().int(),
       halfHeight: z.number().int(),
-      /** One row per z, one entry per x, top layer first. */
       layers: z.array(
         z.strictObject({
           y: z.number().int(),

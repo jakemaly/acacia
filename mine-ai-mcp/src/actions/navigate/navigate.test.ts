@@ -11,11 +11,6 @@ import { createNavigateAction, formatNavigateResult } from "./navigate.js";
 
 const goalTestWorld = new GoalTestWorld();
 
-/**
- * A bot on flat ground whose standing cells are at `groundY` (solid below, air
- * from there up), carrying the scaffold stocks the receipts count. `cells`
- * names any cell that differs from that ground.
- */
 function standing(groundY = 64, cells: (cell: Vec3) => FakeBlock | null | undefined = () => undefined) {
   const items: FakeStack[] = [
     { name: "dirt", count: 4 },
@@ -33,15 +28,34 @@ function standing(groundY = 64, cells: (cell: Vec3) => FakeBlock | null | undefi
   return { bot, items, cobblestone: items[1]! };
 }
 
-/** A cell of `name` whose collision box is `shape`, for the geometry the shared world does not name. */
 function cellOf(name: string, cell: Vec3, shape: number[][], properties: Record<string, unknown> = {}): FakeBlock {
   return { name, position: cell, stateId: 0, shapes: shape, boundingBox: shape.length > 0 ? "block" : "empty", getProperties: () => properties };
 }
 
-/** The navigation runtime as the action sees it: the route it is handed, and a cancel for body preparation. */
 function navigationWith(run: Navigate): NavigationRuntime {
   return { navigate: run, cancel: () => undefined } as unknown as NavigationRuntime;
 }
+
+test("a distant portal destination is named and refused before pathfinding", async () => {
+  for (const [name, entry] of [["nether_portal", "enter_nether_portal"], ["end_portal", "enter_end_portal"]] as const) {
+    const { bot } = standing(65, (cell) =>
+      cell.x === 919 && cell.y === 65 && cell.z === -467 ? cellOf(name, cell, []) : undefined);
+    bot.entity.position.set(829.5, 63, -340.5);
+    let pathfinding = 0;
+    const output = await new ActionRunner().run(createNavigateAction(bot, navigationWith(async () => {
+      pathfinding++;
+      throw new Error("portal target must not reach pathfinding");
+    })), { x: 919, y: 65, z: -467, range: 5 });
+    assert.equal(output.result.status, "failed");
+    const error = "error" in output.result ? output.result.error : "";
+    assert.match(error, /\[NAVIGATION_PORTAL_INTENT_REQUIRED\]/);
+    assert.match(error, /destination.*919, 65, -467.*active.*portal/i);
+    assert.match(error, /choose.*non-portal destination/i);
+    assert.match(error, new RegExp(entry));
+    assert.equal(pathfinding, 0);
+    assert.deepEqual(bot.entity.position, new Vec3(829.5, 63, -340.5));
+  }
+});
 
 test("dig navigation safely settles partial when its best pickaxe capability drops", async () => {
   const { bot, items } = standing();
@@ -160,7 +174,6 @@ test("omitted height refuses a canopy, overhang, or Nether roof instead of choos
 test("routes without an arbitrary timeout and verifies the final position", async () => {
   const { bot, cobblestone } = standing();
   const run: Navigate = async (options): Promise<NavigationResult> => {
-    // A long walk is not a failure: the route runs until it arrives or stops.
     assert.equal("timeoutMs" in options, false);
     cobblestone.count = 0;
     bot.entity.position.set(9.5, 64, 0.5);
@@ -187,9 +200,6 @@ test("routes without an arbitrary timeout and verifies the final position", asyn
 });
 
 test("the dig and scaffold flags reach the route's movement policy", async () => {
-  // The flags are the caller's promise about the terrain: dig false leaves every
-  // block standing and scaffold false places none, so the policy the route is
-  // handed must refuse both, while the defaults allow both.
   const cases = [
     [{}, true, true],
     [{ scaffold: false, dig: false }, false, false],
@@ -212,8 +222,6 @@ test("the dig and scaffold flags reach the route's movement policy", async () =>
 test("uses the same feet-block distance as Pathfinder when verifying completion", async () => {
   const { bot } = standing(-59);
   const run: Navigate = async (): Promise<NavigationResult> => {
-    // This is the real regression: entity-centre distance is 2.55, while the
-    // final Pathfinder node (2, -59, 8) validly satisfies GoalNear range 2.
     bot.entity.position.set(2.5, -59, 8.5);
     return { status: "completed", elapsedMs: 100 };
   };
@@ -325,7 +333,6 @@ test("omitting y resolves the surface height and measures arrival in three dimen
   assert.equal(output.result.navigation.remainingDistance, 0);
 });
 
-/** Run one navigate request against a bot, with `run` standing in for the route. */
 function runNavigate(bot: ReturnType<typeof standing>["bot"], run: Navigate, request: Record<string, unknown>) {
   return new ActionRunner().run(createNavigateAction(bot, navigationWith(run)), request);
 }
@@ -338,14 +345,11 @@ test("an explicit target cell is routed to only when the bot could stand there",
     readonly cells?: (cell: Vec3) => FakeBlock | undefined;
     readonly from?: readonly [number, number, number];
     readonly request: Record<string, unknown>;
-    /** Where the fake route leaves the bot when it is asked to run. */
     readonly arrive: readonly [number, number, number];
     readonly routed: boolean;
     readonly check?: (output: Awaited<ReturnType<typeof runNavigate>>) => void;
   }> = [
     {
-      // Soul sand is 0.875 tall, so the bot's feet end below the named cell; the
-      // exact node receipt must still count that as arriving on it.
       name: "a soul-sand destination is supported and its fractional height satisfies the exact node receipt",
       cells: (cell) => (cell.y === 63 ? cellOf("soul_sand", cell, [[0, 0, 0, 1, 0.875, 1]]) : undefined),
       request: { x: 3, y: 64, z: 0, range: 0 },
@@ -358,8 +362,6 @@ test("an explicit target cell is routed to only when the bot could stand there",
       },
     },
     {
-      // A mid-air y usually means a guessed surface height; building up to it
-      // would leave the bot on a pillar it never asked for.
       name: "a mid-air target is refused instead of built up to, and the ground is named",
       request: { x: 120, y: 99, z: -36, range: 2 },
       arrive: [0.5, 64, 0.5],
@@ -373,8 +375,6 @@ test("an explicit target cell is routed to only when the bot could stand there",
       },
     },
     {
-      // One block above the ground, right beside the bot: the receipt keeps the
-      // height asked for rather than quietly substituting the ground.
       name: "a nearby unsupported explicit height is refused without substituting the ground in its receipt",
       groundY: 62,
       from: [29.5, 62, -46.5],
@@ -392,22 +392,18 @@ test("an explicit target cell is routed to only when the bot could stand there",
       },
     },
     {
-      // build: true is the caller saying the pillar is the point.
       name: "build: true accepts a mid-air target on purpose and routes to it",
       request: { x: 120, y: 99, z: -36, range: 2, build: true },
       arrive: [120.5, 99, -35.5],
       routed: true,
     },
     {
-      // Solid rock at the target is not a refusal: whether to dig there is the
-      // excavation policy's decision, not the target check's.
       name: "a supported target inside solid terrain is left to excavation policy",
       request: { x: 0, y: 60, z: 0, range: 0 },
       arrive: [0.5, 60, 0.5],
       routed: true,
     },
     {
-      // The named cell is air, but a ledge within range holds the bot up.
       name: "a target on a ledge within range is a place the bot can be",
       cells: (cell) => (cell.equals(new Vec3(120, 96, -36)) ? cellOf("dirt", cell, solid) : undefined),
       request: { x: 120, y: 98, z: -36, range: 2 },

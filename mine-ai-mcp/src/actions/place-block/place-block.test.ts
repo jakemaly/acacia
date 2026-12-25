@@ -23,7 +23,6 @@ function testWorld(targetName = "air", carried = 2) {
     { items, position: { x: 0, y: 64, z: 0 } },
     { blockAt: (position: Vec3) => blocks.get(key(position)) ?? { name: "air", boundingBox: "empty", position } },
   );
-  /** What the server's own broadcast does: change the count, then say so. */
   const takeOneFromInventory = () => {
     items[0]!.count -= 1;
     if (items[0]!.count === 0) items.pop();
@@ -156,7 +155,6 @@ test("a reported arrival that still overlaps the target does not send a placemen
   assert.match(result.error ?? "", /body still intersects/);
 });
 
-/** Place the block and report it, but leave the slot for the server to redraw later. */
 function placeWithoutSlotUpdate(target: Vec3, blocks: Map<string, any>): PlaceBlockDependencies["placeBlock"] {
   return async () => {
     const placed = { name: "cobblestone", boundingBox: "block", position: target };
@@ -177,8 +175,6 @@ test("waits for the slot update the server sends after the block update", async 
       ...dependencies,
       placeBlock: async (...placement) => {
         const placed = await place(...placement);
-        // The block update resolved `placeBlock`; the slot that loses the block
-        // is broadcast a little later, inside the default receipt window.
         setTimeout(takeOneFromInventory, 20);
         return placed;
       },

@@ -9,7 +9,6 @@ const spawnSchema = z.object({
   velocity: z.object({ x: z.number(), y: z.number(), z: z.number() }),
 });
 
-/** Native initial velocity is required before the next entity-velocity packet. */
 export function readProjectileSpawn(
   bot: Bot,
   packet: unknown,
@@ -22,8 +21,6 @@ export function readProjectileSpawn(
   if (!blaze && name !== "arrow" && name !== "spectral_arrow") return null;
   return {
     projectileId: entityId,
-    // Preserve established blaze attribution. Arrow guarding needs trajectory,
-    // not an inferred owner; damage attribution still identifies its attacker.
     ownerId: blaze ? objectData : null,
     velocity: new Vec3(velocity.x, velocity.y, velocity.z).scaled(1 / 8000),
   };

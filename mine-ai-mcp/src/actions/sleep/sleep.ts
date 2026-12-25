@@ -13,6 +13,7 @@ import { defineAction } from "../action.js";
 import { describeNavigation } from "../navigation-result.js";
 import { recordPersonalRespawn } from "../portal-entry/respawn-knowledge.js";
 import { isBedBlock, placeCarriedBed } from "./bed-placement.js";
+import { portalSafeBed } from "./wake-site.js";
 import {
   SLEEP,
   SLEEP_DESCRIPTION,
@@ -58,14 +59,13 @@ function isBedOccupied(block: WorldBlock): boolean {
   return occupied === "true" || occupied === true;
 }
 
-function findUnoccupiedBed(bot: Bot): WorldBlock | null {
+function findUnoccupiedBed(bot: Bot): { bed: WorldBlock | null; unsafe: boolean } {
+  let unsafe = false;
   const stateIds = new Set<number>();
   for (const block of Object.values(bot.registry.blocksByName)) {
     if (!isBedBlock(block.name)) continue;
     for (let state = block.minStateId; state <= block.maxStateId; state += 1) stateIds.add(state);
   }
-  // Mineflayer's nearest-section search missed a diagonal section containing
-  // the camp bed. Scan loaded columns, then enforce the spherical reach below.
   const positions = findLoadedBlockPositions(bot, {
     center: bot.entity.position,
     radius: BED_SEARCH_DISTANCE,
@@ -76,14 +76,17 @@ function findUnoccupiedBed(bot: Bot): WorldBlock | null {
   for (const position of positions) {
     if (position.distanceTo(bot.entity.position) > BED_SEARCH_DISTANCE) continue;
     const block = bot.blockAt(position);
-    if (block && isBedBlock(block.name) && !isBedOccupied(block)) return block;
+    if (block && isBedBlock(block.name) && !isBedOccupied(block)) {
+      if (portalSafeBed(bot, block)) return { bed: block, unsafe };
+      unsafe = true;
+    }
   }
-  return null;
+  return { bed: null, unsafe };
 }
 
 async function findOrPlaceBed(bot: Bot, signal?: AbortSignal): Promise<BedAvailability> {
   const existing = findUnoccupiedBed(bot);
-  if (existing) return { kind: "available", bed: { block: existing, placed: false } };
+  if (existing.bed) return { kind: "available", bed: { block: existing.bed, placed: false } };
 
   const placement = await placeCarriedBed(bot, signal);
   if (placement.kind === "placed") {
@@ -92,7 +95,9 @@ async function findOrPlaceBed(bot: Bot, signal?: AbortSignal): Promise<BedAvaila
   return {
     kind: "failed",
     error:
-      placement.reason === "missing_bed" ? sleepOutcomes.noBedFound : sleepOutcomes.placementFailed(placement.error),
+      placement.reason === "missing_bed" ? (existing.unsafe
+        ? "No bed has a known portal-safe wake area. Move away from the portal and retry."
+        : sleepOutcomes.noBedFound) : sleepOutcomes.placementFailed(placement.error),
   };
 }
 
@@ -136,7 +141,6 @@ function bedUseEvidence(bot: Bot, bed: AvailableBed): Pick<SleepEvidence, "place
   };
 }
 
-/** Observe the vanilla-sized hostile exclusion area around the selected bed. */
 function nearbySleepHostiles(bot: Bot, bed: WorldBlock): NearbySleepHostile[] {
   return Object.values(bot.entities)
     .filter((entity) => {
@@ -229,8 +233,6 @@ async function sleepInBed(
 
   try {
     await bot.sleep(bed.block);
-    // Mineflayer resolves only after the native entitySleep event. Daytime
-    // activateBlock has no equivalent acknowledgement and is not recorded.
     recordPersonalRespawn(bot, bedPosition(bed));
   } catch (cause) {
     signal?.throwIfAborted();
@@ -277,7 +279,6 @@ async function sleepInBed(
   };
 }
 
-/** Execute the complete sleep lifecycle: finding, approaching, placing if needed, and sleeping/setting respawn. */
 export async function executeSleep(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -324,10 +325,15 @@ export async function executeSleep(
     };
   }
 
+  const currentBed = bot.blockAt(bed.block.position);
+  if (!currentBed || !isBedBlock(currentBed.name) || isBedOccupied(currentBed) || !portalSafeBed(bot, currentBed))
+    return { status: "failed", error: "Bed or its wake area changed or is near a portal. Move away and retry sleep." };
+  const refreshedBed = { ...bed, block: currentBed };
+
   const timeOfDay = bot.time.timeOfDay;
   const canSleep = isBedSleepTime(timeOfDay) || (bot.isRaining && bot.thunderState > 0);
-  if (canSleep) return sleepInBed(bot, bed, timeOfDay, signal);
-  return setRespawnAtBed(bot, bed, timeOfDay, signal);
+  if (canSleep) return sleepInBed(bot, refreshedBed, timeOfDay, signal);
+  return setRespawnAtBed(bot, refreshedBed, timeOfDay, signal);
 }
 
 export function formatSleepResult(result: SleepResult): string {
@@ -366,7 +372,6 @@ function formatSleepEvidence(sleep: SleepEvidence, error?: string): string {
   return lines.join("\n");
 }
 
-/** Define the standalone sleep action. */
 export function createSleepAction(bot: Bot, navigation: NavigationRuntime) {
   return defineAction({
     checkpointSchema: sleepCheckpointSchema,

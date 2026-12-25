@@ -4,22 +4,12 @@ import { bowDrawAimedAtBot, isDrawingBow } from "./attention.js";
 type Draw = { entity: Bot["entity"]; active: boolean; started: number | null; aimedAtBot: boolean };
 const readers = new WeakMap<Bot, (entity: Bot["entity"]) => number | null>();
 const aimReaders = new WeakMap<Bot, (entity: Bot["entity"]) => boolean>();
-/** How far a reported head may stray from the bot's bearing while a draw seen aimed at the bot stays for it. */
 const HELD_AIM_TOLERANCE = (30 * Math.PI) / 180;
 
-/** Unknown starts are already potentially due. This is release timing, not a guaranteed shot. */
 export function bowReleaseInTicks(bot: Bot, entity: Bot["entity"]): number | null {
   return readers.get(bot)?.(entity) ?? null;
 }
 
-/**
- * A draw seen aimed at this bot is still for it while the head stays near the
- * bot's bearing. A skeleton aims its arrow at its target as it stands at
- * release, whatever its head shows, and the head the server reports lags a
- * walking body: at 3.5 blocks it fell 10 degrees behind, outside the narrow
- * aim test, two ticks before the arrow left (skeleton-arena-crossfire,
- * xfire-fix3 t00017). A head turned well away is following another target.
- */
 export function bowDrawHeldOnBot(bot: Bot, entity: Bot["entity"]): boolean {
   if (!aimReaders.get(bot)?.(entity)) return false;
   const yaw: unknown = Reflect.get(entity, "headYaw");
@@ -28,7 +18,6 @@ export function bowDrawHeldOnBot(bot: Bot, entity: Bot["entity"]): boolean {
   return Math.abs(Math.atan2(Math.sin(yaw - bearing), Math.cos(yaw - bearing))) <= HELD_AIM_TOLERANCE;
 }
 
-/** Observe metadata transitions independently of how frequently combat decisions read them. */
 export function trackBowDraws(bot: Bot): Disposable {
   const draws = new Map<number, Draw>();
   let tick = 0;
@@ -39,7 +28,6 @@ export function trackBowDraws(bot: Bot): Disposable {
       const index = bot.registry.entitiesByName[entity.name ?? ""]?.metadataKeys?.indexOf("living_entity_flags") ?? 8;
       const flags: unknown = entity.metadata?.[index];
       if (typeof flags !== "number") continue;
-      // Equipment may arrive after metadata. That must not manufacture a new draw start.
       const active = (flags & 1) !== 0;
       const continuing = active && previous?.entity === entity && previous.active;
       draws.set(entity.id, { entity, active, started: !active ? null

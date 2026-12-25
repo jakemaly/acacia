@@ -17,9 +17,6 @@ test("a survived explosion preserves request reassessment after a completed figh
 });
 
 test("a fireball gone without a reversal returns the body to the interrupted request", () => {
-  // r3-a 2026-10-21T04-37-31-335Z: the basalt traverse turned to deflect a
-  // ghast's fireball, which burst or passed unreversed while the bot stood at
-  // full health, and the navigate was ended with a capability limit.
   const bot = botFixture();
   const physical: DeflectResponseResult = {
     ...encounterBaseline(bot, { kind: "deflect", targetId: 99, reason: "incoming_fireball", threats: [] }, 20),

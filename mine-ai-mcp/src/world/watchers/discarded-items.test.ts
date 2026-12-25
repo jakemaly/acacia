@@ -10,17 +10,14 @@ test("remembers discarded ids until they expire, extending on a repeat and pruni
   assert.equal(discarded.ignored(500).has(11), false);
   assert.equal(discarded.ignored(1_000).has(9), false, "expiry is exclusive at the boundary");
 
-  // A later discard of the same id extends its life.
   discarded.remember([7], 900);
   assert.equal(discarded.ignored(1_500).has(7), true);
   assert.equal(discarded.ignored(1_901).has(7), false);
 
-  // Expired entries are pruned rather than accumulating: id n expires at n + 1,000.
   const crowded = createDiscardedItems(1_000);
   for (let id = 0; id < 50; id++) crowded.remember([id], id);
   assert.equal(crowded.ignored(1_040).size, 9);
 
-  // The default lifetime is a dropped item's own five minutes.
   assert.equal(DISCARD_MEMORY_MS, 300_000);
   const defaulted = createDiscardedItems();
   defaulted.remember([1], 0);

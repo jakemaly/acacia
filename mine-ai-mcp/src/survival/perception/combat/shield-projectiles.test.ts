@@ -31,10 +31,6 @@ function fixture() {
   return { bot, arrow };
 }
 
-/**
- * A player-sized bot at the origin fighting zombie #7 two blocks along +x:
- * the quarry the shield turns from, and the entity each fireball is copied from.
- */
 function fireballFixture() {
   const bot = botFixture({ items: [{ name: "iron_sword", count: 1 }, { name: "shield", count: 1 }] });
   bot.entity.position.set(0, 64, 0);
@@ -78,8 +74,6 @@ test("contacts two ticks apart share a protective heading, including a newly obs
 
 test("grazing arrow guard uses the collision bearing and retains it through estimated contact", () => {
   const { bot, arrow } = fixture();
-  // Server probe attempt 15: the arrow crossed the bot's front during its
-  // last movement segment. Facing its earlier position exposed the contact.
   bot.entity.position.set(2.7194334786, -60, -4.6995768174);
   arrow.position.set(3.1257581415, -58.9264723955, -3.6741039384);
   arrow.velocity.set(-1.361514457, -0.275710276, -0.629843159);
@@ -90,7 +84,7 @@ test("grazing arrow guard uses the collision bearing and retains it through esti
   const heading = defence.facing.minus(bot.entity.position.offset(0, 1.62, 0));
   assert.ok(heading.x < 0 && heading.z > 0);
   assert.equal(defence.heldProjectileId, arrow.id);
-  arrow.position.set(1, -60, -5); // locally predicted past the body, before confirmation
+  arrow.position.set(1, -60, -5);
   assert.deepEqual(observeProjectileDefence(bot, 0, 1050)!.facing, defence.facing);
   assert.equal(observeProjectileDefence(bot, 0, 1200), null, "the impact window is bounded");
 });
@@ -249,8 +243,6 @@ test("the shield faces the nearer incoming fireball instead of the first spawned
 test("a newly spawned closer fireball does not turn the shield away from the faster arriving shot", () => {
   const fixture = fireballFixture();
   fixture.bot.entity.position.set(-38.51882905638842, 84, 349.4525623707544);
-  // EyesBot's last crossfire before the native hit at 1788827792555.
-  // Packet positions lag: the older shot was already travelling much faster.
   const fast = Object.assign({}, fixture.target, {
     id: 267,
     name: "small_fireball",
@@ -293,15 +285,6 @@ test("a retreat warning includes a crossing shot before it intersects the statio
   assert.equal(incomingShieldProjectiles(fixture.bot, 2)[0], undefined, "outgoing shots do not retain the guard");
 });
 test("a walking guard counts a close draw as covered only where its arrow will enter the body", () => {
-  // Elevated in r3-c 2026-10-21T05-00-53-619Z (t00011), 196 ms before an
-  // unblocked arrow: the bot walks west at 0.08 blocks/tick, guarded, facing
-  // west along its route; skeleton #10 draws 3.7 blocks to the north-west.
-  // Vanilla 1.21.4 blocks when the arrow's entry point on the bot's box
-  // (inflated by 0.3) lies in front of the head yaw the server held on the
-  // tick before the hit. The arrow aims at where the bot stands at release
-  // and lands two or three ticks later, by when the walk has carried the box
-  // west, so it enters the north face east of the centre: 90 degrees from a
-  // westward yaw. The shooter's own bearing, 58 degrees off, looked covered.
   const { bot } = fixture();
   delete bot.entities[8];
   bot.entity.position.set(209.2431, -60, -13.4401);
@@ -316,19 +299,10 @@ test("a walking guard counts a close draw as covered only where its arrow will e
   assert.deepEqual(walking.windingUp.map((entity) => entity.id), [10]);
   assert.equal(walking.aligned, false, "the route's heading leaves the entry point unguarded");
 
-  // Standing, the same draw enters on the shooter's bearing and the same
-  // heading still covers it.
   bot.entity.velocity.set(0, -0.0784, 0);
   assert.equal(observeProjectileDefence(bot)!.aligned, true);
 });
 test("a draw from a skeleton knocked above the bot is aimed at it although its reported pitch is level", () => {
-  // skeleton-arena-crossfire, xfire-base 2026-10-22T02-16-05-470Z (t00006),
-  // 452 ms before an unblocked arrow from #52. The bot's swing had knocked #52
-  // 0.64 blocks into the air; it kept drawing with its head on the bot, but
-  // the server reports a skeleton's pitch as level almost always (0 in
-  // 15,429 of 15,575 recorded samples, with the bot 5 to 35 degrees below),
-  // and a level line from that eye passes over the bot's head. The draw was read as aimed elsewhere and the guard turned to #51
-  // and #53, eight blocks off.
   const { bot } = fixture();
   delete bot.entities[8];
   bot.entity.position.set(3.1885, -60, -3.5236);
@@ -351,19 +325,10 @@ test("a draw from a skeleton knocked above the bot is aimed at it although its r
   const cosine = (toward.x * heading.x + toward.z * heading.z) / Math.hypot(toward.x, toward.z) / Math.hypot(heading.x, heading.z);
   assert.ok(cosine >= Math.cos((70 * Math.PI) / 180), "the shield covers the nearest drawn bow");
 
-  // A pitch the server did report still places the aim.
   bot.entities[52]!.pitch = Math.PI / 4;
   assert.ok(!observeProjectileDefence(bot)!.windingUp.some((entity) => entity.id === 52), "a draw aimed above the bot");
 });
 test("a shield block retires the arrow it stopped, so the guard turns to the next one", () => {
-  // skeleton-arena-crossfire, xfire-base2 2026-10-22T02-23-30-756Z (t00010).
-  // Arrow #75 from skeleton #68, eight blocks south, met the shield and the
-  // server confirmed the block (entity status 29) 167 ms before arrow #76
-  // from skeleton #67, five blocks east, landed. The server sends no new
-  // position for a deflected arrow for several ticks, so #75's flight was
-  // still extrapolated from its launch, one tick from the body, and stayed
-  // the most urgent shot: the guard kept facing south on the next send and
-  // turned east one tick too late.
   const { bot } = fixture();
   delete bot.entities[8];
   bot.entity.id = 63;
@@ -376,7 +341,6 @@ test("a shield block retires the arrow it stopped, so the guard turns to the nex
     position: new Vec3(10.5807, -58.36, -6.7), velocity: new Vec3(-1.4656, 0.0613, 0.2519) } as unknown as Bot["entity"];
   bot.entities[75] = north;
   bot.entities[76] = east;
-  // Launch observations as old as they were when the block was confirmed.
   let age = 246;
   using _flights = trackArrowFlights(bot, () => performance.now() - age);
   bot._client.emit("spawn_entity", { entityId: 75 });
@@ -388,13 +352,11 @@ test("a shield block retires the arrow it stopped, so the guard turns to the nex
   const defence = observeProjectileDefence(bot)!;
   assert.deepEqual(defence.projectiles.map(({ entity }) => entity.id), [76]);
   assert.ok(defence.facing.x > bot.entity.position.x + 0.5, "the guard faces the arrow still in flight");
-  // A later observation of the deflected arrow replaces the retired flight.
   north.position.set(4.6428, -58.3737, -4.8888);
   north.velocity.set(-0.0223, -0.0395, 0.1451);
   bot._client.emit("sync_entity_position", { entityId: 75 });
   assert.equal(arrowFlight(bot, north).velocity.z, 0.1451);
 });
-/** The largest angle between the facing and any of these points, in degrees. */
 function widestBearing(origin: Vec3, facing: Vec3, points: readonly Vec3[]): number {
   const look = facing.minus(origin);
   return Math.max(...points.map((point) => {
@@ -404,13 +366,6 @@ function widestBearing(origin: Vec3, facing: Vec3, points: readonly Vec3[]): num
   }));
 }
 test("a guard between two swordsmen 144 degrees apart faces between them, inside the vanilla half-circle", () => {
-  // cover-crossing-hunt, xfire-cover1 2026-10-22T02-57-25-071Z (t00011), 138
-  // ms before an unblocked swing: wither skeleton #144, just struck and
-  // knocked back, 1.7 blocks west, and #145, 2.1 blocks south-east, stand
-  // 144 degrees apart. Vanilla 1.21.4 blocks any source in front of the head
-  // yaw, within 90 degrees either side; the guard's own 70-degree cone could
-  // not hold both, so it turned fully onto the nearer #144, and #145 swung
-  // into the bot's back from 144 degrees off.
   const bot = botFixture({ position: new Vec3(0.5, -60, 8.9096), groundY: -61 });
   bot.entity.yaw = 2.3798;
   const swordsman = (id: number, position: Vec3) => ({
@@ -423,17 +378,11 @@ test("a guard between two swordsmen 144 degrees apart faces between them, inside
   const widest = widestBearing(bot.entity.position, facing, [bot.entities[144]!.position, bot.entities[145]!.position]);
   assert.ok(widest < 85, `both swordsmen are in front of the shield (widest ${widest.toFixed(0)} degrees)`);
 
-  // Directly behind each other, no facing can hold both: the nearer is faced.
   bot.entities[145]!.position.set(2.5, -60, 9.6);
   const behind = shieldFacing(bot, bot.entities[145]!, new Set());
   assert.ok(widestBearing(bot.entity.position, behind, [bot.entities[144]!.position]) < 1);
 });
 test("two arrows landing a tick apart on opposite faces are held between, inside the vanilla half-circle", () => {
-  // skeleton-arena-crossfire, xfire-fix2 2026-10-22T02-46-37-408Z (t00007),
-  // 186 ms before an unblocked arrow. Skeletons #170 and #171 released in the
-  // same tick. #173 will enter the body's south-east face in three ticks and
-  // #174 the north face in four, 167 degrees apart. The guard held #173's
-  // contact alone; #174 landed a tick after #173's block, too soon to turn.
   const { bot } = fixture();
   delete bot.entities[8];
   bot.entity.position.set(-1.7239, -60, 0.0417);

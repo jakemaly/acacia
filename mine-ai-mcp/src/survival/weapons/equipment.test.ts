@@ -5,7 +5,6 @@ import test from "node:test";
 import { selectCombatLoadout } from "./equipment.js";
 
 const registry = minecraftData("1.21.4");
-// The package exports a CommonJS loader; its default declaration is not callable under NodeNext.
 const loadItem = createRequire(import.meta.url)("prismarine-item") as typeof import("prismarine-item").default;
 const Item = loadItem(registry);
 const item = (name: string) => new Item(registry.itemsByName[name]!.id, 1);

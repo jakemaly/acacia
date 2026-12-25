@@ -12,7 +12,6 @@ interface Placed {
   readonly properties?: Record<string, unknown>;
 }
 
-/** One loaded chunk column at the origin, y 0 to 80, holding the named blocks over air. */
 function fakeBot(placed: Record<string, Placed>, feet = new Vec3(0.5, 64, 0.5)) {
   const stateOf = (name: string) => registry.blocksByName[name]!.defaultState;
   const sections = Array.from({ length: 5 }, (_unused, index) => {

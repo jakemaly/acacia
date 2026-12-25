@@ -1,5 +1,6 @@
 import type { Bot } from "mineflayer";
 import type { WorldView } from "../../navigation/index.js";
+import { armSignal } from "../../utils/signals.js";
 import { advancingLavaAt } from "../../world/lava-flow.js";
 import type { ReflexDriver } from "../control/driver.js";
 import { isBurning, isInFire, isInLava } from "../perception/body.js";
@@ -7,7 +8,17 @@ import { FIRE_ESCAPE_RADIUS, nearbyFireEscape } from "../positioning/fire-escape
 import { escapeFire } from "../responses/fire.js";
 import { type FireEscapeReason, decideFireResponse, type FireFacts } from "../policy/environment.js";
 
-/** Fire owns its environmental authority; combat policy cannot prohibit escape. */
+function overlapsEndPortal(bot: Bot): boolean {
+  if (bot.game?.dimension !== "overworld") return false;
+  const position = bot.entity.position;
+  const feet = position.floored();
+  const headY = Math.floor(position.y + (bot.entity.height ?? 1.8));
+  for (let y = feet.y; y <= headY; y++) {
+    if (bot.blockAt(feet.offset(0, y - feet.y, 0))?.name === "end_portal") return true;
+  }
+  return false;
+}
+
 export function attachFireReflex(bot: Bot, driver: ReflexDriver, world: WorldView): AsyncDisposable {
   let advancing = false;
   const blockUpdate = (before: ReturnType<Bot["blockAt"]>, after: ReturnType<Bot["blockAt"]>) => {
@@ -47,7 +58,6 @@ export function attachFireReflex(bot: Bot, driver: ReflexDriver, world: WorldVie
         scope: `cell:${origin}`,
         permissions: () => null,
         facts: () => {
-          // This is exactly the primitive's search volume, including floor and head.
           const cells: (number | null)[] = [];
           for (let x = -FIRE_ESCAPE_RADIUS; x <= FIRE_ESCAPE_RADIUS; x++)
             for (let z = -FIRE_ESCAPE_RADIUS; z <= FIRE_ESCAPE_RADIUS; z++)
@@ -65,14 +75,21 @@ export function attachFireReflex(bot: Bot, driver: ReflexDriver, world: WorldVie
     },
     act: async (reason, signal) => {
       const healthBefore = bot.health;
-      const outcome = await escapeFire(bot, world, signal, reason);
+      const portalContact = overlapsEndPortal(bot);
+      const outcome = await escapeFire(bot, world, signal, reason, portalContact);
+      if (outcome === "blocked" && portalContact) {
+        const arrival = armSignal(bot, ["game", "forcedMove", "death"],
+          () => bot.game.dimension === "the_end" || bot.health <= 0, { context: { signal }, timeoutMs: 250 });
+        await arrival.promise;
+        signal.throwIfAborted();
+      }
       return {
         kind:
-          outcome === "escaped"
-            ? ("dry_footing" as const)
-            : outcome === "died"
-              ? ("bot_died" as const)
-              : ("no_escape" as const),
+          outcome === "died" || bot.health <= 0
+            ? ("bot_died" as const)
+            : portalContact && bot.game.dimension === "the_end"
+              ? ("crossed_portal" as const)
+              : outcome === "escaped" ? ("dry_footing" as const) : ("no_escape" as const),
         healthBefore,
         healthAfter: bot.health,
         burning: isBurning(bot),
@@ -81,10 +98,8 @@ export function attachFireReflex(bot: Bot, driver: ReflexDriver, world: WorldVie
         position: { x: bot.entity.position.x, y: bot.entity.position.y, z: bot.entity.position.z },
       };
     },
-    // Resumable requests re-observe their checkpoint after the old physical
-    // execution releases. A successful escape must not abandon their goal.
     continuation: (outcome) =>
-      outcome.kind === "dry_footing"
+      (outcome.kind === "dry_footing" || outcome.kind === "crossed_portal")
         ? { kind: "resume" }
         : { kind: "return", reason: "Fire escape did not establish safe footing." },
     failure: (outcome) =>

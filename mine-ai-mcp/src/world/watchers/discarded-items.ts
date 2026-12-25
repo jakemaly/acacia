@@ -1,12 +1,7 @@
-/** Tracks deliberate discards shared by collection and hunting. */
-
-/** A dropped item's own lifetime; past this the entity is gone and its id may be reused. */
 export const DISCARD_MEMORY_MS = 5 * 60 * 1_000;
 
 export interface DiscardedItems {
-  /** Remember item entity ids the bot dropped deliberately. */
   remember(entityIds: Iterable<number>, now?: number): void;
-  /** Ids still considered deliberate discards, for use as a pickup exclusion set. */
   ignored(now?: number): ReadonlySet<number>;
 }
 

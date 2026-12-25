@@ -4,7 +4,11 @@ import { wholeCell } from "../cell.js";
 
 export const USE_BUCKET = "use_bucket" as const;
 export const USE_BUCKET_DESCRIPTION =
-  "Fill a carried bucket from a water or lava source, or pour a full bucket into one exact cell. A fill without a cell finds the nearest source the way mining finds ore: every loaded column is searched, and when nothing is loaded the bot explores outward for a bounded time before reporting that it found none. A fill that names a flowing cell scoops the source feeding it when one is within a few cells. Navigates into reach and verifies the bucket and the world changed. To obtain obsidian, ask collect_block for it while carrying a water bucket: the mining process pours onto lava itself.";
+  "Fill a carried bucket from a water or lava source, or pour a full bucket into one exact cell. " +
+  "Filling needs dry, supported ground with a clear ray to the source. Choose a source in reach of a dry bank. " +
+  "Without coordinates the bot considers up to 256 nearby loaded sources within 64 blocks horizontally. " +
+  "It explores for a bounded time if that search finds none. A named flowing cell can resolve to a source within a few cells. " +
+  "The action verifies both the bucket and the world changed. To obtain obsidian, ask collect_block for it while carrying a water bucket.";
 
 export const bucketLiquidSchema = z.enum(["water", "lava"]);
 export type BucketLiquid = z.output<typeof bucketLiquidSchema>;
@@ -15,7 +19,7 @@ const coordinate = (axis: string) =>
 export const useBucketInputSchema = z.strictObject({
   action: z
     .enum(["fill", "pour"])
-    .describe("fill scoops a source into an empty bucket; pour empties a full bucket into the named cell."),
+    .describe("Filling scoops a source from dry, supported ground. Pouring empties a full bucket into the named cell."),
   liquid: bucketLiquidSchema
     .default("water")
     .describe("Which liquid to scoop, or which full bucket to pour. Defaults to water."),
@@ -56,19 +60,15 @@ export const bucketUseEvidenceSchema = z.strictObject({
   dimension: z.string(),
   action: z.enum(["fill", "pour"]),
   liquid: bucketLiquidSchema,
-  /** The source scooped from, or the cell poured into. */
   target: positionSchema.nullable(),
   targetBefore: z.string().nullable(),
   targetAfter: z.string().nullable(),
-  /** The solid face a pour was aimed at. */
   aimedAt: positionSchema.optional(),
   heldBefore: z.string().nullable(),
   heldAfter: z.string().nullable(),
-  /** Lava sources that became obsidian, and flowing lava that became cobblestone, within ten blocks of a pour. */
   obsidianFormed: z.number().int().nonnegative(),
   cobblestoneFormed: z.number().int().nonnegative(),
   used: z.boolean(),
-  /** Whether the fill had to explore beyond the loaded scan to find a source. */
   explored: z.boolean().optional(),
 });
 

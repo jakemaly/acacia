@@ -22,8 +22,6 @@ function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** One combat operation owns the body at a time; policy changes settle that operation before another begins. */
-
 export function createCombatController(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -108,7 +106,6 @@ export function createCombatController(
             : request.kind === "prepare_perch"
               ? end.preparePerch(request.targetId, joined, request.observation)
               : end.evade(joined);
-    // Evasion protects the bot's body; it has no selected enemy to pursue.
     const engagement = {
       kind: "end" as const,
       targetId: request.kind === "evade" ? bot.entity.id : request.targetId,
@@ -205,8 +202,6 @@ export function createCombatController(
       if (active === engagement) active = null;
     }
   }
-
-  /** Abort the current engagement and wait for it to leave the bot neutral. */
 
   async function stop(reason: string | BodyAbort): Promise<void> {
     const engagement = active;

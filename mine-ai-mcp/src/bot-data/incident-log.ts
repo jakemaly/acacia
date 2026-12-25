@@ -20,7 +20,6 @@ export const incidentReferenceSchema = z.strictObject({
   incidentId: z.string(),
   trigger: incidentTriggerSchema,
   requestId: z.number().int().positive().nullable(),
-  /** Context when the failure arrives after a call returned; this is not causal attribution. */
   precedingRequestId: z.number().int().positive().nullable(),
   artifact: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("written"), path: z.string() }),
@@ -40,10 +39,8 @@ export interface IncidentRetention {
   readonly days: number;
   readonly maxBytes: number;
 }
-// Match the play profile's trace defaults. Hosts pass their configured values.
 export const DEFAULT_INCIDENT_RETENTION: IncidentRetention = { days: 5, maxBytes: 67_108_864 };
 
-/** Bound this directory's UUID-named artifacts by age and total bytes, oldest first. */
 export async function pruneIncidentArtifacts(
   directory: string,
   retention: IncidentRetention,
@@ -69,7 +66,6 @@ export async function pruneIncidentArtifacts(
   }
 }
 
-/** Artifact files hold bulky history; bot-data keeps receipts even after retention expires. */
 export async function writeIncidentArtifact(
   directory: string,
   trigger: IncidentTrigger,
@@ -99,7 +95,6 @@ export async function writeIncidentArtifact(
   }
 }
 
-/** Developer evidence never creates an unread gameplay event. Writes may finish after the response. */
 export function recordIncident(data: SqlBotData, reference: IncidentReference): void {
   data.transaction((database) => {
     database

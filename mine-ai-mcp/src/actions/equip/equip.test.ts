@@ -4,7 +4,6 @@ import { botFixture, EQUIPMENT_SLOTS } from "../../test-support/bot.js";
 import { formatEquipResult, equip } from "./equip.js";
 import { inferEquipmentDestination, parseEquipRequest } from "./contract.js";
 
-/** A bot whose equip moves the named item into the destination slot, or throws for one named item. */
 function equipBot(carried: readonly string[], rejects: string | null = null) {
   const slots: Record<number, { name: string } | null> = {};
   const bot = botFixture(

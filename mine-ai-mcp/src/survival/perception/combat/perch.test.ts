@@ -184,8 +184,6 @@ test("preparation opens and re-observes one staging sightline before reporting r
   (bot.entity as Bot["entity"] & { eyeHeight?: number }).eyeHeight = 1.62;
   bot.blockAtCursor = () => null;
   let roofed = true;
-  // Reproduce the native mismatch: blockAtCursor starts at entity.height and
-  // misses, while the preparation ray from eyeHeight intersects the roof.
   bot.world.raycast = (() => roofed ? obstructionHit : null) as unknown as Bot["world"]["raycast"];
   let moves = 0;
   let cleared = 0;

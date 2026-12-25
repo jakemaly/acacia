@@ -20,7 +20,6 @@ const SIDES = [
 
 export class DisposalHoleError extends Error {}
 
-/** Full dry walls retain the discards and exclude liquid or a cave opening. */
 function wall(bot: Bot, position: Vec3): boolean {
   const block = bot.blockAt(position);
   if (!block) return false;
@@ -40,7 +39,6 @@ function enclosed(bot: Bot, bottom: Vec3): boolean {
   );
 }
 
-/** Opening a wall must not admit a fluid or a falling block from outside the pit. */
 function dryOpening(bot: Bot, bottom: Vec3): boolean {
   return [2, 3].every((height) =>
     [...SIDES.map(([x, z]) => bottom.offset(x, height, z)), bottom.offset(0, height + 1, 0)].every((position) => {
@@ -52,7 +50,6 @@ function dryOpening(bot: Bot, bottom: Vec3): boolean {
   );
 }
 
-/** Make an enclosed pit beside the body, clearing a tunnel wall above it when needed. */
 export async function prepareDisposalHole(
   bot: Bot,
   movements: MovementPolicy,
@@ -64,7 +61,6 @@ export async function prepareDisposalHole(
     throw new DisposalHoleError("[DROP_HOLE_UNAVAILABLE] The bot is not standing on full, dry ground.");
   const position = bot.entity.position;
   const candidates = SIDES.map(([dx, dz]) => feet.offset(dx, -2, dz))
-    // Never remove any ground beneath the body's footprint at a cell edge.
     .filter(
       (cell) =>
         Math.abs(position.x - cell.x - 0.5) >= 0.5 + PLAYER_HALF_WIDTH ||
@@ -96,15 +92,10 @@ export async function prepareDisposalHole(
     throw new DisposalHoleError(
       "[DROP_HOLE_NOT_OBSERVED] A dry, enclosed two-block-deep hole was not observed after digging.",
     );
-  // Aim through the opening. Aiming at the bottom throws too steeply: the
-  // stack's collision box clips the near rim before it crosses the edge.
-  // Aim half a block above the lip to clear the item's own collision radius.
-  // Await the normal look so the server receives that orientation before toss.
   await bot.lookAt(bottom.offset(0.5, 2.5, 0.5));
   return bottom;
 }
 
-/** Existing entities may merge with a toss; retain their counts as well as their ids. */
 export function snapshotDroppedCounts(bot: Bot): ReadonlyMap<number, number> {
   const counts = new Map<number, number>();
   for (const entity of Object.values(bot.entities)) {
@@ -112,13 +103,11 @@ export function snapshotDroppedCounts(bot: Bot): ReadonlyMap<number, number> {
       const item = entity.getDroppedItem();
       if (item) counts.set(entity.id, item.count);
     } catch {
-      // Metadata has not arrived yet; it cannot establish an item count.
     }
   }
   return counts;
 }
 
-/** Inventory loss alone does not show that the toss landed below pickup height. */
 export async function observeHoleDrops(
   bot: Bot,
   bottom: BlockPosition,
@@ -146,7 +135,6 @@ export async function observeHoleDrops(
                 (observed.get(item.name) ?? 0) + Math.max(0, item.count - (baseline.get(entity.id) ?? 0)),
               );
           } catch {
-            // Wait for the dropped stack's metadata before counting it.
           }
         }
         return [...expected].every(([name, count]) => (observed.get(name) ?? 0) >= count);
@@ -154,8 +142,6 @@ export async function observeHoleDrops(
       bot,
       ["physicsTick", "entityMoved", "entityUpdate", "itemDrop"],
       {
-        // Falling from hand height to this two-deep floor takes under a second.
-        // The default allows 1.5 seconds for fall and server observation, then reports failure.
         timeoutMs: settleMs,
         context,
       },
@@ -163,27 +149,12 @@ export async function observeHoleDrops(
   );
 }
 
-/** What `sealDisposalHole` reports; the caller adds how far it then stepped back. */
 export type DisposalHoleSeal = Pick<HoleClosure, "item" | "placed"> & { readonly error?: string };
 
-/**
- * Use the first carried, physically safe block admitted by the live scaffold
- * policy, never one the request is discarding: a request to drop 192 of a
- * stack keeps the rest, and plugging with it would spend more than asked.
- */
 function plugMaterial(bot: Bot, discarding: ReadonlySet<string>): InventoryItem | null {
   return preferredScaffoldItem(bot, discarding);
 }
 
-/**
- * Plug the shaft above the discards so nothing later paths down into the pit.
- *
- * A collect request issued straight after a hole drop walked back into the
- * open pit it had just tossed into. The cell above the items is filled first,
- * which is what keeps them out of reach; the ground-level cell follows when
- * material allows, so the surface is flush again and no pathfinder sees a
- * one-deep step to drop into.
- */
 export async function sealDisposalHole(
   bot: Bot,
   bottom: Vec3,

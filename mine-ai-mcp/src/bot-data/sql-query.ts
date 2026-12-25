@@ -34,7 +34,6 @@ export interface ActionSqlQueries {
   readonly queries: readonly SqlQueryCatalogEntry[];
 }
 
-/** Define one reusable read recipe, including the parameters needed to adapt it. */
 export function defineSqlQuery<const Names extends readonly string[], Row>(definition: {
   readonly id: string;
   readonly produces: string;
@@ -55,23 +54,19 @@ export function defineSqlQuery<const Names extends readonly string[], Row>(defin
   return Object.freeze(query);
 }
 
-/** Execute one bound recipe through the bot-data read-only boundary. */
 export function readSqlQuery<Row>(data: SqlBotData, query: BoundSqlQuery<Row>): Row[] {
   return data.read(query.definition.sql, ...query.values).map(query.definition.parseRow);
 }
 
-/** Execute one bound recipe on a connection already owned by a transaction. */
 export function allSqlQuery<Row>(database: DatabaseSync, query: BoundSqlQuery<Row>): Row[] {
   return database.prepare(query.definition.sql).all(...query.values).map(query.definition.parseRow);
 }
 
-/** Execute one bound recipe for its first row on a connection already owned by a transaction. */
 export function getSqlQuery<Row>(database: DatabaseSync, query: BoundSqlQuery<Row>): Row | undefined {
   const row = database.prepare(query.definition.sql).get(...query.values);
   return row && query.definition.parseRow(row);
 }
 
-/** Publish every SQL action's canonical read recipes in disposable runtime knowledge. */
 export function installActionQueryCatalog(data: SqlBotData, actions: readonly ActionSqlQueries[]): void {
   const entries = catalogRows(actions);
   data.withWritableDatabase((database) => {

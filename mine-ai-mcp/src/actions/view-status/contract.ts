@@ -24,23 +24,9 @@ const positionSchema = z.strictObject({ x: z.number(), y: z.number(), z: z.numbe
 
 export const INVENTORY_LOCATIONS = ["main", "hotbar", "head", "torso", "legs", "feet", "off-hand"] as const;
 
-/**
- * minecraft-data's own entity type, for the entities it files under a mob
- * category. `mob` is its bucket for the ones it gives no finer type - slimes,
- * ghasts, phantoms, shulkers, iron golems - and the five named types cover
- * everything else. Nothing outside a mob category carries one of these types,
- * so an entity that does is exactly a loaded mob.
- */
 export const MOB_KINDS = ["animal", "passive", "water_creature", "ambient", "hostile", "mob"] as const;
 export type MobKind = (typeof MOB_KINDS)[number];
 
-/**
- * Why a movement the bot is otherwise capable of is unavailable right now.
- *
- * Each reason names the one thing to change: carry a water bucket, leave a
- * dimension that boils it, turn the survival policy's flag back on, or carry a
- * block worth placing. A movement with an empty list is available.
- */
 export const MOBILITY_BLOCKERS = [
   "no_water_bucket",
   "water_evaporates_here",
@@ -126,6 +112,10 @@ export const liveSituationSchema = z.strictObject({
   observedAt: z.string(),
   dimension: z.string(),
   gameMode: z.string(),
+  hardcoreReadiness: z.strictObject({
+    autoEdibleFood: z.number().int().nonnegative(),
+    entryKit: z.array(z.strictObject({ recommendation: z.string(), carried: z.number().int().nonnegative(), required: z.number().int().positive() })),
+  }).optional(),
   lastDeath: z.strictObject({
     dimension: z.string(),
     position: positionSchema,
@@ -239,9 +229,7 @@ export const liveSituationSchema = z.strictObject({
     hostiles: z.array(
       z.strictObject({ name: z.string(), distance: z.number().nonnegative(), position: positionSchema }),
     ),
-    /** Every loaded mob by species, nearest first. Unlike the lists around it, no distance bounds this one. */
     mobs: z.array(nearbyMobSchema),
-    /** Every loaded dropped item, nearest first, up to sixteen; no distance bounds this one either. */
     droppedItems: z.array(
       z.strictObject({
         name: z.string(),

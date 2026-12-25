@@ -84,19 +84,11 @@ test("a drop column that ends on a solid block or in water needs no floor", () =
       : position.equals(new Vec3(0, 60, 0)) ? "lava" : "air",
   );
   assert.deepEqual(lavaClosuresOf(bot, { x: 0, y: 64, z: 0 }), []);
-  // Items float in water, so a pool between the target and the lava catches the drop.
   stop = "water";
   assert.deepEqual(lavaClosuresOf(bot, { x: 0, y: 64, z: 0 }), []);
 });
 
 test("an open cell beside the target over lava is a drop's spill path and needs closing", () => {
-  // survival/fire-reflex, MinerBot, 2026-10-21: obsidian at 500,-59,-1 rests
-  // on stone, and the hole the bot escaped from now holds lava at 500,-60,0,
-  // under the open cell beside the obsidian. A broken block's drop pops out
-  // with a random offset and drift of up to half a block: in two of eight
-  // trials it crossed into that cell, fell into the lava and burned within
-  // 0.7 s, and the collection then explored for another obsidian until the
-  // trial ran out.
   const bot = botFixture();
   const lava = new Vec3(500, -60, 0);
   let lavaThere = true;

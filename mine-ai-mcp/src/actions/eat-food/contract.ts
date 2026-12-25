@@ -23,7 +23,6 @@ export const eatFoodEvidenceSchema = z.strictObject({
   food: z.string(),
   inventoryBefore: z.number().int().nonnegative(),
   inventoryAfter: z.number().int().nonnegative(),
-  /** Whether `inventoryAfter` is the count the action expected; false when the server had not sent it in time. */
   confirmed: z.boolean(),
   hungerBefore: z.number().nonnegative(),
   hungerAfter: z.number().nonnegative(),
@@ -38,4 +37,3 @@ export const eatFoodResultSchema = actionResultSchema({
 
 export type EatFoodEvidence = z.output<typeof eatFoodEvidenceSchema>;
 export type EatFoodResult = z.output<typeof eatFoodResultSchema>;
-

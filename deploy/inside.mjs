@@ -1,5 +1,7 @@
 import { createConnection, createServer } from 'node:net';
 import { chmod, rm } from 'node:fs/promises';
+import { startRecording } from '/opt/viewer/recording.mjs';
+import { createNativeRecording, nativeCamera } from '/opt/viewer/native-camera.mjs';
 
 const username = process.env.MINECRAFT_BOT;
 if (!username) throw new Error('MINECRAFT_BOT is required.');
@@ -26,5 +28,13 @@ const host = Bun.spawn([
   'bun', 'src/server/host.ts', '--minecraft-host', 'minecraft', '--minecraft-port', '25565',
   '--username', username, '--version', '1.21.4', '--data-root', '/data',
 ], { stdout: 'inherit', stderr: 'inherit' });
+const recording = startRecording({
+  directory: process.env.MINE_AI_RECORDING_DIR ?? '/recording',
+  ...nativeCamera,
+  createRecorder: createNativeRecording,
+});
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => host.kill(signal));
-process.exit(await host.exited);
+const code = await host.exited;
+const status = await recording.stop();
+console.info(`[recording] ${status.state}: ${status.filename}`);
+process.exit(code);

@@ -39,7 +39,7 @@ test('image recovery reports a failed rebuild instead of silently using an old i
 test('only the bot’s server advancement proves a win', () => {
   const prefix = '[04:39:50] [Server thread/INFO]: ';
   const message = 'Acacia has made the advancement [Free the End]';
-  const log = `${prefix}<Acacia> ${message}\n${prefix}AI_M1KE has made the advancement [Free the End]\n${prefix}Spectator has made the advancement [Free the End]\n`;
+  const log = `${prefix}<Acacia> ${message}\n${prefix}Bystander has made the advancement [Free the End]\n${prefix}Spectator has made the advancement [Free the End]\n`;
   assert.equal(dragonAdvancement(log), null);
   assert.equal(dragonAdvancement(`${log}${prefix}${message}\r\n`), `${prefix}${message}`);
   assert.equal(dragonAdvancement(`${prefix}${message}`), `${prefix}${message}`);
@@ -64,7 +64,7 @@ test('resume clears stale pinned and bot socket names before a new bot starts', 
 test('resuming a missing world fails instead of starting a fresh world under the old ID', async t => {
   const root = await mkdtemp(join(tmpdir(), 'acacia-resume-missing-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const run = startRun({ root, id: 'aabbccddeeff', resume: true, hardcore: true });
+  const run = startRun({ root, id: 'aabbccddeeff', resume: true });
   await run.done;
   assert.equal(run.state, 'incomplete');
   assert.match(run.detail, /resume|saved|ENOENT/i);

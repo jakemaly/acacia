@@ -9,11 +9,6 @@ import { buildProtection } from "./build-protection.js";
 type Block = NonNullable<ReturnType<Bot["blockAt"]>>;
 
 test("a shelter wall punches out twisting vines in its cell before placing", async () => {
-  // warped-forest-pearls in confirm-slow 2026-10-21T20-55-34-976Z (t00008):
-  // EnderExpedition stood at 106.5, 52, -3.5 on the warped canopy and its
-  // shelter's wall cell (106, 52, -5) held twisting_vines. Vanilla does not
-  // place a block into a vine's cell, but the vine has no collision and
-  // breaks at the first touch, as fire does.
   const bot = botFixture({ items: [{ name: "cobblestone", count: 32 }] });
   bot.entity.position.set(106.5, 52, -3.5);
   bot.world.raycast = () => null;
@@ -70,13 +65,14 @@ test("with digging prohibited the vine cell is refused, not placed into", async 
   assert.match(built.kind === "blocked" ? built.reason : "", /twisting_vines, which could not be punched out/);
 });
 
-test("a shelter can clear a fast-to-mine stair obstructing its wall", async () => {
+for (const obstruction of ["waxed_oxidized_cut_copper_stairs", "nether_brick_fence"]) {
+test(`a shelter can clear ${obstruction} before sealing that wall`, async () => {
   const cell = new Vec3(0, 64, 1);
   const bot = botFixture({ items: [{ name: "cobblestone", count: 32 }, { name: "iron_pickaxe", count: 1 }] });
-  let stair = true;
-  answerBlocks(bot, (at) => at.equals(cell) && stair ? "waxed_oxidized_cut_copper_stairs" : at.y === 63 ? "stone" : "air");
+  let obstructed = true;
+  answerBlocks(bot, (at) => at.equals(cell) && obstructed ? obstruction : at.y === 63 ? "stone" : "air");
   bot.canDigBlock = () => true;
-  bot.dig = (async () => { stair = false; }) as Bot["dig"];
+  bot.dig = (async () => { obstructed = false; }) as Bot["dig"];
   bot.equip = async (item) => {
     if (typeof item !== "number" && item.name === "cobblestone") throw new Error("placement reached");
   };
@@ -84,12 +80,13 @@ test("a shelter can clear a fast-to-mine stair obstructing its wall", async () =
     signal: new AbortController().signal,
     mayContinue: () => null,
     terrain: { dig: true, place: true },
-    clearStairs: true,
+    clearPartialWalls: true,
   });
-  assert.equal(stair, false);
+  assert.equal(obstructed, false);
   assert.equal(result.kind, "blocked");
   assert.match(result.kind === "blocked" ? result.reason : "", /placement reached/);
 });
+}
 
 test("a shelter never clears stairs beside lava", async () => {
   const cell = new Vec3(0, 64, 1);
@@ -101,7 +98,7 @@ test("a shelter never clears stairs beside lava", async () => {
     signal: new AbortController().signal,
     mayContinue: () => null,
     terrain: { dig: true, place: true },
-    clearStairs: true,
+    clearPartialWalls: true,
   });
   assert.equal(result.kind, "blocked");
 });
@@ -116,7 +113,7 @@ test("a shelter respects a ban on digging when stairs obstruct a wall", async ()
     signal: new AbortController().signal,
     mayContinue: () => null,
     terrain: { dig: false, place: true },
-    clearStairs: true,
+    clearPartialWalls: true,
   });
   assert.equal(result.kind, "blocked");
 });

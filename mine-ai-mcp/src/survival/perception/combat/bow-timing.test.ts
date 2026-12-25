@@ -30,12 +30,6 @@ test("observed draw transitions rank the due shooter ahead of entity order and s
 });
 
 test("a draw seen aimed at the bot stays aimed at it while its reported head lags the bot's walk", () => {
-  // skeleton-arena-crossfire, xfire-fix3 2026-10-22T03-13-08-714Z (t00017).
-  // Skeleton #373 drew at the bot from 4 blocks, its head 2 degrees off. As
-  // the bot walked past, the head the server reported fell behind: 10 degrees
-  // off at 3.5 blocks, wider than the body and two byte-angle steps. Two ticks
-  // from release the draw read as aimed elsewhere, the guard turned to #375,
-  // and #373's arrow entered from 130 degrees off.
   const bot = botFixture({ position: new Vec3(10.2375, -60, 3.1697), groundY: -61 });
   bot.entity.yaw = -1.8404;
   const skeleton = (id: number, position: Vec3, headYaw: number) => ({ id, name: "skeleton", kind: "Hostile mobs",
@@ -64,7 +58,6 @@ test("a draw seen aimed at the bot stays aimed at it while its reported head lag
   assert.ok((toward.x * heading.x + toward.z * heading.z) / Math.hypot(toward.x, toward.z) / Math.hypot(heading.x, heading.z) > 0,
     "the shield stays in front of it");
 
-  // A head turned well away from the bot is another target, even mid-draw.
   Reflect.set(near, "headYaw", 0.859 + Math.PI / 2);
   bot.emit("physicsTick");
   assert.ok(!observeProjectileDefence(bot)!.windingUp.includes(near));

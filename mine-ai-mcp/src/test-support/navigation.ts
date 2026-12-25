@@ -1,17 +1,3 @@
-/**
- * The fixtures the navigation tests share.
- *
- * A flat world, one observation, the engine-side bot double (the Mineflayer
- * double is `bot.ts`), and the helpers that run a single step through the real
- * executor. Anything only one concept needs lives with that concept's test.
- *
- * A test lives with the unit whose contract it exercises, not with the file
- * that was open when the bug was found: a test that constructs a
- * `MineflayerBot` belongs in `mineflayer/bot.test.ts`, one that constructs a
- * `RouteExecutor` in `execution/route-executor.test.ts`, one that calls
- * `createNavigator().startRun` in `orchestration/navigation-run.test.ts`.
- * The principles behind that rule are in `docs/mcp/testing.md`.
- */
 import type { EffectHandle, MovementPreparation, NavigationBot } from "../navigation/execution/bot.js";
 import type {
   MovementControlIntent,
@@ -62,7 +48,6 @@ export class FakeNavigationBot implements NavigationBot {
   describeMovementFailure() {
     return "movement failed";
   }
-  /** Every movement completes at once, at its planned cell. Subclasses override this to fail or overshoot. */
   async prepareMovement(
     step: PlannedStep,
     _token?: AttemptToken,
@@ -73,7 +58,6 @@ export class FakeNavigationBot implements NavigationBot {
     this.arrive(step.to);
     return { kind: "completed", arrival: step.to } as const;
   }
-  /** Stand at `cell` and let one physics tick pass, as a movement that ran to completion would. */
   arrive(cell: Position3, observed: NavigationObservation = observation(cell.x, cell.y, cell.z)) {
     this.current = observed;
     for (const tick of this.ticks) tick();
@@ -96,12 +80,9 @@ export class FakeNavigationBot implements NavigationBot {
 
 export const STILL = { x: 0, y: 0, z: 0 };
 
-/** The yaw Mineflayer holds while facing along a horizontal heading. */
 export function facing(dx: number, dz: number): number {
   return Math.atan2(-dx, -dz);
 }
-
-/** A player with no reason to be slower: full food, no effects. */
 
 export const WELL_FED = { food: 20, effects: {}, aquaAffinity: false };
 
@@ -184,7 +165,6 @@ export function stepUpStep(id: string, fromX: number, toX: number): PlannedStep 
   };
 }
 
-/** A complete route through the given steps, costed as their sum unless the test prices it. */
 export function routePlan(steps: readonly PlannedStep[], options: { id?: string; totalCost?: number } = {}): RoutePlan {
   const first = steps[0]!;
   const last = steps[steps.length - 1]!;
@@ -201,26 +181,18 @@ export function routePlan(steps: readonly PlannedStep[], options: { id?: string;
   };
 }
 
-/** Start one run and wait for it to settle. A busy navigator is a defect in the test, not an outcome. */
 export async function settle(navigator: Navigator, request: NavigationRequest): Promise<NavigationOutcome> {
   const admission = navigator.startRun(request);
   if (admission.kind !== "started") throw new Error(`The navigator is busy with run ${admission.activeRunId}.`);
   return admission.handle.outcome;
 }
 
-/** A telemetry sink that hands every event to one handler. */
 export function onEvent(handler: (event: NavigationEvent) => void): TelemetrySink {
   return { emit: handler, error: () => undefined };
 }
 
-/** Search reasons that carry a run on from where it got to, rather than replanning what it had. */
 const CONTINUATIONS: ReadonlySet<string> = new Set(["segment_continuation", "arrival_continuation", "alternate_arrival"]);
 
-/**
- * What a run did, counted from its events as they pass, then handed on to
- * `forward`. The run publishes these transitions and keeps no tally of its
- * own, so a test that cares how many searches a decision cost counts them here.
- */
 export function countingTelemetry(forward: (event: NavigationEvent) => void = () => undefined) {
   const counts = { searches: 0, continuations: 0, replans: 0, slices: 0, routes: 0, steps: 0 };
   const telemetry = onEvent((event) => {
@@ -237,13 +209,11 @@ export function countingTelemetry(forward: (event: NavigationEvent) => void = ()
   return { counts, telemetry };
 }
 
-/** A fresh planning state: the bot's feet, the scaffolds it carries, and an empty overlay. */
 export function planningStart(feet: Position3, remainingScaffolds = 0): PlanningState {
   const overlay = new PlanningOverlay(new OverlayInterner());
   return { node: { feet, remainingScaffolds, overlayId: overlay.identity }, overlay };
 }
 
-/** One movement-only step of the given kind, aimed at the centre of `to` unless a target is named. */
 export function movementStep(
   kind: MovementKind,
   from: Position3,
@@ -264,7 +234,6 @@ export function movementStep(
   };
 }
 
-/** Ready-made movements in the shape `generate` returns, for a catalogue stubbed in a test. */
 export function movementList(movements: readonly GeneratedMovement[]): GeneratedMovements {
   return {
     length: movements.length,

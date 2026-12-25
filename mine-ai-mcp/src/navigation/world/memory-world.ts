@@ -1,4 +1,3 @@
-/** An in-memory `WorldView` for tests: blocks are loaded by hand, and every load publishes a change. */
 import {
   type BlockObservation,
   type BlockPosition,

@@ -1,18 +1,56 @@
-# acacia: long-horizon minecraft agent
-Acacia is an AI Agent and RL Gym for long-horizon agents to beat Minecraft in Hardcore Mode.
+# Acacia
 
-https://github.com/user-attachments/assets/8ee8df35-56d3-44f2-885c-c0d8a9e840e1
+## Requirements
 
-## what is acacia?
-At its core, Acacia is the software layer around a Large Language Model, like GPT-6 or Opus 5.5. It empowers these models to embody a stateful player in a digital environment (Minecraft), and to take actions within it.
+- Linux
+- Docker
+- Git
+- Node.js 24.15+
+- [Claude Code](https://claude.com/claude-code), signed in
+- Python 3, FFmpeg and Chromium for the dashboard video
 
-<img width="3598" height="2720" alt="Acacia-1" src="https://github.com/user-attachments/assets/cd3fd336-6fc1-4709-82e8-eb9d12ebb6d0" />
+## Install
 
-## how i built it
+```sh
+git clone https://github.com/jakemaly/acacia
+cd acacia
+npm ci
+pip install -r requirements.txt
+```
 
-Acacia is a highly adaptable agent system, inspired by Cursor and Cognition's long-horizon software agents. It uses a fork of [Pi](https://pi.dev), a minimal agent harness to drive agent-native (AXI) MCP tools, built off a fork from the [Mine AI MCP](https://github.com/aibengineering/mine-ai-mcp). These tools utilize the [Mineflayer API](https://github.com/prismarinejs/mineflayer), a Minecraft bot library that allows the agent to control the player in space. Tool outputs are sandboxed with Docker Sandboxes on remote dev environments, and the system uses a VPN to allow users to spectate the agent on its journey.
+## Run
 
-Upon death, the model creates a reflection on why it died, deriving the earliest possible action that led it to enter a dangerous position. Additionally, a novel checkpointing system turns the moment before an agent dies into an environment for reinforcement learning (RL), allowing us to train more risk-adverse agents. On simulated environments, RL-trained models choose risk-aware alternatives 15% more often compared to untrained counterparts.
+```sh
+npm start
+```
 
-## so what?
-Acacia represents a fundamental shift in AI systems, with implications for physical intelligence, robotics, and recursive self-improvement. Traditional long-horizon agent tasks like those found in Software Engineering have a static environment - if you don't change anything, nothing happens. In Minecraft, the world is constantly changing around you, and no two environments will ever be the same. Acacia shows that dynamic environments demand continuous learning and adaptation that persist past training cutoffs, especially for Transformer-based models (LLMs, VLAs, etc). 
+## Resume
+
+```sh
+npm start -- <run-id>
+```
+
+## Watch
+
+- Browser: `http://127.0.0.1:3177`
+- Minecraft Java 1.21.4: `127.0.0.1:25677`
+
+## Options
+
+| Variable | Default |
+| --- | --- |
+| `ACACIA_RUNS` | `~/.local/share/acacia` |
+| `ACACIA_IMAGE` | `minecraft-mine-ai:latest` |
+| `ACACIA_DASHBOARD_VIDEO` | `1` |
+| `ACACIA_AFTER_RUN` | executable, called with the run directory |
+| `CLAUDE_PATH` | `claude` on `PATH` |
+| `CHROME_PATH` | found automatically |
+| `MINECRAFT_SERVER_JAR` | downloaded |
+
+## Develop
+
+```sh
+npm run build
+npm test
+cd mine-ai-mcp && bun install && bun run test
+```

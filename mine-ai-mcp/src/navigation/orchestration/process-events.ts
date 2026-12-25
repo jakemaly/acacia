@@ -1,14 +1,7 @@
-/**
- * How a goal-directed process stays in charge of its own objective.
- *
- * Reaching a spatial goal, or failing one inline calculation, is an event the
- * caller resolves — navigation does not decide whether the process is done.
- */
 import type { NavigationObservation } from "../world/world.js";
 import type { NavigationCalculationFailure } from "../outcome.js";
 import type { PlanningNode } from "../movements/catalogue.js";
 
-/** A spatial goal was reached, but the caller decides whether its process is done. */
 export interface NavigationArrival {
   readonly goalRevision: string;
   readonly node: PlanningNode;
@@ -18,7 +11,6 @@ export interface NavigationArrival {
 
 export type NavigationArrivalResult = { readonly kind: "completed" } | { readonly kind: "continue" };
 
-/** An inline path calculation failed; the caller may revise its process goal and continue. */
 export interface NavigationCalculationFailureEvent {
   readonly failure: NavigationCalculationFailure;
   readonly observation: NavigationObservation;
@@ -27,7 +19,6 @@ export interface NavigationCalculationFailureEvent {
 
 export type NavigationCalculationFailureResult = { readonly kind: "completed" } | { readonly kind: "continue" };
 
-/** The one sentence every caller reports for a failed calculation: what ran out, how close it got, and what it was replanning around. */
 export function describeCalculationFailure(failure: NavigationCalculationFailure): string {
   const closest = failure.kind === "no_path" ? failure.closest : failure.limit.closest;
   const where = `closest node was ${closest.position.x},${closest.position.y},${closest.position.z}`;

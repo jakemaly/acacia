@@ -1,4 +1,3 @@
-/** The work to remove a block, independent of why its caller wants it gone. */
 import { type BlockRaycaster, STANDING_EYE_HEIGHT, visibleBlockAim } from "../../world/block-visibility.js";
 import { NO_OBSTACLE, obstaclesOf, worldViewRaycaster } from "../world/line-of-sight.js";
 import { hasUnstableFallingSupport, navigationFeet } from "../world/block-geometry.js";
@@ -6,24 +5,14 @@ import type { BlockPosition, CollisionBox, LoadedBlock, Position3, WorldView } f
 import { blockKey, blockLabel, packKey } from "../world/world.js";
 import type { BreakEvaluation, DigContext, MovementPolicy } from "./policy.js";
 
-/** Mineflayer canDigBlock measures block centre from feet + 1.65, within 5.1 blocks. */
 export const DIG_REACH = 5.1;
 
 export interface Dig {
   readonly position: BlockPosition;
   readonly stateId: number;
   readonly toolType: number | null;
-  /** Ticks to break this block and everything in `brings`. */
   readonly expectedTicks: number;
   readonly penalty: number;
-  /**
-   * Falling blocks above this cell that removing it brings down into it,
-   * lowest first. They cannot be seen from the stance until they fall, so they
-   * are not digs of their own: their work is charged here, their cells are
-   * cleared here, and each one lands as a world change the route replans on
-   * and breaks where it now stands — Baritone's `pauseMiningForFallingBlocks`
-   * loop, one replan per block.
-   */
   readonly brings: readonly BlockPosition[];
 }
 
@@ -51,13 +40,8 @@ export function priceExcavation(options: {
   const { world, policy, position, digContext } = options;
   const target = world.blockAt(position.x, position.y, position.z);
   if (target.kind === "unloaded") return unavailable("The block is not loaded.");
-  // Collision-free is not absent: cobwebs and other passable, diggable blocks
-  // still require a real break when they are the requested excavation.
   if (target.traits.empty && !target.traits.safeToBreak) return { kind: "priced", digs: [] };
   if (!policy.allowDigging) return unavailable("Digging is disabled.");
-  // The falling column above the target is part of the work, even when only
-  // the target's support is wanted; it is priced top down. Most targets have
-  // nothing falling above them, and are priced without building the column.
   let top = position.y;
   for (;;) {
     const block = world.blockAt(position.x, top + 1, position.z);
@@ -95,18 +79,6 @@ function digOf(
 
 const NO_BRINGS: readonly BlockPosition[] = Object.freeze([]);
 
-/**
- * Whether removing this cell lets lava in.
- *
- * The column above is not the only thing a solid block holds back. Lava
- * beside the cell pours into the corridor the moment it is removed, which
- * the overlay does not model and the bot cannot survive.
- *
- * Deliberately lava only. Water is also released laterally, but it is
- * survivable, and the underwater fixtures dig through cells that are
- * adjacent to water by construction; excluding those would remove real
- * capability to prevent an inconvenience.
- */
 export function releasesLava(blockAt: WorldView["blockAt"], x: number, y: number, z: number): boolean {
   for (const lateral of LATERALS) {
     const neighbour = blockAt(x + lateral.x, y, z + lateral.z);
@@ -122,7 +94,6 @@ const LATERALS = [
   { x: 0, z: -1 },
 ] as const;
 
-/** Whether every dig a movement priced by state may be made where it is, by the policy's rules that read around the cell. */
 export function confirmDigs(policy: MovementPolicy, world: WorldView, digs: readonly Dig[]): boolean {
   for (const dig of digs) {
     const block = world.blockAt(dig.position.x, dig.position.y, dig.position.z);
@@ -131,7 +102,6 @@ export function confirmDigs(policy: MovementPolicy, world: WorldView, digs: read
   return true;
 }
 
-/** Mineflayer's `canDigBlock` rule: block centre within `DIG_REACH` of a point 1.65 above the feet. */
 function withinDigReach(position: BlockPosition, standing: Position3): boolean {
   const dx = position.x + 0.5 - standing.x;
   const dy = position.y + 0.5 - (standing.y + 1.65);
@@ -139,25 +109,8 @@ function withinDigReach(position: BlockPosition, standing: Position3): boolean {
   return dx * dx + dy * dy + dz * dz <= DIG_REACH ** 2;
 }
 
-/**
- * Which digs can be made from one stance.
- *
- * Baritone never breaks a block it cannot see. `Movement.prepared` asks
- * `RotationUtils.reachable(ctx, blockPos, blockReachDistance)` for each
- * position to break and only clicks when the eye ray lands on that block; its
- * fallback aims at the centre and is, in its own words, "intended to be
- * breaking the 'incorrect' block" — whatever actually stands in front.
- * `MineProcess.onTick` guards its shaft break with the same call. Judging
- * reach by distance alone let search plan a dig through the wall in front of
- * it, and a vanilla server breaks whichever block the client names, so the
- * bot dug dirt out of the stone around it and never saw the drop.
- *
- * Every movement out of a node digs from the same stance, so what the eye can
- * see of each cell through the untouched world is remembered across them.
- */
 export interface StanceSight {
   readonly standing: Position3;
-  /** Whether the dig is within reach and visible once the cells in `cleared`, packed keys, are out of the way. */
   canSee(dig: Dig, cleared: readonly number[]): boolean;
 }
 
@@ -173,7 +126,6 @@ export function stanceSight(blockAt: WorldView["blockAt"], standing: Position3):
   const feetY = Math.floor(standing.y);
   const feetZ = Math.floor(standing.z);
   const centred = standing.x - feetX === 0.5 && standing.z - feetZ === 0.5 && standing.y === feetY;
-  /** The untouched-world answer: by the ray's known path when the target is a cube, by the ray itself otherwise. */
   const seesUntouched = (dig: Dig): boolean => {
     const { x, y, z } = dig.position;
     const target = blockAt(x, y, z);
@@ -209,9 +161,6 @@ export function stanceSight(blockAt: WorldView["blockAt"], standing: Position3):
         visible = seesUntouched(dig);
         seen.set(key, visible);
       }
-      // Clearing only ever removes obstacles, so a dig seen through the
-      // untouched world stays seen; one that was not may come into view once
-      // the digs before it are out of the way.
       if (visible || cleared.length === 0) return visible;
       const rays = worldViewRaycaster((x, y, z) =>
         cleared.includes(packKey(x, y, z)) ? NO_OBSTACLE : obstaclesOf(blockAt(x, y, z)),
@@ -221,24 +170,10 @@ export function stanceSight(blockAt: WorldView["blockAt"], standing: Position3):
   };
 }
 
-/**
- * The cells an eye ray crosses on its way to one face of a full-cube target,
- * as x, y, z offsets from the feet cell, three numbers per cell, for each
- * face `visibleBlockAim` would try, in the order it tries them.
- *
- * From a stance at a cell's centre the eye sits at a fixed offset from the
- * feet, so the path to a target depends only on the target's offset. The
- * path is walked once per offset by the same walker the ray uses, over an
- * empty world with the target as its only obstacle; a face the ray cannot
- * reach within `DIG_REACH` is left out. Checking a path is then a lookup per
- * cell: empty cells let the ray through, full cubes stop it, and anything
- * else hands the question back to the ray.
- */
 interface RayPath {
   readonly cells: readonly number[];
 }
 
-/** A target whose rays graze a cell edge: which side they step to is a matter of rounding, so the ray itself decides. */
 const AMBIGUOUS = Symbol("ambiguous");
 
 const rayTemplates = new Map<number, readonly RayPath[] | typeof AMBIGUOUS>();
@@ -257,13 +192,6 @@ const FULL_CUBE: readonly CollisionBox[] = Object.freeze([
   Object.freeze({ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }),
 ]);
 
-/**
- * A ray through the exact edge between two cells steps into whichever the
- * last bit of arithmetic favours, and the real eye sits at a world height
- * whose rounding differs from the template's. Nudging the eye a hair on
- * each axis flips exactly those ties and nothing else, so a target whose
- * paths change under the nudge is left to the ray.
- */
 function tracePathsExactly(dx: number, dy: number, dz: number): readonly RayPath[] | typeof AMBIGUOUS {
   const nudge = 1e-7;
   const reference = tracePaths(dx, dy, dz, 0, 0, 0);
@@ -295,10 +223,6 @@ function tracePaths(dx: number, dy: number, dz: number, ex: number, ey: number, 
     crossed.push(x, y, z);
     return NO_OBSTACLE;
   });
-  // `visibleBlockAim` tries the faces facing the eye in the order y, x, z,
-  // and each try is one ray; recording what each ray crosses on the way to
-  // the target gives one path per face, in that order. Every ray is reported
-  // back as a miss so that all the faces are tried and recorded.
   const tracing: BlockRaycaster = {
     raycast(from, direction, range) {
       crossed = [];
@@ -312,14 +236,12 @@ function tracePaths(dx: number, dy: number, dz: number, ex: number, ey: number, 
   };
   const target = { x: dx, y: dy, z: dz };
   if (visibleBlockAim(tracing, eye, target, DIG_REACH, FULL_CUBE) !== null) {
-    // The eye is inside the target's box; no ray is cast, and the cell can be cleared from within.
     paths.push({ cells: [] });
   }
   return paths;
 }
 
 const NO_DIGS: readonly Dig[] = Object.freeze([]);
-/** The excavation of a movement with nothing to dig, so a caller that knows it has none need not ask. */
 export const NOTHING_TO_CLEAR: Excavation = Object.freeze({
   kind: "prepared",
   digs: NO_DIGS,
@@ -327,18 +249,6 @@ export const NOTHING_TO_CLEAR: Excavation = Object.freeze({
   breakPenalty: 0,
 });
 
-/**
- * Combine overlapping clearance work and order it so that every dig can be
- * seen from the stance when its turn comes.
- *
- * Digs are taken highest visible first, each clearing its cell for the ray to
- * the next, so a column beside the bot comes down from the top. A falling
- * column that cannot be seen — sand above a plug across a corridor, under a
- * ceiling — is not planned as digs at all: it is brought down by the visible
- * dig beneath it and charged to that dig (see `Dig.brings`). A dig in the
- * bot's own column is refused while a falling block still stands above it,
- * because removing it would drop that block onto the bot.
- */
 export function prepareExcavationDigs(
   blockAt: WorldView["blockAt"],
   sight: StanceSight,
@@ -352,8 +262,6 @@ export function prepareExcavationDigs(
       reason: "The falling-block column beneath the mining stance has no observed stable support.",
     };
   }
-  // A movement clears one to three cells, so this is plain loops over short
-  // arrays: search calls it for every candidate that digs.
   const remaining = uniqueHighestFirst(candidates);
   const digs: Dig[] = [];
   let breakTicks = 0;
@@ -397,8 +305,6 @@ export function prepareExcavationDigs(
     }
     remaining.splice(index, 1);
     cleared.push(packKey(dig.position.x, dig.position.y, dig.position.z));
-    // Whatever falling column still stands directly above this dig lands in
-    // its cell once it goes, so it is this dig's work rather than its own.
     let brings: BlockPosition[] | null = null;
     let expectedTicks = dig.expectedTicks;
     let penalty = dig.penalty;
@@ -421,7 +327,6 @@ export function prepareExcavationDigs(
   return { kind: "prepared", digs, breakTicks, breakPenalty };
 }
 
-/** The candidates once each, highest first; a cell two of a movement's cells share is dug once. */
 function uniqueHighestFirst(candidates: readonly Dig[]): Dig[] {
   const unique: Dig[] = [];
   for (const dig of candidates) {
@@ -439,7 +344,6 @@ function indexOfCell(digs: readonly Dig[], x: number, y: number, z: number): num
   return -1;
 }
 
-/** Prepare one target; movement families combine their cells before preparing their digs. */
 export function prepareExcavation(options: {
   readonly world: WorldView;
   readonly policy: MovementPolicy;

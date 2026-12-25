@@ -5,10 +5,8 @@ import { entityDimensions } from "../../../world/entity-dimensions.js";
 
 type Entity = Parameters<Bot["attack"]>[0];
 
-/** Maximum eye-to-body melee reach, shared by ordinary and knockback attacks. */
 export const MELEE_RANGE = 3;
 
-/** Reach is measured from the player's eyes to the target's body, including a jumping body's lower face. */
 export function meleeDistance(bot: Bot, entity: Entity): number {
   return distanceToBody(
     bot.entity.position,
@@ -17,8 +15,6 @@ export function meleeDistance(bot: Bot, entity: Entity): number {
   );
 }
 
-/** Nearby bodies separated by terrain cannot attack one another. */
-/** A jumping cube's temporary height is not a ledge to climb onto. */
 export function airborneCube(bot: Bot, entity: Entity): boolean {
   if (entity.name !== "magma_cube" && entity.name !== "slime") return false;
   const { width } = entityDimensions(bot, entity);

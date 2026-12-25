@@ -10,7 +10,6 @@ test("movement inputs belong to navigation, survival, and the bounded raw action
   const invalid: { file: string; call: string }[] = [];
   for (const entry of readdirSync(root, { recursive: true, encoding: "utf8" })) {
     const file = entry.replaceAll("\\", "/");
-    // `*.test-support.ts` holds co-located test helpers and is left out of the build like the tests.
     const testCode = file.endsWith(".test.ts") || file.endsWith(".test-support.ts") || file.startsWith("test-support/");
     if (!file.endsWith(".ts") || testCode) continue;
     const source = ts.createSourceFile(file, readFileSync(join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
@@ -21,7 +20,6 @@ test("movement inputs belong to navigation, survival, and the bounded raw action
           const ownsMovement = file.startsWith("navigation/") || file.startsWith("survival/");
           const preparesBody = file.startsWith("session/") && call === "clearControlStates";
           const rawBodyAction = file === "actions/raw-action/raw-action.ts" && call === "setControlState";
-          // The one sneak write, shared by steering and by placement crouching against an interactable block.
           const sneakWrite = file === "world/procedures/sneak.ts" && call === "setControlState";
           if (!ownsMovement && !preparesBody && !rawBodyAction && !sneakWrite) invalid.push({ file, call });
         }

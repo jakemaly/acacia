@@ -5,7 +5,6 @@ import type { deflectFireball } from "./deflect.js";
 import type { HideResult } from "./hide.js";
 import type { CombatStyle } from "../weapons/equipment.js";
 
-/** What every hostile response reports: the threats, the body before and after, and what it used. */
 export interface EncounterEvidence {
   readonly reason: string;
   readonly threats: readonly HostileThreat[];
@@ -16,17 +15,15 @@ export interface EncounterEvidence {
   readonly killedTargetIds: readonly number[];
   readonly attacks: number;
   readonly combatStyles: readonly CombatStyle[];
-  /** Concrete held items used to deal damage; `hand` means deliberately empty. */
   readonly weaponsUsed: readonly string[];
-  /** Exact-target swing animations observed while shield use was requested. */
   readonly shieldRaisedSwings: number;
-  /** Bow draws by the target that a carried shield was raised against. */
   readonly projectileGuards: number;
-  /** Explosions the server announced while the response held the body. */
   readonly explosions: number;
 }
 export type EvadeResponseResult = EncounterEvidence & {
   readonly response: "evade";
+  readonly withdrawals: number;
+  readonly searchExhausted: boolean;
   readonly result: { readonly kind: "separated" } | { readonly kind: "exhausted" | "failed"; readonly reason: string };
 };
 export type HideResponseResult = EncounterEvidence & { readonly response: "hide"; readonly result: HideResult };

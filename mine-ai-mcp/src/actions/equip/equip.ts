@@ -20,26 +20,18 @@ function equippedItem(bot: Bot, destination: EquipmentDestination) {
   return destination === "hand" ? bot.heldItem : bot.inventory.slots[bot.getEquipmentDestSlot(destination)];
 }
 
-function slot(bot: Bot, destination: EquipmentDestination): string | null {
+export function equippedItemName(bot: Bot, destination: EquipmentDestination): string | null {
   return equippedItem(bot, destination)?.name ?? null;
 }
 
-/** Inventory slots and counts can change during equip; the selected item's properties must match. */
 function itemProperties(item: NonNullable<ReturnType<typeof equippedItem>>) {
   return structuredClone({
     name: item.name, type: item.type, metadata: item.metadata,
     durabilityUsed: item.durabilityUsed ?? null, nbt: item.nbt,
-    // Prismarine exposes 1.20.5+ components at runtime but omits them from Item's declarations.
     components: Reflect.get(item, "components") as unknown,
   });
 }
 
-/**
- * Number-key swaps address slots without item merging. Prismarine Item.equal
- * currently ignores modern components, so its ordinary pickup clicks mistake
- * a fresh shield for the worn destination shield and leave the latter in place.
- * Remove this workaround when component-aware pickup clicks pass the native fixture.
- */
 async function equipFromSlot(bot: Bot, sourceSlot: number, destination: EquipmentDestination): Promise<void> {
   if (bot.currentWindow) throw new Error("Close the container before selecting a player inventory slot.");
   if (bot.inventory.selectedItem) throw new Error("The inventory cursor must be empty before equipping.");
@@ -53,25 +45,22 @@ async function equipFromSlot(bot: Bot, sourceSlot: number, destination: Equipmen
   const hotbarButton = bot.quickBarSlot;
   await bot.clickWindow(sourceSlot, hotbarButton, 2);
   if (destination === "hand") return;
-  // Restore the temporary hand slot and preserve both failures if cleanup also fails.
   await using restoreHand = new AsyncDisposableStack();
   restoreHand.defer(() => bot.clickWindow(sourceSlot, hotbarButton, 2));
   await bot.clickWindow(destinationSlot, hotbarButton, 2);
 }
 
-/** What every equipment slot holds right now, by item name. */
 export function equipmentSlots(bot: Bot): EquipmentSlots {
   return {
     hand: bot.heldItem?.name ?? null,
-    offHand: slot(bot, "off-hand"),
-    head: slot(bot, "head"),
-    torso: slot(bot, "torso"),
-    legs: slot(bot, "legs"),
-    feet: slot(bot, "feet"),
+    offHand: equippedItemName(bot, "off-hand"),
+    head: equippedItemName(bot, "head"),
+    torso: equippedItemName(bot, "torso"),
+    legs: equippedItemName(bot, "legs"),
+    feet: equippedItemName(bot, "feet"),
   };
 }
 
-/** Equip each requested item in turn and report what every slot holds afterwards. */
 export async function equip(
   bot: Bot,
   request: EquipRequest,
@@ -87,7 +76,7 @@ export async function equip(
   }));
   for (const { itemName, destination, sourceSlot } of request.items) {
     context.signal?.throwIfAborted();
-    if (sourceSlot === undefined && slot(bot, destination) === itemName) {
+    if (sourceSlot === undefined && equippedItemName(bot, destination) === itemName) {
       equipped.push({ item: itemName, destination, equipped: true });
       continue;
     }
@@ -137,18 +126,22 @@ export async function equip(
   };
 }
 
-export function formatEquipResult(result: EquipResult): string {
-  const { equip } = result;
-  const lines = equip.equipped.map((entry) =>
+export function formatEquipEvidence(evidence: EquipEvidence): string[] {
+  const lines = evidence.equipped.map((entry) =>
     entry.equipped
       ? `- Equipped **${entry.item}** in ${entry.destination}${entry.sourceSlot === undefined ? "" : ` from slot ${entry.sourceSlot}${entry.durabilityUsed == null ? "" : ` (${entry.durabilityUsed} durability used)`}`}.`
       : `- Could not equip **${entry.item}** in ${entry.destination}: ${entry.error ?? "unknown"}`,
   );
-  const slots = equip.equipment;
+  const slots = evidence.equipment;
   lines.push(
     "",
     `Now holding \`${slots.hand ?? "nothing"}\`; off-hand \`${slots.offHand ?? "nothing"}\`; wearing head \`${slots.head ?? "-"}\`, torso \`${slots.torso ?? "-"}\`, legs \`${slots.legs ?? "-"}\`, feet \`${slots.feet ?? "-"}\`.`,
   );
+  return lines;
+}
+
+export function formatEquipResult(result: EquipResult): string {
+  const lines = formatEquipEvidence(result.equip);
   if (result.status !== "succeeded") lines.push("", `**Observed stop:** ${result.error}`);
   return lines.join("\n");
 }
@@ -164,7 +157,6 @@ export function createEquipAction(bot: Bot) {
     execution: { kind: "task" },
     annotations: {
       destructiveHint: false,
-      // A swap changes the source slot, so repeating an explicit selection can select another copy.
       idempotentHint: false,
       openWorldHint: false,
     },

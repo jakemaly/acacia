@@ -15,19 +15,11 @@ function lease(owner: { users: number; close: () => void }): Disposable {
   } };
 }
 const arrow = (entity: Entity | undefined) => entity?.name === "arrow" || entity?.name === "spectral_arrow";
-/** Vanilla's entity event for a shield block: the "shield blocks" sound on the blocking entity. */
 const SHIELD_BLOCK_STATUS = 29;
-/** Ticks between the server's hit and the client reading its status; extrapolation may lag or lead by that much. */
 const BLOCK_CONFIRMATION_TICKS = 2;
 
-/**
- * The tracked arrow the shield just stopped: the one whose estimated flight
- * reaches the body soonest, within the ticks a block confirmation can lag the
- * server's hit. The block packet names no arrow. A shot further out is not it.
- */
 function arrowAtShield(bot: Bot, flights: Map<number, Flight>, at: number): Flight | null {
   const body = bot.entity;
-  // The arrow's own box and vanilla's 0.3 hit inflation around the player's.
   const reach = (body.width ?? 0.6) / 2 + 0.55;
   let soonest: { flight: Flight; ticks: number } | null = null;
   for (const tracked of flights.values()) {
@@ -47,7 +39,6 @@ function arrowAtShield(bot: Bot, flights: Map<number, Flight>, at: number): Flig
   return soonest?.flight ?? null;
 }
 
-/** Advance only the estimate. Mineflayer's position remains the last packet observation. */
 function advance(bot: Bot, flight: Flight, now: number): Flight {
   let { position, velocity, at } = flight;
   const ticks = Math.max(0, Math.floor((now - at) / 50));
@@ -70,7 +61,6 @@ export function arrowFlight(bot: Bot, entity: Entity, now = performance.now()) {
   };
 }
 
-/** Owned by combat perception, not diagnostics. Packet handlers run after Mineflayer. */
 export function trackArrowFlights(bot: Bot, now = () => performance.now()): Disposable {
   const existing = ownership.get(bot);
   if (existing) return lease(existing);
@@ -95,7 +85,6 @@ export function trackArrowFlights(bot: Bot, now = () => performance.now()): Disp
         anchor(entity);
         return;
       }
-      // A look-only relative packet is not a fresh flight position.
       if ((name === "rel_entity_move" || name === "entity_move_look") && !packet.dX && !packet.dY && !packet.dZ) return;
       const at = now();
       const estimate = advance(bot, flights.get(entity.id)!, at);

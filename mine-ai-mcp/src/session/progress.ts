@@ -28,14 +28,10 @@ export type CombatResourceObservation =
   | { readonly kind: "durability_used"; readonly slot: number; readonly item: string; readonly before: number; readonly now: number }
   | { readonly kind: "weapon_changed"; readonly from: string | null; readonly to: string | null; readonly reason: string };
 
-/** One occupied survival state: a reflex response in progress, a candidate response the
- * reflex withheld, or a combat controller phase. Entries count arrivals during this
- * request; activeMs is time spent in the state while this request owned reporting. */
 export const reflexStateSchema = z.strictObject({
   kind: z.enum(["response", "withheld", "combat_phase"]),
   reflex: z.string(),
   name: z.string(),
-  /** Why the reflex withheld this response: prohibited (a policy field), missing_equipment, answered, and so on. */
   exclusion: z.string().nullable(),
   detail: z.string().nullable(),
   entries: z.number().int().nonnegative(),
@@ -45,7 +41,6 @@ export type ReflexState = z.output<typeof reflexStateSchema>;
 export type ReflexStateIdentity = Omit<ReflexState, "entries" | "activeMs">;
 export const reflexActivitySchema = z.array(reflexStateSchema);
 export type ReflexActivity = z.output<typeof reflexActivitySchema>;
-/** `active` reports a state already occupied when this request was admitted: time accrues, no entry is counted. */
 export type ReflexActivityObservation = {
   readonly kind: "entered" | "left" | "active";
   readonly state: ReflexStateIdentity;
@@ -81,7 +76,6 @@ function distance(a: ProgressPosition, b: ProgressPosition): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-/** One measurement lifetime, independent of physical attempts and observers. */
 export class RequestProgress {
   readonly #started = performance.now();
   readonly #start: ProgressPosition | null;
@@ -121,7 +115,6 @@ export class RequestProgress {
   sample(position: ProgressPosition | null, reflex: boolean, discontinuity?: string): void {
     if (this.#finished) return;
     const now = performance.now();
-    // Missing a second of physical samples makes straight-line reconstruction unreliable.
     const gap = discontinuity ?? (now - this.#lastSample > 1000 ? "observation_gap" : undefined);
     const before = this.#position;
     if (gap) this.#discontinuities.add(gap);
@@ -137,7 +130,6 @@ export class RequestProgress {
     this.#lastSample = now;
   }
 
-  /** Record one observed combat cost while this foreground request owns the reporting lifetime. */
   combatResource(observation: CombatResourceObservation): void {
     if (this.#finished) return;
     switch (observation.kind) {
@@ -158,7 +150,6 @@ export class RequestProgress {
     }
   }
 
-  /** Record a survival state boundary while this request owns the reporting lifetime. */
   reflexActivity(observation: ReflexActivityObservation): void {
     if (this.#finished) return;
     const key = reflexStateKey(observation.state);
@@ -174,7 +165,6 @@ export class RequestProgress {
       entry.openedAt = null;
       return;
     }
-    // A repeated arrival without an exit is one occupation, whatever the publisher did.
     if (observation.kind === "entered" && entry.openedAt === null) entry.entries++;
     entry.openedAt ??= now;
   }
@@ -221,12 +211,6 @@ function factsObject(value: Facts | undefined): value is { readonly [name: strin
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * What changed across one wait, as a pending wait reply publishes it. The
- * reply's output schema is strict, so `progressChange` is typed by this
- * schema: a field added to one but not the other fails to compile rather
- * than failing the reply's parse at run time.
- */
 export const progressChangeSchema = z.strictObject({
   from: z.string(), to: z.string(), elapsedMs: z.number(), suspendedMs: z.number(),
   distanceTravelledBlocks: z.number(), reflexDistanceBlocks: z.number(), combatResources: combatResourcesSchema,
@@ -235,12 +219,10 @@ export const progressChangeSchema = z.strictObject({
 });
 export type ProgressChange = z.output<typeof progressChangeSchema>;
 
-/** Each waiter owns its baseline; reading never changes another observer's interval. */
 export function progressChange(before: Progress, after: Progress, initial: RequestEvidence | null, final: RequestEvidence | null): ProgressChange {
   const first = initial?.checkpoint;
   const last = final?.checkpoint;
   const checkpointDelta: Record<string, number> = {};
-  // Only explicit counters are additive. Coordinates, target IDs, and phases are not.
   for (const key of ["gained", "broken", "inventory", "attacks", "targetDeathsObserved", "completed", "collected", "produced", "furnaceOutput", "goldOffers", "goldSpent", "expandedChunks", "correct"]) {
     const a = first && typeof first === "object" && !Array.isArray(first) ? first[key] : undefined;
     const b = last && typeof last === "object" && !Array.isArray(last) ? last[key] : undefined;
@@ -266,8 +248,6 @@ export function progressChange(before: Progress, after: Progress, initial: Reque
       arrowsFired: after.combatResources.arrowsFired - before.combatResources.arrowsFired,
       arrowsRecovered: after.combatResources.arrowsRecovered - before.combatResources.arrowsRecovered,
       durabilityUsed: after.combatResources.durabilityUsed.flatMap((entry, index) => {
-        // Intervals are append-only. Index, rather than value identity, keeps
-        // two replacement stacks with the same starting wear distinct.
         const previous = before.combatResources.durabilityUsed[index];
         const sameInterval = previous?.slot === entry.slot && previous.item === entry.item && previous.before === entry.before;
         const usedBefore = sameInterval ? previous.now : entry.before;

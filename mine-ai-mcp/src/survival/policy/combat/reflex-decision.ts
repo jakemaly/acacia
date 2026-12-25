@@ -10,7 +10,6 @@ export interface HostileDecisionFacts {
   readonly entries: readonly { readonly response: string; readonly entry: number }[];
 }
 
-/** Admission gates use the same captured observation as response selection and its receipt. */
 export function decideHostileReflex(observed: HostileDecisionFacts): ResponseDecision<HostileResponse> {
   const { facts, directive } = observed;
   if (observed.settling) return { kind: "handled", by: "policy_settlement" };
@@ -25,8 +24,6 @@ export function decideHostileReflex(observed: HostileDecisionFacts): ResponseDec
         new Map(observed.entries.map(({ response, entry }) => [response, entry])),
       ),
     };
-  // Where the threat stood is what lets a caller judge the withdrawal: the same
-  // skeleton five blocks away and forty blocks away are different decisions.
   const names = directive.threats
     .map(
       (threat) =>
@@ -43,12 +40,6 @@ export function decideHostileReflex(observed: HostileDecisionFacts): ResponseDec
   };
 }
 
-/**
- * The decision's own reason, spelled out for the caller whose request it
- * interrupts. Every action returns the interruption verbatim, so this is the
- * one place that decides whether a model can tell a withdrawal it should
- * accept from one it should fix with a policy edit or a different request.
- */
 export function describeDirectiveReason(reason: EvadeReason | HideReason | "incoming_fireball"): string {
   switch (reason) {
     case "hurt":

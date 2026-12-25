@@ -7,7 +7,6 @@ import type { ReflexDriver } from "../control/driver.js";
 import { decideEndResponse } from "../policy/combat/end-decision.js";
 import { responsePermissions } from "../policy/combat/permissions.js";
 
-/** The same End executor answers hazards between requests. */
 export function attachDragonReflex(
   bot: Bot,
   driver: ReflexDriver,

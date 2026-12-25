@@ -4,12 +4,6 @@ import { botFixture } from "../../test-support/bot.js";
 import { flatWorld } from "../../test-support/navigation.js";
 import { SupportedPositionHold } from "./supported-position.js";
 
-/**
- * A body standing on the flat world's floor, with every control the hold writes
- * recorded rather than sent. `overrides` carries whatever else the case needs:
- * the protocol client, or a `waitForTicks` that decides what the body does
- * while the hold waits for its landing.
- */
 function holdFixture(feetX: number, yaw: number, overrides: Record<string, unknown> = {}, edge = false) {
   const controls = new Map<string, boolean>();
   const bot = botFixture(
@@ -22,7 +16,6 @@ function holdFixture(feetX: number, yaw: number, overrides: Record<string, unkno
   return { bot, body: bot.entity, controls, hold: new SupportedPositionHold(bot, world) };
 }
 
-/** Whether the hold currently asks for no movement at all. */
 function released(controls: Map<string, boolean>): boolean {
   return [...controls.values()].every((value) => !value);
 }
@@ -48,10 +41,6 @@ test("combat holds the supporting cell through a knockback hop without changing 
 });
 
 test("the search hold keeps EyesBot's two-block ledge through the recorded knockback", () => {
-  // EyesBot, 2026-09-08: waiting on a route search on a one-wide nether-brick
-  // ledge over lava, with feet at -26.408,-56,353.950, it took an impulse of
-  // (0.167125, 0.275125, -0.13725) and was carried east off the ledge. Here
-  // the ledge is translated to x=0, z=0..1, with nothing else to stand on.
   const { bot, body, controls } = holdFixture(0.591710351, Math.PI / 2);
   const world = flatWorld();
   for (let x = -5; x <= 5; x++)
@@ -59,7 +48,6 @@ test("the search hold keeps EyesBot's two-block ledge through the recorded knock
   body.position.set(0.591710351, 63, 0.950314139);
   const hold = new SupportedPositionHold(bot, world);
   hold.tick();
-  // One tick after the impulse: airborne and drifting east past the ledge's edge.
   body.onGround = false;
   body.velocity.set(0.167125, 0.275125 - 0.08, -0.13725);
   body.position.set(0.591710351 + 0.167125, 63.275125, 0.950314139 - 0.13725);

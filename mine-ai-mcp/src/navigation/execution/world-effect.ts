@@ -9,7 +9,6 @@ export type WorldEffectResult =
   | { readonly kind: "cancelled" }
   | { readonly kind: "invalidated" };
 
-/** Own an interaction until both its physical work and world confirmation settle. */
 export async function executeWorldEffect(options: {
   readonly bot: NavigationBot;
   readonly ledger: ExpectedMutationLedger;
@@ -69,8 +68,6 @@ export async function executeWorldEffect(options: {
       ...(options.invalidated ? [options.invalidated] : []),
     ]);
     if (result.kind !== "confirmed") {
-      // Stop pending preparation as well as an already issued dig. Cancellation
-      // requests release; the completion promise establishes physical release.
       stopped.abort(result.kind);
       effect.cancel();
       await completion;

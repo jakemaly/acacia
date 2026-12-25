@@ -2,7 +2,7 @@ import { type CombatDecisionFacts, type CombatPurpose, decideCombatResponse } fr
 import type { HostileDirective } from "../policy/combat/response.js";
 import type { CombatOutcome, CombatResult } from "./contract.js";
 
-export type FightOutcome = CombatOutcome | (CombatResult<"response_required"> & { readonly observation: string });
+export type FightOutcome = CombatOutcome | (CombatResult<"response_required"> & { readonly observation: string; readonly response: HostileDirective | null });
 export type EngagementRecovery =
   { readonly kind: "recovered" } | { readonly kind: "blocked"; readonly observation: string };
 
@@ -10,13 +10,11 @@ export interface EngagementOperations {
   readonly purpose: Extract<CombatPurpose, { kind: "pursuit" | "contact_defence" }>;
   observe(): CombatDecisionFacts;
   record(facts: CombatDecisionFacts, response: HostileDirective): void;
-  /** `defending`: hold and fight back without a health stop, after recovery proved impossible. */
   fight(options?: { readonly defending: boolean }): Promise<FightOutcome>;
   recover(): Promise<EngagementRecovery>;
   deflect(targetId: number): Promise<void>;
 }
 
-/** One requested quarry survives every selected response; completed effects accumulate once. */
 export async function runEngagement(signal: AbortSignal, operations: EngagementOperations): Promise<CombatOutcome> {
   const evidence = {
     targetId: operations.purpose.targetId,
@@ -27,14 +25,8 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
     stylesUsed: [] as CombatOutcome["stylesUsed"][number][],
     weaponsUsed: [] as string[],
   };
-  // Recovery that cannot happen leaves an attacker still on the bot. Holding
-  // for it, or handing the body back with a limit, gives that attacker free
-  // blows: the Cave pen of creeper-navigation, with no blocks, no pickaxe and
-  // no regeneration, stood its ground unguarded and was shot from 13 to 5
-  // health (combat-proof7 2026-10-20T23-14-14-751Z). The engagement instead
-  // defends against the quarry where it stands, shield and weapons and no
-  // health stop, until the quarry is resolved.
   let defending = false;
+  let committed: HostileDirective | null = null;
   const purpose = (): EngagementOperations["purpose"] | { kind: "contact_defence"; targetId: number } =>
     defending ? { kind: "contact_defence", targetId: operations.purpose.targetId } : operations.purpose;
   try {
@@ -42,7 +34,8 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
       signal.throwIfAborted();
       const facts = operations.observe();
       if (facts.health <= 0) return { ...evidence, kind: "bot_died" };
-      const response = decideCombatResponse(facts, purpose());
+      const response: HostileDirective = committed ?? decideCombatResponse(facts, purpose());
+      committed = null;
       operations.record(facts, response);
       switch (response.kind) {
         case "deflect":
@@ -75,6 +68,7 @@ export async function runEngagement(signal: AbortSignal, operations: EngagementO
           evidence.stylesUsed = [...new Set([...evidence.stylesUsed, ...result.stylesUsed])];
           evidence.weaponsUsed = [...new Set([...evidence.weaponsUsed, ...result.weaponsUsed])];
           if (result.kind !== "response_required") return { ...result, ...evidence };
+          if (result.response?.kind === "hide") committed = result.response;
           break;
         }
         case "constrained":

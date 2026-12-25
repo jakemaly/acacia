@@ -10,14 +10,13 @@ import { canBeBystander, isHostile } from "./threats.js";
 import { trackArrowFlights } from "./arrow-flight.js";
 import { bowDrawHeldOnBot, bowReleaseInTicks, trackBowDraws } from "./bow-timing.js";
 import { trackMountedEntities } from "../../../world/mounted-entities.js";
+import { trackFireResistance } from "./fire-resistance-effect.js";
 type Entity = Parameters<Bot["attack"]>[0];
 const RANGED_SPECIES = new Set(["blaze"]);
 const BLAZE_CHARGING_FLAG = 1;
 const BLAZE_MELEE_RANGE = 2;
-/** A vanilla shield blocks only after five ticks of use. */
 export const SHIELD_READY_TICKS = 5;
 
-/** Vanilla's first blaze shot follows sixty ticks after a newly observed charge. */
 const BLAZE_CHARGE_TICKS = 60;
 function hasBow(entity: Entity): boolean {
   return entity.heldItem?.name === "bow";
@@ -29,57 +28,14 @@ function blazeCharged(bot: Bot, entity: Entity): boolean | null {
   return typeof flags === "number" ? (flags & BLAZE_CHARGING_FLAG) !== 0 : null;
 }
 
-/** Whether the target shoots: a bow in hand, or a species that shoots by nature. */
 export function isRangedAttacker(entity: Entity): boolean {
   return hasBow(entity) || RANGED_SPECIES.has(entity.name ?? "");
 }
 
-/**
- * How far a mob can reach the bot from, plus the ground it covers while the
- * shield comes up.
- *
- * Vanilla melee reach is close to the player's own three blocks. The margin is
- * what makes this an observation rather than a report: a shield takes five
- * ticks to activate, an approaching mob covers over a block in that time, and
- * a signal that waited for the exact reach would raise the guard into the
- * swing instead of before it.
- */
 const MELEE_REACH = 3;
-/**
- * A pursuing mob moves about a quarter of a block a tick, so the allowance is
- * the ground it covers while the shield becomes a shield - rounded up, because
- * being early costs a slower step and being late costs the hit the whole
- * observation exists to stop.
- */
 const MOB_CLOSING_SPEED = 0.25;
 const MELEE_CLOSING_ALLOWANCE = Math.ceil(SHIELD_READY_TICKS * MOB_CLOSING_SPEED);
 
-/**
- * This hostile can hurt the bot with the next thing it does, hand to hand.
- *
- * The counterpart to `isWindingUp` for everything that does not shoot. Vanilla
- * gives a melee mob no windup to read - no draw, no charge flag, nothing on the
- * wire until the damage packet - so imminence is geometry instead: inside
- * reach, with a body actually exposed to the bot.
- *
- * Head angle is deliberately not part of it. `lookingAtBot` exists to read a
- * bow, where the aim is the shot and a two-byte-angle cone is the evidence; a
- * mob swinging a sword turns within the tick, so where it is looking now says
- * nothing about the next one. Asking it here only invents false negatives -
- * and the two costs are not equal, since a false negative is a hit taken with
- * the shield down while a false positive is a shield raised near a hostile
- * already in reach, which is where it belongs anyway.
- *
- * Without this the only melee observation here was `hasHitUs`, which
- * `entityHurt` sets after the damage. Every guard trigger downstream read a
- * projectile or that flag, so the first swing of every fight was answered
- * rather than blocked: on 2026-09-14 a fortress approach closed on sword-armed
- * wither skeletons with the shield deliberately lowered.
- *
- * Shooters are excluded because their own windup says it earlier and from
- * further out, and a creeper because a raised shield is not the answer to a
- * fuse - blast defence owns that, and needs the hands.
- */
 export function meleeImminent(bot: Bot, entity: Entity): boolean {
   if (!isHostile(entity) || canBeBystander(bot, entity) || isCreeper(entity)) return false;
   if (isRangedAttacker(entity) || hasBow(entity)) return false;
@@ -87,23 +43,10 @@ export function meleeImminent(bot: Bot, entity: Entity): boolean {
   return hasExposedBody(bot, entity);
 }
 
-/**
- * The same charge or draw as `isWindingUp`, aimed at this bot.
- *
- * `observeProjectileDefence` kept its own copy of this question and answered it
- * with a bow test alone, so a charging blaze - which holds nothing - raised no
- * defence until its fireball existed. One definition, asked two ways: whether
- * the mob is winding up, and whether the bot is what it is winding up at.
- */
 export function isWindingUpAtBot(bot: Bot, entity: Entity): boolean {
   if (hasBow(entity)) return bowDrawAimedAtBot(bot, entity) || bowDrawHeldOnBot(bot, entity);
   return isWindingUp(bot, entity);
 }
-
-/**
- * The target's projectile is on its way: the server's living-entity metadata
- * says this bow holder is drawing, or a blaze's own flag says it is charging.
- */
 
 export function isWindingUp(bot: Bot, entity: Entity): boolean {
   if (hasBow(entity)) {
@@ -118,8 +61,6 @@ export function isWindingUp(bot: Bot, entity: Entity): boolean {
 
 export function positionThreat(bot: Bot, entity: Entity): PositionThreat {
   const projectile = entity.name === "blaze" || entity.heldItem?.name === "bow" || entity.heldItem?.name === "crossbow";
-  // These modes are not stopped by a sight-line claim alone. Leave their
-  // existing responses in charge until the cover contract models them.
   const unmodelled = [
     "creeper",
     "ghast",
@@ -146,17 +87,14 @@ export interface ObservedThreat extends PositionThreat {
   readonly bearing: number;
   readonly visible: boolean;
   readonly windingUp: boolean;
-  /** Null if the start was not observed; zero once its first shot can be due. */
   readonly firstShotInTicks: number | null;
   readonly lastSeenTick: number | null;
   readonly lastShotTick: number | null;
   readonly phase: "winding_up" | "shot_observed" | "unknown";
-  /** Hand to hand, this one can hurt the bot with its next action. */
   readonly meleeImminent: boolean;
   readonly hasHitUs: boolean;
 }
 
-/** Packet facts belong to this connection; consumers share one lazy table per physics tick. */
 export class CombatPerception implements Disposable {
   readonly creeperClearance: CreeperClearance;
   get tick(): number { return this.#tick; }
@@ -175,6 +113,7 @@ export class CombatPerception implements Disposable {
 
   constructor(readonly bot: Bot) {
     this.#listeners.use(trackMountedEntities(bot));
+    this.#listeners.use(trackFireResistance(bot));
     this.creeperClearance = new CreeperClearance(bot);
     const invalidate = () => {
       this.#snapshot = null;
@@ -194,8 +133,6 @@ export class CombatPerception implements Disposable {
           this.attackerIds.add(source.id);
           this.#recentAttacks.set(source.id, { tick: this.#tick, sequence: ++this.#attackSequence });
         }
-        // Neutral Endermen can switch to the dragon or another victim. Their
-        // anger flag cannot keep an old bot-target attribution alive.
         else if (source.name === "enderman") this.attackerIds.delete(source.id);
       }
       invalidate();
@@ -222,7 +159,6 @@ export class CombatPerception implements Disposable {
         this.#owners.set(spawn.projectileId, spawn.ownerId);
         this.#lastShot.set(spawn.ownerId, this.#tick);
       }
-      // Remove when Mineflayer retains the 1.21.4 spawn packet's initial velocity.
       bot.entities[spawn.projectileId]?.velocity.update(spawn.velocity);
       invalidate();
     };
@@ -252,7 +188,6 @@ export class CombatPerception implements Disposable {
     return (this.#incoming ??= incomingBlazeProjectiles(this.bot));
   }
 
-  /** Recent hits are fresh evidence; old attackers alone must not hold a reflex open. */
   recentAttack(id: number): number | null {
     const hit = this.#recentAttacks.get(id);
     return hit && this.#tick - hit.tick <= 40 ? hit.sequence : null;
@@ -269,8 +204,6 @@ export class CombatPerception implements Disposable {
           ? this.#tick
           : previous.startedAt;
     this.#charges.set(entity.id, { entity, charged, startedAt });
-    // Hidden time spends the charge too. A stale flag, a target entering
-    // melee, or a fresh combat owner cannot buy another sixty-tick window.
     return startedAt === null ? null : Math.max(0, BLAZE_CHARGE_TICKS - (this.#tick - startedAt));
   }
 
@@ -316,7 +249,6 @@ export class CombatPerception implements Disposable {
           },
           lastShotTick,
           meleeImminent: meleeImminent(this.bot, entity),
-          // Without sight a blaze can retain its charge indefinitely. No inferred cooldown promise.
           phase: windingUp ? "winding_up" : lastShotTick === this.#tick ? "shot_observed" : "unknown",
           hasHitUs: this.attackerIds.has(entity.id),
         };

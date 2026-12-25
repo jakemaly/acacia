@@ -16,10 +16,13 @@ export {
 } from "../../survival/positioning/combat/enderman-umbrella.js";
 export type { EndermanPillarSide, EndermanUmbrellaAxis } from "../../survival/positioning/combat/enderman-umbrella.js";
 
+export const ENDERMAN_HUNT_RADIUS = 12;
+
 export const HUNT_ENDERMEN_UNDER_UMBRELLA = "hunt_endermen_under_umbrella" as const;
 export const HUNT_ENDERMEN_UNDER_UMBRELLA_DESCRIPTION =
   "Invoke this action when deliberately hunting nearby Endermen and a clear, supported building area is available. Build a 3-block pillar with a 5x1 block canopy at its top, aligned toward the nearest Enderman, tuck beneath the canopy, and fight loaded Endermen with the shared melee combat controller. " +
-  "The bot does not chase them. Requires a clear, supported canopy line and enough of one carried full block to finish the structure (7 blocks when nothing is already built). The structure stays in the world; after no Endermen remain near it for a finite quiet window, the bot leaves the canopy for a verified safe position. Other hostile reflexes and survival protections remain active; automatic Enderman responses are held only while the structure is intact and the bot is tucked beneath its canopy.";
+  `Targets must be within ${ENDERMAN_HUNT_RADIUS} blocks in 3D of the planned pillar; the bot does not chase them. ` +
+  "Requires a clear, supported canopy line and enough of one carried full block to finish the structure (7 blocks when nothing is already built). The structure stays in the world; after no Endermen remain near it for a finite quiet window, the bot leaves the canopy for a verified safe position. Other hostile reflexes and survival protections remain active; automatic Enderman responses are held only while the structure is intact and the bot is tucked beneath its canopy.";
 
 export const huntEndermenUnderUmbrellaInputSchema = z.strictObject({
   block_name: registryNameSchema.default("cobblestone").describe(

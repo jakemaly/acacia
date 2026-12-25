@@ -5,20 +5,9 @@ export type RawFoodRule = FoodPolicy["raw"];
 
 export interface RawFoodVerdict {
   readonly permitted: boolean;
-  /** Why raw food is, or is not, on the menu right now; written for the model. */
   readonly reason: string;
 }
 
-/**
- * Whether the automatic eaters may spend uncooked food now.
- *
- * Raw meat is worth more than twice as much cooked, and a hunt that eats its
- * own drops raw never has anything left to cook. So raw food is held back
- * until going without it costs something real: sprinting stops at six hunger,
- * and a wounded bot below the health floor cannot regenerate without eating.
- * The floors are policy so the model can move them for a long trip or a
- * fight it wants to finish on whatever it carries.
- */
 export function rawFoodPermitted(
   rule: RawFoodRule,
   vitals: { readonly health: number; readonly hunger: number },

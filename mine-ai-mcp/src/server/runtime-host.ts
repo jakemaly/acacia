@@ -1,4 +1,3 @@
-/** Connect one Mineflayer bot and host the Mine AI MCP server. */
 import { createMinecraftMcpHttpApplication } from "./http.js";
 import { attachHighlighter } from "@aibengineering/minecraft-block-highlighter";
 import mineflayer, { type Bot } from "mineflayer";
@@ -48,10 +47,6 @@ async function connectBot(configuration: HostOptions): Promise<ConnectedBot> {
     version: configuration.version,
     ...BOT_PHYSICS_OPTIONS,
   });
-  // Survival perception, navigation, and diagnostics each keep a permanent
-  // respawn and physicsTick listener; the steady-state count sits just past
-  // Node's default cap of ten, so raise it while keeping a finite ceiling
-  // so a genuine listener leak still warns.
   bot.setMaxListeners(40);
   resources.defer(() => bot.quit("Minecraft MCP server stopped."));
   loadBotPlugins(bot);
@@ -113,6 +108,15 @@ async function connectBot(configuration: HostOptions): Promise<ConnectedBot> {
     });
   });
 
+  const login = connection.loginPacket;
+  if (login && typeof login === "object" && "isHardcore" in login && typeof login.isHardcore === "boolean") {
+    const hardcore = login.isHardcore;
+    const preserveHardcore = () => { bot.game.hardcore = hardcore; };
+    preserveHardcore();
+    bot.on("game", preserveHardcore);
+    resources.defer(() => bot.off("game", preserveHardcore));
+  }
+
   const identity = deriveMinecraftBotDataIdentity({
     host: configuration.minecraftHost,
     port: configuration.minecraftPort,
@@ -128,11 +132,6 @@ export interface RuntimeHost extends AsyncDisposable {
   close(): Promise<void>;
 }
 
-/**
- * `notices` receives every line this host writes for its operator, including
- * the bot-data store's lifecycle records, so they keep one route; production
- * omits it and writes to the process streams.
- */
 export async function startRuntimeHost(
   source: SourceIdentity,
   configuration: HostOptions,
@@ -151,9 +150,6 @@ export async function startRuntimeHost(
     if (!running) {
       connectionFailure ??= failure;
     } else if (!stopPromise) {
-      // Leave HTTP available to deliver pending failures and report the lost
-      // connection. Closing SSE first strands the caller in SDK reconnection.
-      // A new Minecraft connection requires an explicit service restart.
       notices.stderr(`[mine-ai-mcp] ${failure.message}`);
     }
   };
@@ -177,8 +173,6 @@ export async function startRuntimeHost(
     if (connectionFailure) throw connectionFailure;
   };
 
-  // Routes follow the bot from here on, and the highlighter owns the feed and
-  // its audience. Every presentation decision stays at the highlight call.
   const { highlighter } = resources.adopt(attachHighlighter(bot, { serveStandalone: false }), (attachment) =>
     attachment.stop(),
   );
@@ -187,7 +181,6 @@ export async function startRuntimeHost(
   const botDataOptions = {
     storage: configuration.botData.storage,
     identity: { worldId: identity.worldId, scope },
-    // Beside the host's own stderr notices, as writeBotDataLog would put them.
     log: (record) => notices.stderr(botDataLogLine(record)),
   } satisfies SqlBotDataOptions;
   const activeRuntime = resources.use(
@@ -211,8 +204,6 @@ export async function startRuntimeHost(
   bot.off("end", endedDuringStartup);
   assertConnected();
 
-  // Register the listener before the application: disposal must close MCP
-  // sessions (including SSE streams) before waiting for HTTP to drain.
   const httpServer = resources.adopt(createServer(), async (server) => {
     if (!server.listening) return;
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
@@ -229,16 +220,12 @@ export async function startRuntimeHost(
         return {
           connected,
           username: bot.username,
-          // Reported so a caller can prove an action took no damage, which is
-          // the invariant hardest to check from an action's own result.
           health: bot.health ?? null,
           food: bot.food ?? null,
           gamemode: bot.game?.gameMode ?? bot.players?.[bot.username]?.gamemode ?? null,
+          dimension: bot.game?.dimension ?? null,
           position: position ? { x: position.x, y: position.y, z: position.z } : null,
           standingOn: feet ? bot.blockAt(feet.offset(0, -1, 0))?.name || null : null,
-          // The client is sent only another player's six equipment slots, so
-          // an observer can draw a real inventory only from the host that owns
-          // the connection.
           inventory: snapshotInventory(bot),
           ...activeRuntime.status(),
           recentCalls: activeRuntime.recentCalls(),
@@ -258,8 +245,6 @@ export async function startRuntimeHost(
   );
   httpServer.on("request", application.app);
   registerIncidentCaptureRoute(application.app, activeRuntime);
-  // The highlighter answers its own feed; anything it does not own falls
-  // through to the MCP routes untouched.
   application.app.use((request, response, next) => {
     const answer = highlighter.handle(request.method, request.originalUrl);
     if (!answer) return next();

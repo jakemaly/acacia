@@ -2,7 +2,7 @@ import type { Bot } from "mineflayer";
 import { type NavigationRuntime } from "../../navigation/index.js";
 import { bowDrawAimedAtBot } from "../perception/combat/attention.js";
 import { defendsOnContact, inDefensiveContact } from "../perception/combat/contact.js";
-import { decideFightMovement } from "../policy/combat/decision.js";
+import { decideFightMovement, outmatchesInGroups } from "../policy/combat/decision.js";
 import { recoveryHealth, needsCombatRecovery } from "../policy/combat/health.js";
 import type { HostileDirective, HostileResponse } from "../policy/combat/response.js";
 import { deflectFireball } from "../responses/deflect.js";
@@ -16,31 +16,13 @@ import {
 } from "./response-result.js";
 import { responseScope } from "../responses/scopes/response.js";
 import { creeperEscape } from "../policy/combat/tactics.js";
+import { losingGroupNearby } from "../perception/combat/losing-group.js";
 import { HOSTILE_CONTACT_RANGE, isThreat } from "../perception/combat/threats.js";
 import { encounterBaseline, type DeflectResponseResult, type HideResponseResult } from "../responses/encounter.js";
+import { isRangedAttacker } from "../perception/combat/observations.js";
+import { fortressReturnCanResume } from "./return-guard.js";
 
 type Entity = Parameters<Bot["attack"]>[0];
-/**
- * The next member of the fought group that this fight still owes, if any.
- *
- * The group is the directive's threats that were in contact, or had attacked
- * the bot, when the decision answered them. Killing the target does not
- * resolve the rest: a creeper retreat can carry the bot past the
- * sixteen-block observation horizon, and a creeper that has lost the bot
- * there stops coming back, so no fresh decision ever sees it again. In
- * combat-diag2 19-57-59-928Z the second creeper of a pair ended 21.8 blocks
- * off and outlived the window. Ordinary melee mobs come back into reach on
- * their own and are left to the next decision; mobs fought where they stand
- * - shooters, creepers, endermen - are taken in turn while they are still a
- * threat and the bot is still fit to fight. Under defend_only the fight was
- * never a pursuit, so it ends with its target as before.
- *
- * A shooter drawing at the bot is in contact by the decision's own measure,
- * wherever it stands. Handed back instead, the resumed request lowers the
- * shield and walks on while that arrow is still to come: in
- * skeleton-arena-crossfire (xfire-fix1 t00007) skeleton #189, eleven blocks
- * off, released a tick after the kill and hit the sprinting bot from behind.
- */
 function nextGroupTarget(
   bot: Bot,
   request: Extract<HostileDirective, { kind: "fight" }>,
@@ -93,24 +75,19 @@ async function fight(
     fought.add(targetId);
     const contactEnded = new AbortController();
     const target = bot.entities[targetId];
-    // Ending here lowers the shield, and a later fight raises it five ticks
-    // before it blocks. With another attacker of this response still in
-    // reach that gap is a hit; the controller defends it inside this engagement.
     const otherContactRemains = () =>
       request.threats.some(({ id }) => id !== targetId && contact(bot.entities[id]));
-    // Under defend_only a fight admitted because its target was in reach is
-    // contact defence, whatever the species: it ends when the target leaves
-    // reach, and the decision withdraws instead. A blaze that dropped into
-    // reach and rose again otherwise held the bot guarding on the spot under
-    // its fire for two minutes, never letting the requested route resume,
-    // until it burned to death (r3-a 2026-10-21T04-34-32-648Z, Blazes pen of
-    // withdraw-navigation).
     const defendedInReach =
       controller.policy.combat.engagement === "defend_only" && target !== undefined && inDefensiveContact(bot, target);
     const observeContact = () => {
       const { perception } = context;
       const creepers = perception.creeperClearance.observe(perception.tick, perception.resolvedIds);
       if (creeperEscape({ creepers, clearancePending: perception.creeperClearance.pending, stationaryCommitment: false })) return;
+      if (target?.isValid && isRangedAttacker(target) && !inDefensiveContact(bot, target) && !otherContactRemains() &&
+        fortressReturnCanResume(bot, perception, controller.policy.combat)) {
+        contactEnded.abort("Ranged contact has a lull for the verified fortress exit.");
+        return;
+      }
       if (target?.isValid && (defendsOnContact(target) || defendedInReach) && !inDefensiveContact(bot, target) && !otherContactRemains())
         contactEnded.abort("Melee target left defensive reach.");
     };
@@ -125,14 +102,13 @@ async function fight(
           health: bot.health,
           target: target ? { name: target.name ?? "unknown", defendsOnContact: defendsOnContact(target) } : null,
         }),
+        { automaticDefense: true },
       );
       observeContact();
       result = await pending;
     } finally {
       bot.off("physicsTick", observeContact);
     }
-    // A settled controller still owns useful statistics after cancellation.
-    // The claim owner classifies cancellation/death without discarding them.
     totals.attacks += result.attacks;
     totals.shieldRaisedSwings += result.shieldRaisedSwings;
     totals.projectileGuards += result.projectileGuards;
@@ -146,15 +122,11 @@ async function fight(
         : result.kind === "cancelled" && !signal.aborted && controller.policy.snapshot().revision === policyRevision
           ? { ...result, kind: "failed", observation: "Combat was cancelled without an aborted session signal." }
           : result;
-    // The next of this response's attackers is already in reach: fight it
-    // within the same response. Handing the body back between them lowers
-    // the guard for the resumed request, and the partner swings into that gap.
-    // Otherwise the rest of the group it answered, wherever it now stands.
     const next = settled.kind === "died" && !signal.aborted
       ? (request.threats.find(({ id }) => !fought.has(id) && contact(bot.entities[id])) ??
         nextGroupTarget(bot, request, context, fought))
       : undefined;
-    if (!next) break;
+    if (!next || fortressReturnCanResume(bot, context.perception, controller.policy.combat)) break;
     targetId = next.id;
   }
   return {
@@ -183,6 +155,7 @@ async function hide(
     threatContext: context,
     recoverTo: recoveryHealth(context.policy),
     maximumMs: context.policy.recovery_timeout_ms,
+    ...(request.threats.some(({ name }) => outmatchesInGroups(name)) && { holdWhile: () => losingGroupNearby(bot, context) }),
   });
   return {
     ...encounterBaseline(bot, request, healthBefore),
@@ -228,7 +201,6 @@ async function deflect(
   }
 }
 
-/** Execute one selected response. The claim owner classifies interruption after effects settle. */
 export async function executeHostileResponse(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -251,7 +223,6 @@ export async function executeHostileResponse(
   }
 }
 
-/** A combat request keeps ownership and retains an unobserved deflection before reconsidering. */
 export async function deflectWithinCombat(bot: Bot, targetId: number, context: ResponseContext, signal: AbortSignal) {
   const scope = responseScope(bot, contextPolicy(context), "deflect", targetId);
   const result = await deflectFireball(bot, targetId, signal);

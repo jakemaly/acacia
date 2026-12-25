@@ -19,12 +19,15 @@ import type { FightScene } from "./scene.js";
 import type { FightWeapons } from "./weapons.js";
 import { meleeDistance, MELEE_RANGE } from "../../perception/combat/reach.js";
 import { positionThreat } from "../../perception/combat/observations.js";
+import { isBystander } from "../../perception/combat/threats.js";
 
-/** How long the bot waits in the open for a quarry it baited around a wall. */
 const ROOF_EXIT_WAIT_TICKS = 40;
+const STARE_TOLERANCE = 0.05;
+const CROWD_RANGE = 8;
+const CROWD_SIZE = 2;
+const CROWDED_LURE_CELLS = 2;
 export type TacticalStep =
   { readonly kind: "ready" | "continue" } | { readonly kind: "outcome"; readonly outcome: CombatOutcome };
-/** Provocation, roof preparation and confirmed-damage windows for one quarry. */
 export class EndermanFight implements Disposable {
   state: EndermanRoof = { kind: "unprepared" };
   readonly heldTarget: ProgressBudget | null;
@@ -92,7 +95,6 @@ export class EndermanFight implements Disposable {
   };
   readonly unreachableRoof = (reason: string): CombatOutcome => {
     this.reportRoof("stopped", reason);
-    // This target made no progress. The hunt owns selecting the next quarry.
     return { ...this.scene.result("unreachable"), observation: reason };
   };
   refresh() {
@@ -110,12 +112,10 @@ export class EndermanFight implements Disposable {
     this.state.budget.observe("confirmed_target_damage");
     this.reportRoof("hit");
   }
-  /** Movement invites a stalled quarry; only damage renews the engagement budget. */
   async baitRoof(): Promise<void> {
     if (this.state.kind !== "committed" || this.scene.movement !== "pursue") return;
     await this.lureRoof(this.state.cell, false);
   }
-  /** A guarded swing at a hostile quarry that has come into reach. */
   private async meetQuarry(): Promise<void> {
     const loadout = this.weapons.currentLoadout();
     if (loadout.kind === "melee" && this.scene.roofTargetHostile() &&
@@ -128,7 +128,7 @@ export class EndermanFight implements Disposable {
       observe: () => ({ position: this.scene.bot.entity.position, yaw: this.scene.bot.entity.yaw }),
       setControl: (control, state) => this.scene.bot.setControlState(control, state),
       waitForTick: async () => {
-        if (provoke && !this.scene.roofTargetHostile()) await this.weapons.face(this.scene.requestedTarget);
+        if (provoke && !this.scene.roofTargetHostile() && !this.stareProvokesAnother()) await this.weapons.face(this.scene.requestedTarget);
         else {
           await this.weapons.maintainGuard();
           await this.weapons.faceGuard();
@@ -149,26 +149,38 @@ export class EndermanFight implements Disposable {
     while (this.returnPath.length) {
       const cell = this.returnPath.at(-1)!;
       const current = this.scene.bot.entity.position.floored();
-      // Knockback can put the body outside the surveyed corridor. An old
-      // waypoint is not permission to steer across the intervening terrain.
       if (current.y !== cell.y || Math.abs(current.x - cell.x) + Math.abs(current.z - cell.z) > 1) return;
       const moved = await this.steerRoof(cell, signal, () => this.scene.settled());
       if (moved.kind !== "arrived") return;
       this.returnPath.pop();
     }
   }
+  private stareProvokesAnother(): boolean {
+    const { bot, targetId, dead, requestedTarget } = this.scene;
+    const eye = bot.entity.position.offset(0, observedEyeHeight(bot.entity), 0);
+    const gaze = aimPoint(bot, requestedTarget).minus(eye).normalize();
+    return Object.values(bot.entities).some((entity) => {
+      if (entity?.name !== "enderman" || entity.id === targetId || dead.has(entity.id) || !isBystander(bot, entity)) return false;
+      const toward = aimPoint(bot, entity).minus(eye);
+      const distance = toward.norm();
+      return gaze.dot(toward) / distance > 1 - STARE_TOLERANCE / distance &&
+        clearCombatRay(bot.world, eye, aimPoint(bot, entity));
+    });
+  }
+  private crowded(): boolean {
+    const { bot, targetId, dead } = this.scene;
+    return Object.values(bot.entities).filter((entity) =>
+      entity?.isValid && entity.name === "enderman" && entity.id !== targetId && !dead.has(entity.id) &&
+      entity.position.distanceTo(bot.entity.position) < CROWD_RANGE).length >= CROWD_SIZE;
+  }
   private async lureRoof(cell: Vec3, provoke: boolean): Promise<void> {
     this.nextBaitTick = this.scene.elapsedTicks + 20;
     if (!this.scene.position.hasHeightProtection() || !this.scene.bot.entity.onGround) return;
     const toward = roofLurePath(this.scene.navigation.world, cell, this.scene.requestedTarget.position);
-    // A quarry stalled behind the roof's own wall, within reach but for that
-    // wall, is nearer than any footing it could reach, so the walk toward it
-    // is empty and the wait runs out. Out from under the roof it can reach
-    // the bot: wait there for it, meet it with a swing, and step back, so it
-    // follows to the mouth.
     const around = !provoke && toward.length < 2 &&
       meleeDistance(this.scene.bot, this.scene.requestedTarget) <= MELEE_RANGE;
-    const path = around ? roofExitPath(this.scene.navigation.world, cell) : toward;
+    const reach = around ? roofExitPath(this.scene.navigation.world, cell) : toward;
+    const path = this.crowded() ? reach.slice(0, CROWDED_LURE_CELLS) : reach;
     if (path.length < 2) return;
     const initial = this.scene.requestedTarget.position.clone();
     const responded = () => provoke ? this.scene.roofTargetHostile()
@@ -185,8 +197,6 @@ export class EndermanFight implements Disposable {
       try {
         await this.scene.execution.run("lure", async () => {
           for (let index = 1; index < path.length && !stop(); index++) {
-            // Save the last reached waypoint before starting the next step.
-            // A tactical interruption leaves this return route intact.
             this.returnPath.push(path[index - 1]!);
             const moved = await this.steerRoof(path[index]!, signal, stop, provoke);
             if (moved.kind !== "arrived") break;
@@ -221,8 +231,6 @@ export class EndermanFight implements Disposable {
       });
       if (returned.kind === "interrupted") return { kind: "continue" };
       if (this.returnPath.length && this.scene.bot.entity.onGround) {
-        // Changed terrain can invalidate the saved path. Replan protection
-        // from the observed position rather than retrying a blocked return.
         this.returnPath = [];
         this.setRoof({ kind: "unprepared" });
       }
@@ -250,8 +258,6 @@ export class EndermanFight implements Disposable {
           unproductive: this.scene.position.unproductiveRoofs(),
         }));
         if (planned.kind === "interrupted") {
-          // The route can end because the attacker reached the new stance.
-          // Its old roof's expired wait is no longer the current position.
           this.setRoof({ kind: "unprepared" });
           return { kind: "continue" };
         }
@@ -277,8 +283,6 @@ export class EndermanFight implements Disposable {
     return { kind: "ready" };
   }
   async prepare(guarded: boolean): Promise<TacticalStep> {
-    // Existing protection already permits a safe melee provocation. Looking
-    // through its ceiling for a neutral target's eyes would discard that roof.
     if (
       this.scene.heightLimitedTarget &&
       this.state.kind === "unprepared" &&
@@ -286,8 +290,6 @@ export class EndermanFight implements Disposable {
       canMeleeTarget(this.scene.bot, this.scene.target)
     )
       this.commitRoof();
-    // Contact postpones construction; it is not a failed roof attempt. Keep
-    // the unprepared state so a later teleport can open a safe building turn.
     if (this.scene.heightLimitedTarget && this.state.kind === "unprepared") {
       const answered = this.scene.position.roofPreparationFailure();
       if (answered && !this.scene.roofTargetHostile())
@@ -368,9 +370,6 @@ export class EndermanFight implements Disposable {
       }
       this.setRoof(this.provokeRoof(planned.plan));
     }
-    // A provoked enderman can reach us before the first block is placed.
-    // Keep the shield and answer that contact; its next teleport opens the
-    // construction turn. Building now exposed the native slope hunter to a hit.
     if (
       this.scene.heightLimitedTarget &&
       this.state.kind === "provoking" &&
@@ -396,9 +395,6 @@ export class EndermanFight implements Disposable {
         }
         const eye = this.scene.bot.entity.position.offset(0, observedEyeHeight(this.scene.bot.entity), 0);
         if (!clearCombatRay(this.scene.bot.world, eye, aimPoint(this.scene.bot, this.scene.requestedTarget))) {
-          // A moving quarry can occlude the previously observed gaze. Reach
-          // a fresh opening within this same provocation window, before
-          // spending roof blocks or declaring the target unreachable.
           const planned = await this.locomotion.approachRoof(() => ({
             kind: "provoke",
             targetEye: aimPoint(this.scene.bot, this.scene.requestedTarget),
@@ -418,13 +414,12 @@ export class EndermanFight implements Disposable {
         }
         if (guarded) await this.weapons.raiseGuard();
         await this.scene.execution.run("lure", async () => {
-          await this.weapons.face(this.scene.requestedTarget);
+          if (this.stareProvokesAnother()) await this.weapons.faceGuard();
+          else await this.weapons.face(this.scene.requestedTarget);
           await waitForPhysicsTicks(this.scene.bot, 1, this.scene.signal);
         });
         return { kind: "continue" };
       }
-      // Native hostility is the admission for construction, not a look or a
-      // fixed delay. Stop staring and build the previously priced roof now.
       const plan = this.state.plan;
       this.scene.reportDecision({
         kind: "roof_provoked",
@@ -452,8 +447,6 @@ export class EndermanFight implements Disposable {
       else this.scene.position.rejectRoofPreparation(plan.cell, stopped.reason);
       return { kind: "continue" };
     }
-    // Hostility was observed before construction. A roof hiding the eyes is
-    // now useful protection, not a reason to abandon or reprovoke the target.
     if (
       this.scene.heightLimitedTarget &&
       !canMeleeTarget(this.scene.bot, this.scene.target) &&
@@ -470,8 +463,6 @@ export class EndermanFight implements Disposable {
       });
       return { kind: "continue" };
     }
-    // An unprotected approach must stop, but an idle defensive hold keeps its
-    // guard across the attacker's teleport instead of ending and restarting.
     if (
       this.scene.heightLimitedTarget &&
       !canMeleeTarget(this.scene.bot, this.scene.target) &&
@@ -481,8 +472,6 @@ export class EndermanFight implements Disposable {
         kind: "outcome",
         outcome: this.unreachableRoof("Enderman is out of reach and no protected fighting position was established."),
       };
-    // The same teleport-return window applies without a roof. Otherwise a
-    // refused construction leaves automatic defence holding the body forever.
     if (this.heldTarget?.exhausted)
       return {
         kind: "outcome",

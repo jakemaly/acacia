@@ -1,14 +1,10 @@
-/**
- * MCP schemas, input/output types, constants, and error outcome reporting for collect-block.
- */
 import type { Vec3 } from "vec3";
 import { z } from "zod";
 import type { BlockColour } from "@aibengineering/minecraft-block-highlighter";
 import { actionResultSchema } from "../action.js";
 import { wholeCell } from "../cell.js";
+import { registryNameSchema } from "../registry-name.js";
 import { asVec3, type Position3 } from "../../utils/index.js";
-
-// ── Constants ─────────────────────────────────────────────────────────────────────────────
 
 export const COLLECT_BLOCK = "collect_block" as const;
 export const COLLECT_BLOCK_DESCRIPTION =
@@ -20,19 +16,20 @@ export const COLLECT_BLOCK_DESCRIPTION =
   "The response lists every cell broken and its distance from where the run started. " +
   "Water beside or above a target is harmless; lava is closed with a carried block before the break, so collecting obsidian means carrying cobblestone, and a target that cannot be taken says why in numbers. " +
   "Obsidian is the one block the bot makes rather than finds: ask for it while carrying a water bucket and, with no obsidian loaded, the process walks to lava, pours, scoops the water back, and mines what formed. " +
-  "Name the block to break, not the item wanted: cobblestone and cobbled_deepslate are the no-silk-touch drops of stone and deepslate, which are almost everywhere underground, while naturally placed cobblestone is structure-bound and most often the walls of a dungeon around a spawner. " +
+  "Name the block to break; optionally set item_name to count only one exact product, such as flint from gravel. The product must be a possible registry drop, and the count is a net inventory gain, not a guarantee of drop provenance. " +
+  "Cobblestone and cobbled_deepslate are the no-silk-touch drops of stone and deepslate, which are almost everywhere underground, while naturally placed cobblestone is structure-bound and most often the walls of a dungeon around a spawner. " +
   "For general collection tasks, prefer count greater than 1 without an exact x/y/z target; use exact coordinates only when that specific block matters. " +
   "With exact coordinates, omit count or set it to 1; larger counts are rejected.";
 export const MAX_COLLECT_BLOCKS = 32;
 export const NON_MINEABLE_FLUIDS = new Set(["water", "lava", "bubble_column"]);
-/**
- * How many blocks past the request may be broken before the run gives up.
- *
- * Drops are no longer predicted, so losing one to lava, a fluid, or a fall is
- * an ordinary outcome rather than a defect — the run simply mines another. The
- * allowance covers a hazardous seam without licensing an unbounded dig.
- */
 export const MAX_EXTRA_BREAKS = 4;
+const FLINT_DROP_CHANCE = 0.1;
+const CHANCE_DROP_MARGIN = 2;
+
+export function breakBudget(requested: number, itemName?: string): number {
+  const expected = itemName === "flint" ? Math.ceil((requested + 1) * CHANCE_DROP_MARGIN / FLINT_DROP_CHANCE) : requested;
+  return expected + MAX_EXTRA_BREAKS;
+}
 
 export const HIGHLIGHT_COLOURS = {
   candidate: "#ffaa0d",
@@ -43,8 +40,6 @@ export const HIGHLIGHT_COLOURS = {
   drop: "#38ff59",
 } as const satisfies Record<string, BlockColour>;
 
-// ── Reported outcomes ─────────────────────────────────────────────────────────────────────
-
 export function cellLabel(position: Position3): string {
   return `${position.x},${position.y},${position.z}`;
 }
@@ -53,7 +48,6 @@ export function decimal(value: number): number {
   return Number(value.toFixed(1));
 }
 
-/** The items a capacity refusal was about: named when few, counted when the selector matched many. */
 function describeItems(itemNames: readonly string[]): string {
   const names = [...new Set(itemNames)].sort();
   if (names.length > 3) return `any of the ${names.length} matching items`;
@@ -64,7 +58,9 @@ export const outcomes = {
   coordinatesTogether: "x, y, and z must be provided together.",
   exactTargetCount: "Exact coordinates select one block. Omit count or set it to 1. To collect multiple blocks, omit x, y, and z.",
   notMineable: (blockName: string) => `${blockName} is not a mineable block.`,
+  bridgeDeck: "The block hangs in open air as a bridge deck; breaking it removes footing.",
   invalidTarget: "block_name must identify a block after the optional minecraft: prefix.",
+  invalidProduct: (item: string, block: string) => `[COLLECT_ITEM_NOT_DROPPED] ${item} is not a known possible drop of ${block}.`,
   targetMismatch: (position: Position3, observedName: string, selector: string) =>
     `[COLLECT_TARGET_MISMATCH] The requested cell at ${cellLabel(position)} is ${observedName}, not ${selector}.`,
   targetsUnreachable: (selector: string, reason: string) =>
@@ -80,8 +76,6 @@ export const outcomes = {
   progress: (reason: string, gained: number, requested: number, blocksBroken: number) =>
     `${reason} Broke ${blocksBroken} matching block${blocksBroken === 1 ? "" : "s"}; inventory gained ${gained}/${requested} requested items.`,
 } as const;
-
-// ── Action contract & schemas ─────────────────────────────────────────────────────────────
 
 const collectBlockSelectorSchema = z
   .string()
@@ -99,12 +93,12 @@ const collectBlockSelectorSchema = z
     }
     return selector;
   })
-  .describe("Exact Minecraft block name, or logs for any log block.");
+  .describe("Exact Minecraft block name, or logs for any log block. Nether wart collection targets mature plants.");
 
-/** External MCP arguments. */
 export const collectBlockInputSchema = z
   .strictObject({
     block_name: collectBlockSelectorSchema,
+    item_name: registryNameSchema.optional().describe("Count only this exact item among the selected block's possible drops, for example flint from gravel. Omit to count the usual matching drops."),
     count: z.number().int().min(1).max(MAX_COLLECT_BLOCKS).default(1)
       .describe("Number of item drops to collect. With exact x/y/z coordinates, omit count or set it to 1."),
     x: z.number().int().optional().describe("Exact target block x; provide x, y, and z together."),
@@ -132,6 +126,7 @@ export const collectBlockInputSchema = z
 
 export interface CollectBlockRequest {
   selector: string;
+  itemName?: string;
   requested: number;
   exactTarget: Vec3 | null;
   scaffolding: boolean;
@@ -147,6 +142,7 @@ export function parseCollectBlockRequest(input: unknown): CollectBlockRequest {
       : asVec3({ x: value.x, y: value.y, z: value.z });
   return {
     selector: value.block_name,
+    ...(value.item_name !== undefined && { itemName: value.item_name }),
     requested: value.count,
     exactTarget,
     scaffolding: value.scaffold,
@@ -155,7 +151,6 @@ export function parseCollectBlockRequest(input: unknown): CollectBlockRequest {
   };
 }
 
-/** A matching cell the run broke, and how far it was from where the run started. */
 const brokenCellSchema = z.strictObject({
   x: z.number().int(),
   y: z.number().int(),
@@ -173,14 +168,8 @@ const collectionEvidenceSchema = z.strictObject({
 
 export type BrokenCell = z.output<typeof brokenCellSchema>;
 
-/** Complete physical result produced by the collection executor. */
 export const collectBlockResultSchema = actionResultSchema({
   collected: collectionEvidenceSchema,
 });
 
-/**
- * Layer 2 (Action Aggregate Result): The complete domain result of the whole action request.
- * Contains high-level outcome status ('succeeded' | 'partial' | 'failed'), exact item gains,
- * blocks broken, and deterministic failure reasons.
- */
 export type CollectBlockResult = z.output<typeof collectBlockResultSchema>;

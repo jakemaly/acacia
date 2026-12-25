@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botFixture, registry } from "../../test-support/bot.js";
 
-import { blockMatchesSelector, expectedDropName, inventoryCounts, inventoryGains } from "./collection-facts.js";
+import { blockMatchesSelector, expectedDropName, inventoryCounts, inventoryGains, possibleCollectionProduct } from "./collection-facts.js";
 
 function factsBot(
   items: Array<{ name: string; count: number; type: number }> = [],
@@ -25,6 +25,17 @@ test("chooses the equipped tool's Minecraft loot and keeps the ordinary-break up
   assert.equal(expectedDropName(factsBot([], { enchants: [{ name: "silk_touch", lvl: 1 }] }), "stone"), "stone");
   assert.equal(expectedDropName(factsBot(), "short_grass"), "wheat_seeds");
   assert.equal(expectedDropName(factsBot(), "cobweb"), "string");
+});
+
+test("validates exact products from registry loot, including conditional drops and matching families", () => {
+  const bot = factsBot();
+  assert.equal(possibleCollectionProduct(bot, "gravel", "flint"), true);
+  assert.equal(possibleCollectionProduct(bot, "gravel", "gravel"), true);
+  assert.equal(possibleCollectionProduct(bot, "gravel", "diamond"), false);
+  assert.equal(possibleCollectionProduct(bot, "iron_ore", "raw_iron"), true);
+  assert.equal(possibleCollectionProduct(bot, "logs", "birch_log"), true);
+  assert.equal(possibleCollectionProduct(bot, "short_grass", "wheat_seeds"), true);
+  assert.equal(possibleCollectionProduct(bot, "gravel", "not_an_item"), false);
 });
 
 test("adds only Collect's before-and-after interpretation to Mineflayer inventory facts", () => {

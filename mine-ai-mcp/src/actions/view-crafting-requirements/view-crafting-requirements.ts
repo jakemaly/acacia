@@ -13,17 +13,6 @@ import {
   type ViewCraftingRequirementsRequest,
 } from "./contract.js";
 
-/**
- * DESIGN TBD: Minecraft data exposes concrete recipe alternatives, while
- * Mineflayer's recipesAll API exposes only the already-expanded recipes. The
- * planner therefore cannot yet report one flexible ingredient group such as
- * "logs" or "stone-tool material", followed by the matching carried variants
- * it reserved and their shared shortfall. Preserve ingredient-choice groups
- * and allocations in the planner evidence, then render them here. Delete this
- * comment once that evidence replaces the concrete-only recipe-tree summary.
- */
-
-/** Inspect the same all-or-nothing plan used by crafting without mutating the bot. */
 export async function viewCraftingRequirements(
   bot: Bot,
   request: ViewCraftingRequirementsRequest,

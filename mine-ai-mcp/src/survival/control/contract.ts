@@ -10,16 +10,11 @@ export type DangerObservation<Danger> =
   | { readonly kind: "unknown"; readonly missing: string }
   | null;
 
-
-
-
-
 export interface ReflexDefinition<Danger, Response, Outcome> {
   readonly name: ReflexName;
   readonly intervalTicks?: number;
   sense(): DangerObservation<Danger>;
   decide(danger: Danger): ResponseDecision<Response>;
-  /** Captured only on a changed decision, so physics updates cannot flood receipts. */
   decisionFacts?(danger: Danger): Facts;
   facts(response: Response): AnsweredScope;
   act(response: Response, signal: AbortSignal): Promise<Outcome>;

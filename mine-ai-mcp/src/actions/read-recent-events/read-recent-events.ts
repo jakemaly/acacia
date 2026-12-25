@@ -66,7 +66,6 @@ export interface ReadEventsPage {
   readonly remainingEventCount: number;
 }
 
-/** Return the oldest unread events and atomically advance this bot's cursor through them. */
 export function readRecentEvents(data: SqlBotData, botId: string, limit: number): ReadEventsPage {
   if (botId.trim().length === 0) throw new TypeError("Event botId must not be empty.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -98,7 +97,6 @@ export function readRecentEvents(data: SqlBotData, botId: string, limit: number)
   }, { name: "readRecentEvents" });
 }
 
-/** Read and advance through one oldest-first page of this bot's event stream. */
 export function readRecentBotEvents(
   data: SqlBotData,
   botId: string,
@@ -171,7 +169,6 @@ function formatEvent(event: BotEvent): string {
   }
 }
 
-/** Bind one bot's durable event cursor into the generic action contract. */
 export function createReadRecentEventsAction(
   data: SqlBotData,
   botId: string,
@@ -183,8 +180,6 @@ export function createReadRecentEventsAction(
     resultSchema: readRecentEventsResultSchema,
     queries: READ_RECENT_EVENTS_QUERIES,
     formatResult: formatReadRecentEventsResult,
-    // Reading events needs no body: the ninth playthrough asked what was
-    // happening while the reflex fought and was refused for being busy.
     execution: { kind: "information" },
     annotations: readRecentEventsAnnotations,
     parse: parseReadRecentEventsRequest,

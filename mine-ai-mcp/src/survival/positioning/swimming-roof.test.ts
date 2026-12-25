@@ -19,7 +19,6 @@ test("all four off-center shoulders detect the overhang, and the column's centre
       return at.x === 0 && at.z === 0 && at.y <= -21 ? "water" : "air";
     });
     assert.equal(swimmingRoof(bot)?.name, "bedrock");
-    // The breath response centres on the cell it rises in.
     bot.entity.position = new Vec3(0.5, -32.8, 0.5);
     assert.equal(swimmingRoof(bot), null);
   }

@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-/** Visibility budgets, not combat deadlines. A healthy wait is reported after
- * fifteen seconds (the existing protected-wait diagnostic window); unanswered
- * damage is reported after five seconds, one complete blaze attack cooldown. */
 export const COMBAT_WAIT_NOTICE_MS = 15_000;
 const DAMAGING_STALL_NOTICE_MS = 5_000;
+const PURSUIT_WITHOUT_CLOSURE_MS = 10_000;
 
 export const combatProgressSchema = z.object({
   engagementId: z.string(),
@@ -23,13 +21,12 @@ export const combatProgressSchema = z.object({
 export type CombatProgressSnapshot = z.output<typeof combatProgressSchema>;
 export type CombatProgressChange = "progress" | "waiting" | "stall" | "resumed";
 
-/** One engagement owns this history across phases, routes and incidental targets.
- * Repeating a command is activity. Only an observed outcome advances the objective.
- * Defensive work is counted separately: useful defence can coexist with a blocked hunt. */
 export class CombatProgress {
   readonly #id = randomUUID();
   readonly #startedAt: number;
   #lastAdvanceAt: number;
+  #lastPursuitAdvanceAt: number;
+  #closestPursuitRange = Infinity;
   #lastProgress: string | null = null;
   #state: CombatProgressSnapshot["state"] = "advancing";
   #reported: "waiting" | "stall" | null = null;
@@ -40,12 +37,11 @@ export class CombatProgress {
   #volleys = 0;
   #recoveredHealth = 0;
   #changed = false;
-  // Naturally scoped to this fight. Replans, cell oscillations and repeated
-  // protection checks must not manufacture fresh milestones.
   readonly #milestones = new Set<string>();
 
   constructor(atMs = Date.now()) {
     this.#startedAt = this.#lastAdvanceAt = atMs;
+    this.#lastPursuitAdvanceAt = atMs;
   }
 
   milestone(kind: "route_step" | "attack_position" | "protection", identity: string, atMs = Date.now()): void {
@@ -58,12 +54,21 @@ export class CombatProgress {
   confirmedHit(requestedTarget: boolean, atMs = Date.now()): void {
     if (requestedTarget) {
       this.#targetHits++;
+      this.#lastPursuitAdvanceAt = atMs;
       this.#advance("confirmed_target_damage", atMs);
     } else this.#defensiveHits++;
   }
 
   volleyFinished(): void {
     this.#volleys++;
+  }
+
+  pursuingWithoutClosure(range: number, atMs = Date.now()): boolean {
+    if (range < this.#closestPursuitRange - 0.9) {
+      this.#closestPursuitRange = range;
+      this.#lastPursuitAdvanceAt = atMs;
+    }
+    return atMs - this.#lastPursuitAdvanceAt >= PURSUIT_WITHOUT_CLOSURE_MS;
   }
 
   #advance(reason: string, atMs: number): void {
@@ -92,10 +97,6 @@ export class CombatProgress {
         : inactiveMs >= COMBAT_WAIT_NOTICE_MS
           ? "waiting"
           : "advancing";
-    // A wait can escalate to damage, but healing alone cannot erase a blocked
-    // objective or re-emit the same wait every time health changes.
-    // Keep the live safety description current after healing, while remembering
-    // which notices were already emitted for this unchanged objective.
     this.#state = this.#reported === "stall" && !damaged ? "waiting" : state;
     if (state === "advancing" || state === this.#reported || this.#reported === "stall") return null;
     this.#reported = state;

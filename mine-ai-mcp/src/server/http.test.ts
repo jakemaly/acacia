@@ -32,7 +32,6 @@ async function host(t: TestContext, health = () => ({ connected: true })) {
   const address = listener.address();
   assert.ok(address && typeof address === "object");
   const url = `http://127.0.0.1:${address.port}`;
-  /** Open MCP client sessions, as the health report publishes them. */
   const clientSessions = async () => ((await (await fetch(`${url}/health`)).json()) as { clientSessions: number }).clientSessions;
   return { application, url, clientSessions };
 }

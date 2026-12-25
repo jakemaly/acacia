@@ -26,7 +26,6 @@ interface DiveSession {
   completedWork: number;
 }
 
-/** Scoped declaration shared with survival; never a switch that removes the reflex. */
 export class Diving {
   #session: DiveSession | null = null;
   readonly #read: WorldView["blockAt"];
@@ -44,9 +43,8 @@ export class Diving {
     if (!session?.owned) return null;
     if (this.bot.blockAt(this.bot.entity.position.offset(0, 1.62, 0))?.name === "air") return DIVE_BACKSTOP_TICKS;
     const feet = this.bot.entity.position.floored();
-    // Planning asked for still water; rising needs only water of any kind.
     const surface = openWaterSurface(this.#read, feet) ?? risingSurface(this.#read, feet);
-    if (!surface) return 300; // No way up at all: request immediate rescue.
+    if (!surface) return 300;
     return swimTravelTicks(this.bot.entity.position, surface) + DIVE_BACKSTOP_TICKS;
   }
 
@@ -59,7 +57,6 @@ export class Diving {
     }
   }
 
-  /** Long interactions ask before starting; an aborted route retains its original callback. */
   beforeWork(ticks: number): string | null {
     const session = this.#session;
     const feet = this.bot.entity.position.floored();
@@ -68,7 +65,6 @@ export class Diving {
     const air = airSupplyTicks(this.bot);
     if (!session?.owned || !surface || air === null || !this.bot.entity.onGround)
       return `Underwater stance unavailable at ${feet}: owned=${session?.owned === true}, escape=${!!surface}, air=${air}, grounded=${this.bot.entity.onGround}`;
-    // A fresh dive must be able to finish this work, otherwise resurfacing would repeat forever.
     if (swimTravelTicks(surface, feet) + ticks + swimTravelTicks(feet, surface) + DIVE_RESERVE_TICKS > 300)
       return `Underwater work needs ${ticks} ticks at ${feet}; the full dive exceeds one breath`;
     if (ticks + swimTravelTicks(feet, surface) + DIVE_RESERVE_TICKS <= air) return null;
@@ -76,13 +72,11 @@ export class Diving {
     return BREATHING_STOP;
   }
 
-  /** Under water in a cell the dive's own budget does not cover, or with no dive at all. */
   #movedUnderwater(dive: DiveAdmission | undefined, allowSwimming: boolean): boolean {
     if (!allowSwimming || this.bot.blockAt(this.bot.entity.position.offset(0, 1.62, 0))?.name !== "water") return false;
     return !dive || !admitsDive(this.#read, this.bot.entity.position.floored(), dive);
   }
 
-  /** The server sends air once the head is under water; a body that never dived has none yet. */
   async #awaitAir(signal: AbortSignal): Promise<boolean> {
     for (let ticks = 0; airSupplyTicks(this.bot) === null && ticks < 20; ticks++)
       await waitForPhysicsTicks(this.bot, 1, signal);
@@ -108,7 +102,6 @@ export class Diving {
       const feet = this.bot.entity.position.floored();
       const surface = openWaterSurface(this.#read, feet);
       const air = airSupplyTicks(this.bot);
-      // With a lost corridor the survival backstop must take over; do not call it a planned return.
       if (!surface) return;
       if (this.bot.blockAt(feet.offset(0, 1, 0))?.name === "water" &&
         (air === null || air <= swimTravelTicks(this.bot.entity.position, surface) + DIVE_RESERVE_TICKS))
@@ -116,9 +109,6 @@ export class Diving {
     };
     this.bot.on("physicsTick", tick);
     try {
-      // Servers omit unchanged default air metadata on login. Observe the first
-      // shallow head immersion before admitting any dive; never invent full air.
-      // This stays within one block of an already verified breathable surface.
       const initialSurface = openWaterSurface(this.#read, this.bot.entity.position.floored());
       if (options.movements.allowSwimming && airSupplyTicks(this.bot) === null && initialSurface &&
         this.bot.entity.position.y >= initialSurface.y - 0.5) {
@@ -137,10 +127,8 @@ export class Diving {
           reason: String(options.stopSignal.reason), elapsedMs: Date.now() - started };
         const air = airSupplyTicks(this.bot);
         const origin = this.bot.entity.position.clone();
-        // A request beginning underwater must hold depth while its first search runs.
         session.owned = session.owned || (options.movements.allowSwimming && air !== null && openWaterSurface(this.#read, origin.floored()) !== null &&
           this.bot.blockAt(origin.offset(0, 1.62, 0))?.name === "water");
-        // A caller that answers for reaching air brings its own admission.
         const callerDive = options.movements.dive;
         const dive = callerDive ?? (air !== null && options.movements.allowSwimming ? { origin, airTicks: air } : undefined);
         const movements: MovementPolicy = { ...options.movements,
@@ -151,11 +139,6 @@ export class Diving {
           timeoutMs: options.timeoutMs === undefined ? undefined : Math.max(0, options.timeoutMs - (Date.now() - started)),
           stopSignal: AbortSignal.any([session.stop.signal, ...(options.stopSignal ? [options.stopSignal] : [])]),
         });
-        // A route that stops under water outside the dive it began with was
-        // moved there. KnockedIn, walking a pier, was pushed onto the seabed
-        // and replanned in the same tick, before the server had sent any air:
-        // with no dive admission it found no path after one node. Plan once
-        // more from where it is, with the air it has.
         if (result.status === "stopped" && !callerDive && !replannedUnderwater && !aborted() &&
           this.#movedUnderwater(dive, options.movements.allowSwimming)) {
           replannedUnderwater = true;
@@ -174,8 +157,6 @@ export class Diving {
         if (repeatedStops >= 2) return { status: "stopped" as const, reason: "Dive cannot make progress within one breath", elapsedMs: Date.now() - started };
         session.returning = true;
         this.report("breathing");
-        // A process's quantity signal ends its route, but still owes a safe
-        // handoff. Action cancellation and defensive takeover always win.
         const returnStop = returnToProcess ? session.cancelled.signal : options.stopSignal;
         const returned = await navigate({ movements, goal: exactBlockGoal(surface), signal: options.signal,
           stopSignal: returnStop, timeoutMs: 15_000 });
@@ -191,8 +172,6 @@ export class Diving {
         session.returning = false;
         session.stop = new AbortController();
         this.report("resumed");
-        // A mining process may revise targets between navigation transactions.
-        // Return its body with air, rather than exposing low air to the ordinary reflex in that gap.
         if (!continuingDive) return result;
       }
     } catch (error) {

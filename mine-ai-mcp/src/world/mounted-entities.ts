@@ -1,6 +1,5 @@
 import type { Bot } from "mineflayer";
 
-/** Keep passenger positions usable when the server moves only their vehicle. */
 export function trackMountedEntities(bot: Bot): Disposable {
   const passengers = new Map<number, Set<number>>();
 
@@ -12,8 +11,6 @@ export function trackMountedEntities(bot: Bot): Disposable {
     for (const id of passengers.get(vehicleId) ?? []) {
       const rider = bot.entities[id];
       if (!rider?.isValid || !rider.position || id === bot.entity.id) continue;
-      // The protocol does not send seat offsets. Half the vehicle's height is
-      // a conservative approximation; vanilla's chicken seat is exactly this.
       rider.position.set(vehicle.position.x, vehicle.position.y + (vehicle.height || 0) / 2, vehicle.position.z);
       movePassengers(id, visited);
     }
@@ -33,7 +30,6 @@ export function trackMountedEntities(bot: Bot): Disposable {
     for (const id of passengers.get(vehicleId) ?? []) {
       if (next.has(id)) continue;
       const rider = bot.entities[id];
-      // Mineflayer retains vehicle on passengers omitted from set_passengers.
       if (rider?.vehicle?.id === vehicleId) rider.vehicle = null as never;
       if (vehicle?.passengers) vehicle.passengers = vehicle.passengers.filter((entry) => entry.id !== id);
     }

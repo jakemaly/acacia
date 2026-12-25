@@ -10,7 +10,6 @@ import { MELEE_RANGE } from "../../perception/combat/reach.js";
 
 export const PROTECTION_SIDES = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
 
-/** Necessary cells are hard constraints. Costs only compare admitted alternatives. */
 export function missingProtection(world: WorldView, shell: readonly Vec3[]): Vec3[] | null {
   const missing: Vec3[] = [];
   for (const cell of new Map(shell.map((at) => [at.toString(), at])).values()) {
@@ -31,7 +30,6 @@ export function missingProtection(world: WorldView, shell: readonly Vec3[]): Vec
   return missing;
 }
 
-/** The same shell description serves existing terrain, a roof, and a closed emergency shelter. */
 export function protectionShell(home: Vec3, passage: readonly Vec3[]): Vec3[] {
   const walls = passage.flatMap((cell) =>
     PROTECTION_SIDES.flatMap((side) => {
@@ -42,7 +40,6 @@ export function protectionShell(home: Vec3, passage: readonly Vec3[]): Vec3[] {
   return [...walls, ...passage.map((cell) => cell.offset(0, 2, 0)), home.offset(0, 2, 0)];
 }
 
-/** Reachable local candidates, so a cheaper wall never buys an unsafe step over a ledge. */
 function homes(world: WorldView, origin: Vec3, steps: number): Vec3[] {
   const found = new Map<string, Vec3>();
   if (standingCell(world, origin)) found.set(origin.toString(), origin);
@@ -61,8 +58,6 @@ function homes(world: WorldView, origin: Vec3, steps: number): Vec3[] {
   return [...found.values()];
 }
 
-/** Supported cells within `steps` that already have a ceiling over the head:
- * the only cells an existing roof can protect at no material cost. */
 export function roofedHomes(world: WorldView, origin: Vec3, steps: number): Vec3[] {
   return homes(world, origin, steps).filter((cell) => missingProtection(world, [cell.offset(0, 2, 0)])?.length === 0);
 }
@@ -88,22 +83,18 @@ export interface RoofSearch {
   readonly rejected: { terrain: number; material: number; occupied: number; gaze: number; reach: number };
 }
 
-/** One block of overhang on every side of the central two-block-high fighting cell. */
 export function endermanRoof(cell: Vec3): Vec3[] {
   const roof: Vec3[] = [];
   for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) roof.push(cell.offset(x, 2, z));
   return roof;
 }
 
-/** Solid two-high walls exclude the tall mob just as an eave does. */
 export function requiredEndermanRoof(cell: Vec3, full: (cell: Vec3) => boolean): Vec3[] {
   return endermanRoof(cell).filter((cap) =>
     cap.x === cell.x && cap.z === cell.z || !full(cap.offset(0, -2, 0)) || !full(cap.offset(0, -1, 0)),
   );
 }
 
-/** A short, reversible walk toward the quarry, including ground beyond the eave.
- * Only observed level footing is admitted; no digging, jumps or blind steps. */
 export function roofLurePath(world: WorldView, cell: Vec3, target: Vec3, placements: readonly Vec3[] = []): Vec3[] {
   const visited = new Set([cell.toString()]);
   let frontier: Vec3[][] = [[cell]];
@@ -126,11 +117,6 @@ export function roofLurePath(world: WorldView, cell: Vec3, target: Vec3, placeme
   return best;
 }
 
-/** The shortest level walk from under a roof to ground open to the sky, where
- * a quarry three blocks tall can stand beside the bot. A tall mob pathing to a
- * bot under a low roof stops at the reachable node nearest the bot's cell; a
- * cell behind the roof's own wall can tie with its mouth, and from there no
- * footing is nearer, so the walk toward it finds nothing. */
 export function roofExitPath(world: WorldView, cell: Vec3, steps = 4): Vec3[] {
   if (isPassable(world.blockAt(cell.x, cell.y + 2, cell.z))) return [];
   const visited = new Set([cell.toString()]);
@@ -151,8 +137,6 @@ export function roofExitPath(world: WorldView, cell: Vec3, steps = 4): Vec3[] {
   return [];
 }
 
-/** A fighting shelter needs either a swing or a reversible bait path to a swing.
- * A roof above the quarry or a sealed recovery box protects without providing either. */
 export function roofEngagementAvailable(world: WorldView, cell: Vec3, target: PositionThreat, eyeHeight: number, placements: readonly Vec3[] = []): boolean {
   const canStrikeFrom = (at: Vec3) => {
     const eye = at.offset(0.5, eyeHeight, 0.5);
@@ -163,7 +147,6 @@ export function roofEngagementAvailable(world: WorldView, cell: Vec3, target: Po
   return roofLurePath(world, cell, target.position, placements).some(canStrikeFrom);
 }
 
-/** A two-high backstop catches a jumping hitbox; its floor extension provides a real placement face. */
 export function backstopPosition(world: WorldView, origin: Vec3, attacker: Vec3, blocks: number): RoofPosition | null {
   if (!standingCell(world, origin)) return null;
   const away = origin.offset(0.5, 0, 0.5).minus(attacker);
@@ -175,7 +158,6 @@ export function backstopPosition(world: WorldView, origin: Vec3, attacker: Vec3,
   return placements && placements.length <= blocks ? { cell: origin, placements } : null;
 }
 
-/** Existing roofs cost no material; a new roof has an explicit reachable eave and support column. */
 export function findRoofPosition(
   world: WorldView,
   origin: Vec3,
@@ -191,8 +173,6 @@ export function findRoofPosition(
   for (const cell of candidates) {
     if (!standingCell(world, cell)) continue;
     if (opening.kind === "engage" && opening.unproductive.has(`${cell}:${opening.target.position.floored()}`)) continue;
-    // Equal-cost columns belong behind the opening toward the enderman.
-    // A column in front blocks both the provoking gaze and returning melee.
     const toward = target.minus(cell.offset(0.5, 0, 0.5));
     const sides = [...PROTECTION_SIDES].sort((a, b) => a.dot(toward) - b.dot(toward));
     for (const side of sides) {
@@ -201,8 +181,6 @@ export function findRoofPosition(
       const supportedRoof = roof.some((cap) =>
         [...PROTECTION_SIDES, new Vec3(0, -1, 0), new Vec3(0, 1, 0)].some((side) =>
           missingProtection(world, [cap.plus(side)])?.length === 0));
-      // On a ledge the column needs a foundation attached to the standing
-      // cell's floor. Starting at feet height leaves no supporting face.
       const shell =
         existing?.length === 0 || supportedRoof
           ? roof
@@ -227,8 +205,6 @@ export function findRoofPosition(
         continue;
       }
       if (
-        // Provocation precedes construction. The proposed eave may obstruct
-        // this ray afterward; an already-hostile target no longer needs it.
         opening.kind === "provoke" &&
         !clearPlannedRay(world, [], cell.offset(0.5, opening.eyeHeight, 0.5), opening.targetEye) &&
         !(placements.length === 0 && roofLurePath(world, cell, target).some((at) =>
@@ -253,7 +229,6 @@ export function findRoofPosition(
   return { plan: best, supportedCells: candidates.length, rejected };
 }
 
-/** A short bent corridor keeps a protected return cell and an opening toward the target. */
 export function findCombatPosition(
   world: WorldView,
   origin: Vec3,
@@ -265,7 +240,6 @@ export function findCombatPosition(
 ): CombatPositionPlan | null {
   let best: CombatPositionPlan | null = null;
   let bestCost = Infinity;
-  // Two steps cover a fortress railing without turning construction into navigation search.
   for (const home of candidates)
     for (const side of PROTECTION_SIDES) {
       if (!standingCell(world, home)) continue;
@@ -275,7 +249,6 @@ export function findCombatPosition(
         if (![corner, fighting].every((cell) => standingCell(world, cell))) continue;
         for (const construct of [false, true]) {
           const passage = [home, corner, fighting];
-          // Keep the firing cell open overhead. Flying targets otherwise have no bow trajectory.
           const shell = construct
             ? protectionShell(home, [home, corner]).filter(
                 (cell) => !passage.some((clear) => cell.equals(clear) || cell.equals(clear.offset(0, 1, 0))),

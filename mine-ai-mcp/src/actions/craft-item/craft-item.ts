@@ -6,6 +6,8 @@ import type { Position3 } from "../../utils/index.js";
 import { executeCraftPlan } from "../../world/procedures/crafting.js";
 import { carriedCount, settledNow, settleInventoryMinimum, type SettledInventoryCount } from "../../world/index.js";
 import { defineAction, type ActionContext } from "../action.js";
+import { equipOutcomes, type EquipEvidence, type EquipRequestItem } from "../equip/contract.js";
+import { equip, equipmentSlots, formatEquipEvidence } from "../equip/equip.js";
 import { markdownCodeBlock, unconfirmedCount } from "../markdown.js";
 import { formatWorkstation, useTemporaryWorkstation, workstationOperations } from "../temporary-workstation.js";
 import {
@@ -25,11 +27,6 @@ import type { WorldBlock } from "../../world/block-classification.js";
 type FailedCraftPreparation = Exclude<CraftPreparation, { readonly kind: "ready" }>;
 
 export interface CraftItemOptions {
-  /**
-   * How long each requested gain, and the table made or placed for the batch,
-   * gets to show in the inventory. Production omits it for the shared receipt
-   * window; a test shortens it so a gain that never arrives lapses for real.
-   */
   readonly inventorySettleMs?: number;
 }
 
@@ -41,7 +38,6 @@ interface CraftItemObservation {
   readonly item: string;
   readonly requested: number;
   readonly inventoryBefore: number;
-  /** Omitted only when no preparation or crafting changed inventory. */
   readonly after?: SettledInventoryCount;
   readonly usedForWorkstation?: number;
 }
@@ -108,27 +104,63 @@ function preparationFailureResult(
   };
 }
 
-/** Current carried achievement can decrease; it is never a count of attempted effects. */
-function observeCraftProgress(context: ActionContext, bot: Bot, targets: readonly { itemName: string; count: number }[]): void {
-  const items = targets.map(({ itemName, count }) => ({ item: itemName, requested: count, initial: carriedCount(bot, itemName) }));
+function selectCraftEquipment(bot: Bot, request: EquipRequestItem): EquipRequestItem {
+  const maxDurability = bot.registry.itemsByName[request.itemName]?.maxDurability;
+  if (!maxDurability || request.sourceSlot !== undefined) return request;
+
+  const wearAt = (slot: number) => {
+    const item = bot.inventory.slots[slot];
+    const wear = item?.durabilityUsed;
+    return item?.name === request.itemName && wear != null && wear >= 0 && wear < maxDurability
+      ? wear : Infinity;
+  };
+
+  let sourceSlot = bot.getEquipmentDestSlot(request.destination);
+  let wear = wearAt(sourceSlot);
+  for (let slot = bot.inventory.inventoryStart; slot < bot.inventory.inventoryEnd; slot++) {
+    const candidateWear = wearAt(slot);
+    if (candidateWear >= wear) continue;
+    sourceSlot = slot;
+    wear = candidateWear;
+  }
+  return Number.isFinite(wear) ? { ...request, sourceSlot } : request;
+}
+
+function selectedEquipmentObserved(bot: Bot, entry: EquipEvidence["equipped"][number]): boolean {
+  const item = entry.destination === "hand" ? bot.heldItem : bot.inventory.slots[bot.getEquipmentDestSlot(entry.destination)];
+  return entry.equipped && item?.name === entry.item &&
+    (entry.durabilityUsed == null || item.durabilityUsed === entry.durabilityUsed);
+}
+
+function observeCraftProgress(context: ActionContext, bot: Bot, request: CraftItemRequest) {
+  const items = request.items.map(({ itemName, count }) => ({ item: itemName, requested: count, initial: carriedCount(bot, itemName) }));
+  const observeItems = () => items.map((item) => {
+    const current = carriedCount(bot, item.item);
+    return { ...item, current, gained: current - item.initial };
+  });
+  let crafted: ReturnType<typeof observeItems> | undefined;
+  let equipment: EquipEvidence["equipped"] | undefined;
   context.observeProgress?.(() => {
-    const checkpoint = craftCheckpointSchema.parse({ phase: "crafting", items: items.map((item) => {
-      const current = carriedCount(bot, item.item);
-      return { ...item, current, gained: current - item.initial };
-    }) });
+    const checkpoint = craftCheckpointSchema.parse({ phase: crafted ? "equipping" : "crafting", items: crafted ?? observeItems() });
+    const equipped = !request.equipItems?.length || equipment?.every((entry) => selectedEquipmentObserved(bot, entry)) === true;
     return {
       baseline: items,
       checkpoint,
       completion: {
         kind: "current",
-        observed: checkpoint.items.every((item) => item.gained >= item.requested),
-        owes: "All requested net item gains are still carried after crafting and workstation cleanup.",
+        observed: equipped && (crafted !== undefined || checkpoint.items.every((item) => item.gained >= item.requested)),
+        owes: request.equipItems
+          ? "All recipe gains confirmed and the requested equipment slots observed."
+          : "All requested net item gains are still carried after crafting and workstation cleanup.",
       },
     };
   });
+  return {
+    beginEquipping: () => { crafted = observeItems(); },
+    settleEquipment: (entries: EquipEvidence["equipped"]) => { equipment = entries; },
+  };
 }
 
-/** Plan the complete batch before consuming anything, then settle every requested inventory gain. */
 export async function craftItem(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -136,8 +168,38 @@ export async function craftItem(
   context: ActionContext,
   options: CraftItemOptions = {},
 ): Promise<CraftItemResult> {
-  observeCraftProgress(context, bot, request.items);
-  if (!request.temporaryWorkstation) return craftBatch(bot, request, context, options);
+  const progress = observeCraftProgress(context, bot, request);
+  const result = request.temporaryWorkstation
+    ? await craftAtTemporaryStation(bot, navigation, request, context, options)
+    : await craftBatch(bot, request, context, options);
+  if (result.status !== "succeeded" || !request.equipItems?.length) return result;
+
+  progress.beginEquipping();
+  const swapped: EquipEvidence["equipped"] = [];
+  for (const item of request.equipItems) {
+    const { equip: evidence } = await equip(bot, { items: [selectCraftEquipment(bot, item)] }, { signal: context.signal });
+    swapped.push(...evidence.equipped);
+  }
+  context.signal?.throwIfAborted();
+  const equipped = swapped.map((entry) =>
+    !entry.equipped || selectedEquipmentObserved(bot, entry)
+      ? entry
+      : { ...entry, equipped: false, error: equipOutcomes.notObserved(entry.item, entry.destination) });
+  const failed = equipped.filter((entry) => !entry.equipped).length;
+  progress.settleEquipment(equipped);
+  const evidence = { equipped, equipment: equipmentSlots(bot) };
+  return failed === 0
+    ? { ...result, equip: evidence }
+    : { ...result, status: "partial", error: equipOutcomes.incomplete(failed, equipped.length), equip: evidence };
+}
+
+async function craftAtTemporaryStation(
+  bot: Bot,
+  navigation: NavigationRuntime,
+  request: CraftItemRequest,
+  context: ActionContext,
+  options: CraftItemOptions,
+): Promise<CraftItemResult> {
   const tablesBefore = carriedCount(bot, "crafting_table");
   const result = await useTemporaryWorkstation(
     bot,
@@ -157,8 +219,6 @@ export async function craftItem(
       }),
     }),
   );
-  // The batch's baseline was taken after placement. Restore the caller's baseline
-  // and final count without counting the recovered table as newly crafted output.
   if (result.workstation) {
     for (const item of result.craft.items) {
       if (item.item !== "crafting_table") continue;
@@ -220,7 +280,7 @@ async function craftBatch(
     const failure = preparationFailureResult(station.preparation, { items: requestedItems });
     return {
       ...failure,
-      error: `No crafting table is in reach or carried. Preparing one for this batch: ${failure.error}`,
+      error: `No crafting table is in reach or carried. The material estimate includes a separate table to place. ${failure.error}`,
     };
   }
   if (station.kind === "failed") {
@@ -238,7 +298,6 @@ async function craftBatch(
       }),
     };
   }
-  // Workstation preparation can consume materials; plan the batch against what remains.
   const preparation = planCraftingFromInventory(bot, items);
   const { craftingTable, craftingTablePlaced, usedCarriedTable } = station;
   if (preparation.kind !== "ready") {
@@ -254,7 +313,6 @@ async function craftBatch(
     });
   }
   const execution = await executeCraftPlan(bot, preparation.applications, craftingTable, context.signal);
-  // Wait for each requested gain after the server corrects optimistic clicks.
   const settled = await Promise.all(
     items.map(async ({ name, count, inventoryBefore }) => ({
       item: name,
@@ -328,6 +386,7 @@ export function formatCraftItemResult(result: CraftItemResult): string {
     }
     lines.push("", "Selected recipe paths:", "", markdownCodeBlock(craft.plan.tree));
   }
+  if (result.equip) lines.push("", ...formatEquipEvidence(result.equip));
   return lines.join("\n");
 }
 

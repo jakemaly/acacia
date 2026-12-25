@@ -1,9 +1,12 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import {
+  advanceGoal,
   createMovements,
   enterPortal,
   portalApproachGoal,
+  type Goal,
+  type NavigationResult,
   type NavigationRuntime,
   type PortalBlock,
 } from "../../navigation/index.js";
@@ -32,6 +35,9 @@ import {
 } from "./contract.js";
 import { personalRespawnObservation } from "./respawn-knowledge.js";
 import { portalSupplyWarning, type PortalDestination } from "./portal-policy.js";
+
+const PORTAL_APPROACH_LEG = 16;
+const ARRIVAL_CHUNK_WAIT_MS = 1_500;
 
 function destinationFor(kind: PortalEntryRequest["kind"], from: string): PortalDestination | null {
   if (kind === "nether") return from === "overworld" ? "the_nether" : from === "the_nether" ? "overworld" : null;
@@ -68,7 +74,7 @@ function evidence(bot: Bot, request: PortalEntryRequest, start: Position3, start
 }
 
 export function endRespawnProblem(bot: Bot, request: PortalEntryRequest, destination: PortalDestination): string | null {
-  if (request.kind !== "end" || destination !== "the_end" || request.allowDistantRespawn) return null;
+  if (request.kind !== "end" || destination !== "the_end" || bot.game.hardcore || request.allowDistantRespawn) return null;
   const observed = personalRespawnObservation(bot);
   if (!observed) {
     return "[END_PORTAL_RESPAWN_UNKNOWN] No personal respawn bed has been confirmed through this session's sleep action. Mineflayer's spawnPoint is world spawn, not personal bed evidence. Use sleep near a bed, or set allow_distant_respawn: true to override this guard.";
@@ -107,6 +113,7 @@ export function beginPortalEntry(
   const cell = new Vec3(request.x, request.y, request.z);
   const block = portalBlock(request.kind);
   let positionedDimension = startDimension;
+  let approachedFromOutside = false;
   let died = false;
   let elapsedMs = 0;
   const toolLoss = observeToolTierLoss(bot);
@@ -129,6 +136,15 @@ export function beginPortalEntry(
     context.signal?.throwIfAborted();
     return outcome.kind === "signalled" && positionedDimension === bot.game.dimension;
   };
+  const waitForArrivalChunk = async (context: ActionContext) => {
+    if (request.kind !== "nether" || bot.game.dimension !== destination || positionedDimension !== destination) return;
+    const signal = context.signal ? AbortSignal.any([context.signal, lifetime]) : lifetime;
+    const arrival = armSignal(bot, ["chunkColumnLoad", "physicsTick", "death"],
+      () => died || bot.game.dimension !== destination || bot.blockAt(bot.entity.position.floored()) !== null,
+      { context: { signal }, timeoutMs: ARRIVAL_CHUNK_WAIT_MS });
+    await arrival.promise;
+    signal.throwIfAborted();
+  };
   return async (context: ActionContext): Promise<PortalEntryResult> => {
     context.signal?.throwIfAborted();
     if (died) return { status: "failed", error: "[PORTAL_DIED] The bot died during portal entry.", navigation: receipt() };
@@ -139,24 +155,54 @@ export function beginPortalEntry(
         if (died) return { status: "failed", error: "[PORTAL_DIED] The bot died during portal entry.", navigation: receipt() };
         if (!arrived) return { status: "failed", error: "[PORTAL_ENTRY_TIMEOUT] The dimension changed, but no server-positioned arrival was observed within 30 seconds.", navigation: receipt() };
       }
+      await waitForArrivalChunk(context);
       return !died && bot.game.dimension === destination && positionedDimension === destination
         ? { status: "succeeded", navigation: receipt() }
         : { status: "failed", error: died ? "[PORTAL_DIED] The bot died during portal entry." : `[PORTAL_DIMENSION_CHANGED] Expected ${destination}; observed ${bot.game.dimension}.`, navigation: receipt() };
     }
     const observedBlock = bot.blockAt(cell);
     if (observedBlock && observedBlock.name !== block) return { status: "failed", error: `[PORTAL_TARGET] Expected active ${block} at ${cell}; observed ${observedBlock.name}.`, navigation: receipt() };
-    const problem = endRespawnProblem(bot, request, destination) ?? (!request.allowLowSupplies ? portalSupplyWarning(bot, destination) : null);
+    const problem = endRespawnProblem(bot, request, destination) ?? portalSupplyWarning(bot, destination, request.allowLowSupplies);
     if (problem) return { status: "failed", error: problem, navigation: receipt() };
-    if (bot.blockAt(bot.entity.position.floored())?.name === block) return { status: "failed", error: `[PORTAL_ALREADY_INSIDE] The bot already occupies this ${block} after a recent arrival. Leave the portal opening and retry after the native portal cooldown; waiting inside can keep refreshing the cooldown.`, navigation: receipt() };
+    const inside = bot.blockAt(bot.entity.position.floored())?.name === block;
+    if (inside && (request.kind !== "nether" || !approachedFromOutside)) return { status: "failed", error: `[PORTAL_ALREADY_INSIDE] The bot already occupies this ${block} after a recent arrival. Leave the portal opening and retry after the native portal cooldown; waiting inside can keep refreshing the cooldown.`, navigation: receipt() };
 
     const startedAt = Date.now();
     const elapsedBefore = elapsedMs;
     try {
-      let route = await navigation.navigate({ movements: createMovements(bot), goal: portalApproachGoal(bot, cell, block), signal: context.signal, stopSignal: toolLoss.signal, onToolSelected: toolLoss.select });
-      elapsedMs += route.elapsedMs;
+      approachedFromOutside = true;
+      let route: NavigationResult = { status: "completed", elapsedMs: 0 };
+      if (!inside) {
+        const movements = createMovements(bot);
+        const walk = (goal: Goal) => navigation.navigate({ movements, goal,
+          signal: context.signal, stopSignal: toolLoss.signal, onToolSelected: toolLoss.select });
+        while (!died && bot.game.dimension === startDimension && bot.blockAt(cell) === null) {
+          const from = bot.entity.position.clone();
+          const dx = cell.x - from.x;
+          const dz = cell.z - from.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < 1) break;
+          route = await walk(advanceGoal(from, { x: dx / distance, z: dz / distance }, Math.min(PORTAL_APPROACH_LEG, distance)));
+          elapsedMs += route.elapsedMs;
+          if (route.status === "stopped") break;
+          const remaining = Math.hypot(cell.x - bot.entity.position.x, cell.z - bot.entity.position.z);
+          if (bot.blockAt(cell) === null && distance - remaining < 0.5) {
+            route = { status: "stopped", reason: "[NAVIGATION_PORTAL_NO_PROGRESS] The approach did not get closer to the unloaded portal.", elapsedMs: 0 };
+            break;
+          }
+        }
+        if (route.status === "completed" && !died && bot.game.dimension === startDimension) {
+          route = await walk(portalApproachGoal(bot, cell, block));
+          elapsedMs += route.elapsedMs;
+        }
+      }
       const lost = toolLoss.loss();
       if (lost) return { status: "partial", error: lost.reason, navigation: receipt() };
-      if (bot.game.dimension === startDimension && route.status === "completed") {
+      if (!died && bot.game.dimension === startDimension && route.status === "completed") {
+        if (destination === "the_end" && bot.game.hardcore) {
+          const shortage = portalSupplyWarning(bot, destination);
+          if (shortage) return { status: "failed", error: shortage, navigation: receipt() };
+        }
         const callerSignal = context.signal ?? new AbortController().signal;
         const entrySignal = AbortSignal.any([callerSignal, AbortSignal.timeout(30_000)]);
         const entry = await enterPortal(bot, cell, block, entrySignal);
@@ -169,6 +215,7 @@ export function beginPortalEntry(
         if (!arrived) return { status: "failed", error: "[PORTAL_ENTRY_TIMEOUT] The dimension changed, but no server-positioned arrival was observed within 30 seconds.", navigation: receipt() };
       }
       context.signal?.throwIfAborted();
+      await waitForArrivalChunk(context);
       const finalReceipt = receipt();
       if (!died && bot.game.dimension === destination && positionedDimension === destination) return { status: "succeeded", navigation: finalReceipt };
       return { status: "failed", error: died ? "[PORTAL_DIED] The bot died during portal entry." : route.status === "stopped" ? `[PORTAL_STOPPED] Portal entry stopped: ${route.reason}.` : `[PORTAL_NOT_ENTERED] No positioned arrival in ${destination} was observed.`, navigation: finalReceipt };
@@ -181,11 +228,6 @@ export function beginPortalEntry(
   };
 }
 
-/**
- * Both portal tools are this one action: the same approach, entry and
- * server-positioned arrival, differing only in the portal block and the
- * End-only respawn guard their parsers carry.
- */
 function createPortalAction(bot: Bot, navigation: NavigationRuntime, kind: "nether" | "end") {
   const end = kind === "end";
   return defineAction({

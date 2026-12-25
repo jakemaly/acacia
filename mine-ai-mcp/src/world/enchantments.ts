@@ -7,16 +7,6 @@ export interface Enchantment {
 
 type InventoryItem = ReturnType<Bot["inventory"]["items"]>[number];
 
-/**
- * The enchantments on a carried item, always as a list.
- *
- * Prismarine-item's `enchants` returns the raw `enchantments` component data
- * for a 1.21 item that carries one: an object holding an `enchantments`
- * array of `{ id, level }`, not the `{ name, lvl }` list its NBT branch
- * returns. Handed to prismarine-block's dig time, that object is iterated and
- * throws "{} is not iterable". The ninth playthrough could not collect a
- * single block from the moment it picked up an enchanted drop.
- */
 export function enchantmentsOf(bot: Pick<Bot, "registry">, item: InventoryItem | null | undefined): Enchantment[] {
   if (!item) return [];
   const raw: unknown = item.enchants;

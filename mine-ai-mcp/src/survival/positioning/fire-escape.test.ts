@@ -81,12 +81,28 @@ test("a lava escape retains its departure while the body is airborne above the p
   }
 });
 
+test("hanging vines above lava cannot substitute for a standable escape bank", () => {
+  const bot = botFixture({ blocks: {
+    "0,63,0": "lava", "0,64,0": "weeping_vines", "0,65,0": "weeping_vines_plant",
+  } });
+  Reflect.set(bot.entity, "isInLava", true);
+  const world = new MemoryWorld();
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++)
+      for (let y = 62; y <= 68; y++) {
+        const at = new Vec3(x, y, z);
+        world.load(at, observeMineflayerBlock(bot.blockAt(at)!));
+      }
+  assert.equal(clearFireEscape(bot, world, new Vec3(0.5, 65, 0.5)), false, "the retained target must still be standable");
+  assert.equal(nearbyFireEscape(bot, world), null, "the vines do not provide dry footing");
+
+  const bankSupport = new Vec3(1, 63, 0);
+  const bank = botFixture({ blocks: { "1,63,0": "stone" } });
+  world.load(bankSupport, observeMineflayerBlock(bank.blockAt(bankSupport)!));
+  assert.deepEqual(nearbyFireEscape(bot, world), new Vec3(1.5, 64, 0.5));
+});
+
 test("a lava pocket is left by the bank beside water, not an equally near dry one", () => {
-  // The lava-escapes PocketBot: teleported to the centre of a one-cell lava
-  // pocket in a stone shelf, water two cells east with stone between. Every
-  // orthogonal bank is 1.41 blocks away. Leaving lava leaves a fifteen-second
-  // burn, fifteen health; only the east bank has water within a step, and
-  // from the west bank the pocket itself lies across the way to the water.
   const bot = botFixture({ blocks: { "0,64,0": "lava", "2,64,0": "water" }, groundY: 64 });
   Reflect.set(bot.entity, "isInLava", true);
   const world = new MemoryWorld();

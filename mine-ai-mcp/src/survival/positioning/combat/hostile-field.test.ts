@@ -14,7 +14,6 @@ import {
 } from "./hostile-field.js";
 import { DEFAULT_NAVIGATION_POLICY } from "../../../navigation/policy.js";
 
-/** What a cell packed with severe hostiles is worth once the cap has stopped rising. */
 const SEVERE_CAP = HOSTILE_AVOIDANCE_CAP * SEVERE_AVOIDANCE_STACK;
 
 interface Mob {
@@ -23,15 +22,12 @@ interface Mob {
   readonly x: number;
   readonly y?: number;
   readonly z?: number;
-  /** minecraft-data category; defaults to a hostile. */
   readonly kind?: string;
   readonly metadata?: readonly unknown[];
 }
 
 interface BotOptions {
-  /** Full unless a test is about the hide bar. */
   readonly health?: number;
-  /** What a sight line meets; open air unless a test builds a wall. */
   readonly raycast?: (from: Vec3, direction: Vec3, range: number) => unknown;
 }
 
@@ -40,7 +36,6 @@ function botWith(mobs: readonly Mob[], options: BotOptions = {}): Bot {
     {
       position: new Vec3(0, 0, 0),
       blocks: () => null,
-      // Night, because a spider is only priced as a threat while it is one.
       time: { timeOfDay: 18_000 },
       entities: Object.fromEntries(
         mobs.map((mob) => [
@@ -64,7 +59,6 @@ function botWith(mobs: readonly Mob[], options: BotOptions = {}): Bot {
   );
 }
 
-/** Piglin metadata with `mob_flags` at its 1.21.4 index. */
 function piglinFlags(flags: number): unknown[] {
   const metadata: unknown[] = [];
   metadata[registry.entitiesByName.piglin!.metadataKeys!.indexOf("mob_flags")] = flags;
@@ -88,7 +82,6 @@ function fieldFor(mobs: readonly Mob[], threats = context(), options: BotOptions
 
 test("nothing to avoid is no field at all", () => {
   assert.equal(fieldFor([]), null);
-  // A cow is not a threat, and neither is a hostile the reflex already killed.
   assert.equal(fieldFor([{ id: 7, name: "cow", x: 2, kind: "Passive mobs" }]), null);
   assert.equal(fieldFor([{ id: 7, name: "zombie", x: 2 }], context({ resolved: [7] })), null);
 });
@@ -111,21 +104,14 @@ test("a hostile's cost falls off linearly to nothing at its radius, measured in 
   if (!field) return;
 
   for (const [cell, cost] of [
-    // A zombie: eight blocks of reach, twenty ticks at its own cell. Twenty ticks
-    // is five sprinting blocks, so standing on it is worth a five-block detour.
     [[0, 0, 0], 20],
     [[2, 0, 0], 15],
     [[4, 0, 0], 10],
     [[6, 0, 0], 5],
-    // Zero exactly at the radius, and nothing beyond it.
     [[8, 0, 0], 0],
     [[20, 0, 0], 0],
-    // A hostile below does not price the cell overhead any less than one beside
-    // it prices the cell alongside; a cave ceiling is not a defence the field
-    // knows about, but eight blocks of rock still puts the cell out of reach.
     [[0, 4, 0], 10],
     [[0, 8, 0], 0],
-    // Diagonally: five blocks away in the xz plane costs the same as five along one axis.
     [[3, 0, 4], 20 * (1 - 5 / 8)],
   ] as const)
     assert.equal(field.costAt(cell[0], cell[1], cell[2]), cost, `cell ${cell}`);
@@ -173,20 +159,12 @@ test("the species table prices what each hostile actually does", () => {
     return field ? field.costAt(at[0], at[1], at[2]) : 0;
   };
 
-  // A creeper's mistake is unrecoverable, so it is the dearest and reaches
-  // further than a melee mob.
   assert.equal(cells({ id: 1, name: "creeper", x: 0 }, [0, 0, 0]), 50);
   assert.equal(cells({ id: 1, name: "creeper", x: 0 }, [11, 0, 0]), 50 * (1 - 11 / 24));
-  // A skeleton is ranged: distance is the whole defence, so it reaches past
-  // the range from which the first arrow comes.
   assert.equal(cells({ id: 2, name: "skeleton", x: 0 }, [12, 0, 0]), 30 * (1 - 12 / 24));
-  // A spider is fast but weak, and is cheaper at the same reach than a zombie.
   assert.equal(cells({ id: 3, name: "spider", x: 0 }, [0, 0, 0]), 15);
-  // A wither skeleton hits hard and its drain outlasts the escape, so it is
-  // priced like a brute rather than like the zombie an unlisted melee mob gets.
   assert.equal(cells({ id: 5, name: "wither_skeleton", x: 0 }, [0, 0, 0]), 50);
   assert.equal(cells({ id: 5, name: "wither_skeleton", x: 0 }, [6, 0, 0]), 50 * (1 - 6 / 24));
-  // Anything unlisted is priced like a zombie rather than ignored.
   assert.equal(cells({ id: 4, name: "drowned", x: 0 }, [0, 0, 0]), 20);
 });
 
@@ -196,19 +174,12 @@ test("a mob that wins the fight on arrival is priced before it can start one", (
     return field ? field.costAt(at[0], at[1], at[2]) : 0;
   };
 
-  // Sixteen blocks is where vanilla hands the mob the decision. The field must
-  // still have slope there, or the cheapest route the search believes is safe
-  // is one that walks into acquisition range for nothing - which is how the
-  // 2026-09-13 live run arrived at a bastion it could not survive.
   for (const name of ["piglin_brute", "creeper", "wither_skeleton", "skeleton", "blaze", "ghast"]) {
     assert.ok(cells({ id: 1, name, x: 0 }, [16, 0, 0]) > 0, `${name} is priced at acquisition range`);
     assert.equal(cells({ id: 1, name, x: 0 }, [24, 0, 0]), 0, `${name} stops at its radius`);
   }
   assert.equal(cells({ id: 1, name: "piglin_brute", x: 0 }, [16, 0, 0]), 50 * (1 - 16 / 24));
 
-  // A mob worth walking away from keeps the contact boundary: a zombie's own
-  // follow range is more than twice a brute's, and pricing that would put a
-  // cost on most of the map to avoid a fight that is survivable anyway.
   assert.equal(cells({ id: 2, name: "zombie", x: 0 }, [12, 0, 0]), 0);
   assert.equal(cells({ id: 2, name: "husk", x: 0 }, [12, 0, 0]), 0);
   assert.equal(cells({ id: 3, name: "spider", x: 0 }, [12, 0, 0]), 0);
@@ -221,14 +192,9 @@ test("overlapping hostiles sum, and the sum is capped at two terrain breaks", ()
   ]);
   assert.notEqual(pair, null);
   if (!pair) return;
-  // Halfway between the two: two blocks from each, so fifteen ticks apiece.
-  // Walking between a pair costs more than passing either one alone, which is
-  // the whole reason contributions sum rather than taking the largest.
   assert.equal(pair.costAt(2, 0, 0), 30);
   assert.equal(pair.costAt(0, 0, 0), 20 + 10);
 
-  // A pack must not stack to an absurd number: no cell is ever worth more than
-  // the dug blocks the cap allows.
   const pack = fieldFor(Array.from({ length: 8 }, (_unused, index) => ({ id: index + 1, name: "creeper", x: 0 })));
   assert.notEqual(pack, null);
   if (!pack) return;
@@ -241,19 +207,11 @@ test("the cap rises with the severe hostiles reaching a cell, so a group prices 
   const brutes = (count: number) =>
     fieldFor(Array.from({ length: count }, (_unused, index) => ({ id: index + 1, name: "piglin_brute", x: 0 })));
 
-  // A single brute contributes exactly the base cap at its own cell, so under
-  // a flat bound a bastion priced identically to a lone straggler and the
-  // route could not tell the two apart. Each further one reaching the cell is
-  // another fight, and buys another two dug blocks of detour.
   assert.equal(brutes(1)?.costAt(0, 0, 0), HOSTILE_AVOIDANCE_CAP);
   assert.equal(brutes(2)?.costAt(0, 0, 0), HOSTILE_AVOIDANCE_CAP * 2);
   assert.equal(brutes(3)?.costAt(0, 0, 0), SEVERE_CAP);
-  // It stays a cap: past a few the answer stopped being a route, and ground
-  // the search must still cross to leave must not become impassable.
   assert.equal(brutes(12)?.costAt(0, 0, 0), SEVERE_CAP);
 
-  // Only the ones that reach the cell count. A brute across the valley is
-  // outside its own radius here, so it raises nothing.
   const split = fieldFor([
     { id: 1, name: "piglin_brute", x: 0 },
     { id: 2, name: "piglin_brute", x: 0 },
@@ -261,9 +219,6 @@ test("the cap rises with the severe hostiles reaching a cell, so a group prices 
   ]);
   assert.equal(split?.costAt(0, 0, 0), HOSTILE_AVOIDANCE_CAP * 2);
 
-  // Ranged mobs are not severe. The cap exists partly because proximity cannot
-  // test line of sight, and a wall of skeletons behind rock must not price a
-  // route none of them can shoot.
   const skeletons = fieldFor(
     Array.from({ length: 8 }, (_unused, index) => ({ id: index + 1, name: "skeleton", x: 0 })),
   );
@@ -271,8 +226,6 @@ test("the cap rises with the severe hostiles reaching a cell, so a group prices 
 });
 
 test("a neutral costs nothing until it has been provoked", () => {
-  // The reflex leaves an unprovoked piglin alone; a route that detoured around
-  // one would be paying for a fight nobody is having.
   assert.equal(fieldFor([{ id: 7, name: "piglin", x: 0 }]), null);
   assert.equal(fieldFor([{ id: 7, name: "zombified_piglin", x: 0 }]), null);
 
@@ -290,8 +243,6 @@ test("the fingerprint follows the threats and the blocks they stand in", () => {
     { id: 8, name: "zombie", x: 9.0, y: 0.0, z: 0.0 },
   ]);
 
-  // A step inside one block answers identically, so it must not invent a new
-  // search; a step across the boundary changes the answer and must.
   assert.equal(shuffled?.fingerprint, still?.fingerprint);
   assert.notEqual(moved?.fingerprint, still?.fingerprint);
   assert.notEqual(joined?.fingerprint, still?.fingerprint);
@@ -317,14 +268,7 @@ test("observed aggressive piglin is priced for avoidance without attacker attrib
   assert.equal(fieldFor([piglin], context({ resolved: [7] })), null);
 });
 
-/**
- * The 2026-09-09 livelock: a bot at two health, a zombie eleven blocks off on
- * a ledge, and a route that walked back into its sight line every time. Under
- * the hide bar a cell the hostile can see is priced as the hide it provokes.
- */
 test("under the hide bar, a cell the hostile can see costs twenty terrain breaks more than one it cannot", () => {
-  // A wall halfway through cell 4, between the zombie at x = 10 and everything
-  // west of it: a sight line meets the wall when it crosses that plane.
   const wall = (from: Vec3, direction: Vec3, range: number) => {
     const to = from.plus(direction.scaled(range));
     return from.x < 4.5 !== to.x < 4.5 ? { position: { x: 4, y: 0, z: 0 } } : null;
@@ -336,24 +280,15 @@ test("under the hide bar, a cell the hostile can see costs twenty terrain breaks
   assert.notEqual(healthy, null);
   if (!hurt || !healthy) return;
 
-  // Four blocks from the zombie and in plain sight: the proximity price plus
-  // the exposure price. Healthy, the same cell costs proximity alone.
   assert.equal(hurt.costAt(6, 0, 0), 10 + HIDE_EXPOSURE_PENALTY);
   assert.equal(healthy.costAt(6, 0, 0), 10);
-  // Behind the wall only proximity is priced, however hurt the bot is.
   assert.equal(hurt.costAt(3, 0, 0), 2.5);
   assert.equal(healthy.costAt(3, 0, 0), 2.5);
-  // The wall stands in cell 4 itself. A body there would have dug it, and its
-  // own cells never hide it: the sight line starts beyond them, in the open.
   assert.equal(hurt.costAt(4, 0, 0), 5 + HIDE_EXPOSURE_PENALTY);
-  // In sight but beyond observation range is not contact, so it is not priced.
   assert.equal(hurt.costAt(30, 0, 0), 0);
   assert.equal(HIDE_EXPOSURE_PENALTY, 500);
-  // Pricing sight changes every answer, so the two snapshots are different searches.
   assert.notEqual(hurt.fingerprint, healthy.fingerprint);
 
-  // Exposure sits outside the proximity cap, which exists only because
-  // proximity cannot test sight.
   const pack = fieldFor(
     Array.from({ length: 8 }, (_unused, index) => ({ id: index + 1, name: "creeper", x: 10 })),
     context(),

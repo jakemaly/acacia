@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { botFixture } from "../../test-support/bot.js";
 import { flatWorld, observation, planningStart, WELL_FED } from "../../test-support/navigation.js";
+import { blockClass } from "../../world/block-class.js";
 import { liquidAccessGoal, canAccessLiquid } from "./liquid-access.js";
 import { anyGoal } from "./index.js";
+import { observeMineflayerBlock } from "../mineflayer/world.js";
 import { createMovementPolicy } from "../movements/policy.js";
 import { MemoryWorld } from "../world/memory-world.js";
 import { IncrementalSearch } from "../search/search.js";
@@ -63,8 +66,6 @@ test("terminal access work refuses disabled digging, its own floor, and a source
   if (underGoal.kind !== "active") throw new Error("Expected active goal.");
   assert.equal(underGoal.finish?.(state, context(), dry), null);
 
-  // The stance is judged where the body actually stands, not from the centre
-  // of the cell it occupies.
   const distant = { x: 4, y: 62, z: 0 };
   world.load(distant, WATER_SOURCE);
   world.load(lid, { stateId: 0 });
@@ -102,7 +103,6 @@ test("the bucket ray names the liquid it wants, stops at an intervening source, 
   world.load({ x: 2, y: 63, z: 0 }, WATER_SOURCE);
   assert.equal(canAccessLiquid(world, eyes, source, "lava"), false);
 
-  // Poured water sits at the bot's own feet level, with the eyes above it.
   const poured = { x: 3, y: 63, z: 0 };
   world.load(poured, WATER_SOURCE);
   assert.equal(canAccessLiquid(world, eyes, poured, "water"), true);
@@ -113,8 +113,6 @@ test("search completes a liquid approach against the excavation overlay", () => 
   const world = new MemoryWorld();
   for (let x = 0; x <= 3; x++) for (let y = 62; y <= 65; y++) world.load({ x, y, z: 0 }, { stateId: y === 62 ? 1 : 0 });
   world.load(source, WATER_SOURCE);
-  // Force travel to clear the lid; this exercises search's satisfaction
-  // predicate independently of the terminal-excavation shortcut.
   const { finish: _finish, ...visibilityGoal } = goal;
   for (let x = 1; x <= 2; x++) {
     world.load({ x, y: 63, z: 0 }, { stateId: 1 });
@@ -132,4 +130,47 @@ test("search completes a liquid approach against the excavation overlay", () => 
   for (const step of result.plan.steps) for (const effect of step.effects) overlay = overlay.apply(effect);
   assert.equal(goal.isSatisfied(result.plan.endNode, overlay.view(world)), true);
   assert.equal(goal.isSatisfied(result.plan.endNode, world), false);
+});
+
+test("tall grass occupying the recorded bucket stance blocks liquid use but not movement", () => {
+  const bot = botFixture();
+  const world = new MemoryWorld();
+  const grassState = observeMineflayerBlock(blockClass(bot).fromStateId(bot.registry.blocksByName.tall_grass!.minStateId, 0));
+  for (let x = -200; x <= -195; x++) for (let z = 313; z <= 319; z++) for (let y = 61; y <= 68; y++) {
+    world.load({ x, y, z }, x === -198 && z === 317 && (y === 65 || y === 66) ? grassState : { stateId: 0 });
+  }
+  const target = { x: -197, y: 62, z: 315 };
+  world.load({ x: -198, y: 64, z: 317 }, { stateId: 1 });
+  world.load({ x: -197, y: 64, z: 317 }, { stateId: 1 });
+  world.load(target, WATER_SOURCE);
+  const stance = { x: -197.49660477315135, y: 65, z: 317.4258773261232 };
+  const body = world.blockAt(-198, 65, 317);
+  assert.equal(body.kind === "loaded" && body.geometry.passable, true, "grass remains traversable");
+  assert.equal(canAccessLiquid(world, stance, target, "water"), false);
+  const goal = liquidAccessGoal([target], "water").resolve({ ...observation(), position: stance });
+  assert.equal(goal.kind === "active" && goal.isSatisfied(planningStart({ x: -198, y: 65, z: 317 }).node, world), false);
+  assert.equal(goal.kind === "active" && goal.isSatisfied(planningStart({ x: -197, y: 65, z: 317 }).node, world), true,
+    "a neighboring dry stance is a valid goal without removing the grass");
+  for (const y of [65, 66]) world.load({ x: -198, y, z: 317 }, { stateId: 0 });
+  assert.equal(canAccessLiquid(world, stance, target, "water"), true, "clear-air control");
+});
+
+test("short grass below the eyes obstructs the recorded second bucket ray", async () => {
+  const { botFixture } = await import("../../test-support/bot.js");
+  const { observeMineflayerBlock } = await import("../mineflayer/world.js");
+  const { blockClass } = await import("../../world/block-class.js");
+  const bot = botFixture();
+  const grass = observeMineflayerBlock(blockClass(bot).fromStateId(bot.registry.blocksByName.short_grass!.minStateId, 0));
+  const world = new MemoryWorld();
+  for (let x = -201; x <= -196; x++) for (let z = 312; z <= 318; z++) for (let y = 61; y <= 68; y++)
+    world.load({ x, y, z }, { stateId: 0 });
+  const stance = { x: -198.5, y: 65, z: 314.37 };
+  const source = { x: -198, y: 62, z: 316 };
+  world.load({ x: -199, y: 64, z: 314 }, { stateId: 1 });
+  world.load(source, WATER_SOURCE);
+  world.load({ x: -199, y: 65, z: 314 }, grass);
+  assert.equal(grass.geometry.passable, true);
+  assert.equal(canAccessLiquid(world, stance, source, "water"), false);
+  world.load({ x: -199, y: 65, z: 314 }, { stateId: 0 });
+  assert.equal(canAccessLiquid(world, stance, source, "water"), true);
 });

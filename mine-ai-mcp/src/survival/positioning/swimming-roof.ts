@@ -1,7 +1,6 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 
-/** Collision shapes touched by the whole body, excluding faces merely touching. */
 function obstruction(bot: Bot, position: Vec3): ReturnType<Bot["blockAt"]> {
   const radius = (bot.entity.width ?? 0.6) / 2;
   const height = bot.entity.height ?? 1.8;
@@ -28,7 +27,6 @@ function obstruction(bot: Bot, position: Vec3): ReturnType<Bot["blockAt"]> {
   return null;
 }
 
-/** The next swim stroke can hit an adjacent rock even when the center is water. */
 export function swimmingRoof(bot: Bot): ReturnType<Bot["blockAt"]> {
   return obstruction(bot, bot.entity.position.offset(0, 0.5, 0));
 }

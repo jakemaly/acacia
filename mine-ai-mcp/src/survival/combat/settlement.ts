@@ -62,7 +62,6 @@ function responseSummary(physical: HostileResponseResult): { outcome: string; er
   }
 }
 
-/** Only the receipt boundary flattens response-specific results into operator vocabulary. */
 export function encounterReceipt(settlement: HostileSettlement) {
   const summary =
     settlement.kind === "completed"
@@ -78,8 +77,6 @@ export function encounterReceipt(settlement: HostileSettlement) {
 }
 
 export function responseContinuation(settlement: HostileSettlement): Continuation {
-  // A completed physical response returns the request to current-condition
-  // validation. Historical blasts do not invalidate every future route.
   if (settlement.kind === "completed" && settlement.evidence.healthAfter > 0) {
     const physical = settlement.physical;
     const resume =
@@ -89,9 +86,7 @@ export function responseContinuation(settlement: HostileSettlement): Continuatio
           ? physical.result.kind === "recovered"
           : physical.response === "evade"
             ? physical.result.kind === "separated"
-            : // A fireball that burst or passed without a reversal is gone
-              // too. Returning the request for it ended a basalt traverse
-              // unhurt, three seconds in (r3-a 2026-10-21T04-37-31-335Z).
+            :
               physical.result.kind === "reflected" || physical.result.kind === "unobserved";
     if (resume) return { kind: "resume" };
   }

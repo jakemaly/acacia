@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Vec3 } from "vec3";
 import { collectBlockInputSchema, formatCollectBlockResult, parseCollectBlockRequest } from "./index.js";
+import { breakBudget } from "./contract.js";
 import type { Navigate, NavigationRuntime } from "../../navigation/index.js";
 import { blockReader } from "../../navigation/mineflayer/world.js";
 import { botFixture, type FakeStack } from "../../test-support/bot.js";
 import { blockNamed } from "../../test-support/world.js";
-import { collectBlock, inventoryStop, pursuedInventoryStop, settle } from "./collect-block.js";
+import { collectBlock, inventoryStop, isBridgeDeck, pursuedInventoryStop, settle } from "./collect-block.js";
+import { blockClass } from "../../world/block-class.js";
 
 test("capacity admission allows a clearing break with free space or a compatible partial stack", () => {
   let empty = 4;
@@ -23,11 +25,6 @@ test("capacity admission allows a clearing break with free space or a compatible
   assert.equal(inventoryStop(bot, { ...request, allowFullInventory: true }, collectable), null);
 });
 
-/**
- * The stall behind "mine one log, stand on it for five minutes, mine another":
- * a spare birch slot satisfied the set-wide check while the oak log on the
- * ground had nowhere to go, so the run waited for the server to despawn it.
- */
 test("a running collection asks whether the drop being walked to can enter, not whether any matching stack can", () => {
   const stacks = [{ name: "birch_log", count: 3, stackSize: 64 }];
   const bot = botFixture({
@@ -41,7 +38,6 @@ test("a running collection asks whether the drop being walked to can enter, not 
   const request = parseCollectBlockRequest({ block_name: "logs", count: 4 });
   const collectable = new Set(["oak_log", "birch_log"]);
   const drop = (entityId: number) => ({ kind: "drop" as const, entityId, position: { x: 0, y: 64, z: 0 } });
-  // With nothing on the ground yet, only the set can be asked, and birch answers for it.
   assert.equal(pursuedInventoryStop(bot, request, collectable, []), null);
   assert.equal(pursuedInventoryStop(bot, request, collectable, [drop(8)]), null);
   assert.match(
@@ -128,6 +124,50 @@ test("collect_block parses MCP arguments into its normalized action model", () =
     () => parseCollectBlockRequest({ block_name: "minecraft:water" }),
     /minecraft:water is not a mineable block/,
   );
+  assert.equal(parseCollectBlockRequest({ block_name: "gravel", item_name: "minecraft:flint" }).itemName, "flint");
+});
+
+test("exact product refuses impossible loot before movement", async () => {
+  const bot = botFixture();
+  const navigation = { navigate: async () => { throw new Error("must not move"); } } as unknown as NavigationRuntime;
+  const result = await collectBlock(bot, navigation, parseCollectBlockRequest({ block_name: "gravel", item_name: "diamond" }), {});
+  assert.equal(result.status, "failed");
+  assert.match(result.error, /COLLECT_ITEM_NOT_DROPPED.*diamond.*gravel/);
+  assert.equal(result.collected.gained, 0);
+});
+
+test("a chance drop gets enough breaks to be likely while guaranteed drops keep a tight budget", () => {
+  assert.equal(breakBudget(32, "cobblestone"), 36);
+  assert.equal(breakBudget(32), 36);
+  assert.ok(0.9 ** breakBudget(1, "flint") < 0.02);
+  assert.ok(breakBudget(8, "flint") >= 160);
+});
+
+test("only flint gained during a flint request can satisfy the requested product", async () => {
+ for (const suppliesFlint of [false, true]) {
+  const target = new Vec3(8, 64, 0);
+  let targetBlock = "gravel";
+  const items: FakeStack[] = [];
+  const bot = botFixture({ items, blocks: cell => blockNamed(cell.floored().equals(target) ? targetBlock : cell.y < 64 ? "stone" : "air", cell.floored()) as never });
+  const navigation = {
+    navigate: async () => {
+      targetBlock = "air";
+      items.push({ name: "gravel", count: 64 });
+      if (suppliesFlint) items.push({ name: "flint", count: 1 });
+      bot.entity.position.set(8.5, 64, 0.5);
+      return { status: "completed", elapsedMs: 1 };
+    },
+    breakBlockInPlace: async () => ({ status: "broken" }),
+    world: { blockAt: blockReader(bot), revision: 0, onChange: () => () => undefined },
+    cancel: () => undefined,
+  } as unknown as NavigationRuntime;
+  const result = await collectBlock(bot, navigation, parseCollectBlockRequest({
+    block_name: "gravel", item_name: "flint", x: 8, y: 64, z: 0, scaffold: false,
+  }), {});
+  assert.equal(result.status === "succeeded", suppliesFlint);
+  assert.equal(result.collected.gained, suppliesFlint ? 1 : 0);
+  assert.deepEqual(result.collected.gainedByItem, suppliesFlint ? { flint: 1 } : {});
+ }
 });
 
 test("exact collection accepts one or omitted count and rejects larger counts at the input boundary", () => {
@@ -146,14 +186,51 @@ test("exact collection accepts one or omitted count and rejects larger counts at
   }
 });
 
-/**
- * The tool-loss-policy fixture's three cases, at the collection boundary: a
- * diamond pickaxe one use from breaking (`damage=1560`) breaks on the first
- * stone, and the bot carries a stone pickaxe, or nothing else. The tier rule
- * itself lives in tool-loss.test.ts; this pins that collection selects its
- * tools through the observer and lets `on_tool_loss` choose between stopping
- * the route and finishing with what remains.
- */
+test("generic wart collection selects a mature plant, breaks it in place and counts the pickup", async () => {
+  const mature = new Vec3(1, 64, 0);
+  const young = new Vec3(0, 64, 0);
+  const items: FakeStack[] = [];
+  let present = true;
+  const bot = botFixture({
+    items,
+    blocks: (position) => {
+      const cell = position.floored();
+      if ((cell.equals(mature) && present) || cell.equals(young)) {
+        const state = cell.equals(mature) ? bot.registry.blocksByName.nether_wart!.maxStateId
+          : bot.registry.blocksByName.nether_wart!.minStateId;
+        const block = blockClass(bot).fromStateId(state, 0);
+        block.position = cell;
+        return block as never;
+      }
+      return blockNamed(cell.y < 64 ? "stone" : "air", cell) as never;
+    },
+  });
+  const wart = bot.registry.blocksByName.nether_wart!;
+  const air = bot.registry.blocksByName.air!.defaultState;
+  bot.world.getColumns = () => [{ chunkX: 0, chunkZ: 0, column: {
+    minY: 64, sections: [{ solidBlockCount: 2, palette: [air, wart.minStateId, wart.maxStateId], data: {},
+      get: ({ x, y, z }: Vec3) => y === 0 && z === 0 && x === 1 && present ? wart.maxStateId
+        : y === 0 && z === 0 && x === 0 ? wart.minStateId : air }],
+  } }] as never;
+  let swings = 0;
+  const navigation = {
+    navigate: async () => { throw new Error("Adjacent mature wart should be broken from a working stance"); },
+    breakBlockInPlace: async ({ position }: { position: Vec3 }) => {
+      assert.deepEqual({ x: position.x, y: position.y, z: position.z }, { x: 1, y: 64, z: 0 });
+      swings++;
+      present = false;
+      items.push({ name: "nether_wart", count: 2 });
+      return { status: "broken" };
+    },
+    world: { blockAt: blockReader(bot), revision: 0, onChange: () => () => undefined },
+    cancel: () => undefined,
+  } as unknown as NavigationRuntime;
+  const result = await collectBlock(bot, navigation, parseCollectBlockRequest({ block_name: "nether_wart" }), {});
+  assert.equal(swings, 1, JSON.stringify(result));
+  assert.equal(result.status, "succeeded", JSON.stringify(result));
+  assert.equal(result.collected.gainedByItem.nether_wart, 2);
+});
+
 test("collection stops on the selected pickaxe's tier loss unless on_tool_loss continues", async () => {
   for (const { onToolLoss, backup } of [
     { onToolLoss: "stop", backup: true },
@@ -162,21 +239,18 @@ test("collection stops on the selected pickaxe's tier loss unless on_tool_loss c
   ] as const) {
     const target = new Vec3(8, 64, 0);
     let targetBlock = "stone";
-    // Real Prismarine blocks: break rules read what Mineflayer reports, such as `diggable`.
     const nameAt = (cell: Vec3) => (cell.equals(target) ? targetBlock : cell.y <= 63 ? "stone" : "air");
     const items: FakeStack[] = [{ name: "diamond_pickaxe", count: 1, slot: 36, maxDurability: 1561, durabilityUsed: 1560 }];
     if (backup) items.push({ name: "stone_pickaxe", count: 1, slot: 9, maxDurability: 131, durabilityUsed: 0 });
     const bot = botFixture({ items, blocks: (cell) => blockNamed(nameAt(cell.floored()), cell.floored()) as never });
     let stopped: boolean | null = null;
     const route: Navigate = async ({ stopSignal, onToolSelected }) => {
-      // The route swings the diamond pickaxe at the stone and it breaks.
       onToolSelected?.(bot.registry.itemsByName.diamond_pickaxe!.id);
       items.splice(0, 1);
       bot.inventory.emit("updateSlot", 36, null);
       await Promise.resolve();
       stopped = stopSignal?.aborted ?? false;
       if (stopped) return { status: "stopped", reason: String(stopSignal!.reason), elapsedMs: 1 };
-      // Continuing, the remaining pickaxe finishes the block and the drop is picked up.
       targetBlock = "air";
       items.push({ name: "cobblestone", count: 1, slot: 10 });
       bot.entity.position.set(8.5, 64, 0.5);
@@ -204,4 +278,13 @@ test("collection stops on the selected pickaxe's tier loss unless on_tool_loss c
       assert.match("error" in result ? result.error : "", new RegExp(`TOOL_TIER_LOST.*${remains.source}`), label);
     }
   }
+});
+
+test("bridge blocks over open air or lava are footing, not a source of netherrack", () => {
+  const bot = botFixture({ blocks: { "0,64,0": "netherrack", "5,64,0": "netherrack", "5,63,0": "lava", "9,64,0": "netherrack", "9,65,0": "netherrack" }, groundY: 0 });
+  const at = (x: number, y: number) => bot.blockAt(new Vec3(x, y, 0))!;
+  assert.equal(isBridgeDeck(bot, at(0, 64)), true);
+  assert.equal(isBridgeDeck(bot, at(5, 64)), true);
+  assert.equal(isBridgeDeck(bot, at(9, 64)), false, "a ceiling has rock above it");
+  assert.equal(isBridgeDeck(bot, at(3, -1)), false, "terrain has rock below it");
 });

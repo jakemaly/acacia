@@ -1,10 +1,9 @@
-/** MCP schemas and factual outcome wording for frontier exploration. */
 import { z } from "zod";
 import { sqlActionResultSchema } from "../sql-action.js";
 
 export const EXPLORE_FRONTIER = "explore_frontier" as const;
 export const EXPLORE_FRONTIER_DESCRIPTION =
-  "Extend the remembered world frontier in a directional heading in degrees (0 = North, 90 = East, 180 = South, 270 = West) through short routes; standard movements (digging and scaffolding) are enabled to navigate terrain. Optionally stop when the requested biome is observed at the grounded bot's feet; loaded or remembered biome columns alone do not count as entry. The bot stays where exploration stops.";
+  "Extend the remembered world frontier in a directional heading in degrees (0 = North, 90 = East, 180 = South, 270 = West) through short routes; standard movements (digging and scaffolding) are enabled to navigate terrain. Optionally stop when the requested biome is observed at the grounded bot's feet; loaded or remembered biome columns alone do not count as entry. In the Nether, stop_at_fortress can stop early on a loaded blaze or fortress brick. The bot stays where exploration stops.";
 export const MAX_EXPLORE_CHUNKS = 8;
 
 export const exploreFrontierInputSchema = z.strictObject({
@@ -22,6 +21,7 @@ export const exploreFrontierInputSchema = z.strictObject({
     .max(MAX_EXPLORE_CHUNKS)
     .default(1)
     .describe("Chunk columns by which to extend that directional map boundary. Defaults to 1."),
+  stop_at_fortress: z.boolean().default(false).describe("In the Nether, stop early when a loaded blaze or Nether fortress brick block is observed."),
   biome: z
     .string()
     .min(1)
@@ -35,11 +35,13 @@ export interface ExploreFrontierRequest {
   readonly heading: number;
   readonly chunks: number;
   readonly biome?: string;
+  readonly stopAtFortress?: boolean;
 }
 
 export function parseExploreFrontierRequest(input: unknown): ExploreFrontierRequest {
   const value = exploreFrontierInputSchema.parse(input ?? {});
-  return { heading: value.heading, chunks: value.chunks, ...(value.biome !== undefined && { biome: value.biome }) };
+  return { heading: value.heading, chunks: value.chunks, ...(value.biome !== undefined && { biome: value.biome }),
+    ...(value.stop_at_fortress && { stopAtFortress: true }) };
 }
 
 export interface UnitVector {
@@ -77,6 +79,12 @@ export const nearestFrontierSchema = z.strictObject({
   heading: z.number(),
 });
 
+export const fortressEvidenceSchema = z.strictObject({
+  kind: z.enum(["blaze", "nether_bricks", "nether_brick_fence", "nether_brick_stairs"]),
+  position: positionSchema,
+});
+export type FortressEvidence = z.output<typeof fortressEvidenceSchema>;
+
 const explorationEvidenceSchema = z.strictObject({
   dimension: z.string(),
   heading: z.number(),
@@ -86,6 +94,7 @@ const explorationEvidenceSchema = z.strictObject({
   start: positionSchema,
   end: positionSchema,
   nearestFrontier: nearestFrontierSchema.nullable(),
+  fortress: fortressEvidenceSchema.optional(),
   biome: z
     .discriminatedUnion("status", [
       z.strictObject({ status: z.literal("entered"), name: z.string(), position: positionSchema }),

@@ -19,14 +19,6 @@ const controlStateSchema = z.enum([
 ]);
 const faceSchema = z.enum(["up", "down", "north", "south", "east", "west"]);
 
-/**
- * The fields each operation reads. The MCP input stays one flat object (see
- * raw-action.test.ts), so this table is what keeps it honest: `oneOf` lists
- * alternative field sets of which exactly one must be complete, `optional`
- * fields may be omitted, and every other operation field is refused, so a
- * model that mixes fields learns which operation ignored them rather than
- * watching them do nothing. `blockCell` operations name a whole block.
- */
 type OperationFields =
   | { readonly oneOf: readonly (readonly string[])[]; readonly missing: string; readonly blockCell?: true; readonly optional?: never }
   | { readonly optional: readonly string[]; readonly oneOf?: never; readonly blockCell?: never };
@@ -75,7 +67,6 @@ export const rawActionInputSchema = z
     const complete = rule.oneOf.map((fields) => fields.every((name) => Reflect.get(value, name) !== undefined));
     if (complete.filter(Boolean).length !== 1) {
       issue(rule.missing);
-      // An operation with one required set has nothing more to judge until it is complete.
       if (rule.oneOf.length === 1) return;
     }
     forbidAllBut(rule.oneOf[complete.indexOf(true)] ?? rule.oneOf.at(-1)!);

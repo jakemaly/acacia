@@ -26,10 +26,6 @@ function scannerBot(columns: TestColumn[]): Bot {
   } as unknown as Bot;
 }
 
-/**
- * One chunk-aligned section whose packed reads answer from `matching`, counting
- * every read so a test can assert what the scan cost.
- */
 function countedColumn(minY: number, palette: number[], matching: Record<string, number>) {
   const reads = { count: 0 };
   const section: TestSection = {
@@ -44,11 +40,6 @@ function countedColumn(minY: number, palette: number[], matching: Record<string,
   return { reads, columns: [{ chunkX: 0, chunkZ: 0, column: { minY, sections: [section] } }] };
 }
 
-/**
- * The scan's three cost rules in one shape: only cells inside the horizontal
- * radius are read, the whole vertical column is, and a palette that cannot
- * hold a wanted state is never unpacked at all.
- */
 const packedScans = [
   {
     name: "reports the nearest match in world coordinates and never reads outside the radius",
@@ -57,7 +48,6 @@ const packedScans = [
     matching: { "1,0,0": 7, "3,0,0": 7 },
     radius: 2,
     expected: [[1, 64, 0]],
-    // Six horizontal cells in radius, at all sixteen heights.
     reads: 96,
   },
   {
@@ -99,7 +89,6 @@ for (const scan of packedScans) {
   });
 }
 
-/** Deliberately exhaustive: no palette, spatial pruning, or bounded selection. */
 function referenceScan(columns: TestColumn[], scan: LoadedBlockScan): Vec3[] {
   const center = new Vec3(scan.center.x, scan.center.y, scan.center.z).floored();
   const matches: Vec3[] = [];
@@ -141,7 +130,6 @@ for (const density of ["dense", "sparse", "mixed"] as const) {
           sections.push({
             solidBlockCount: 4096,
             data: density === "dense" ? { value: 7 } : {},
-            // Exercise both indirect palettes and direct containers without a palette.
             ...(index === 0 && density !== "dense" ? { palette: [1, 7] } : {}),
             get: ({ x, y, z }) => states[y * 256 + z * 16 + x]!,
           });

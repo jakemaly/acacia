@@ -5,7 +5,6 @@ import { clearCombatRay } from "../../world/entity-geometry.js";
 import { fireAt } from "../perception/body.js";
 import { isReplaceableForPlacement } from "../../world/block-classification.js";
 
-/** Clear observed fire without excavating terrain or changing equipment. */
 export function extinguishFireAt(
   bot: Bot,
   cell: Vec3,
@@ -15,17 +14,10 @@ export function extinguishFireAt(
   return punchOut(bot, cell, signal, digAllowed, () => fireAt(bot, cell));
 }
 
-/**
- * A block with no collision that breaks at the first touch, but that a
- * placement does not replace: twisting and weeping vines, cave vines, sugar
- * cane. Vanilla refuses a block placed into such a cell, so a wall there
- * needs the plant punched out first, as fire is.
- */
 export function instantObstruction(block: ReturnType<Bot["blockAt"]>): boolean {
   return block !== null && block.hardness === 0 && block.boundingBox === "empty" && !isReplaceableForPlacement(block);
 }
 
-/** Punch out an instant obstruction without excavating terrain or changing equipment. */
 export function clearInstantObstructionAt(
   bot: Bot,
   cell: Vec3,

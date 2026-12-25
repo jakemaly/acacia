@@ -11,8 +11,6 @@ for (const legacy of [false, true]) {
     const bot = botFixture({}, { _client: client, supportFeature: () => legacy });
     acknowledgeEndCredits(bot);
     acknowledgeEndCredits(bot);
-    // Native vanilla 1.21.4 exit: the player stays alive in the End until this
-    // packet is acknowledged. bot.respawn() would early-return while alive.
     client.emit("game_state_change", { reason: 4, gameMode: 0 });
     assert.deepEqual(writes, [["client_command", legacy ? { payload: 0 } : { actionId: 0 }]]);
     for (const packet of [{ reason: 4, gameMode: 1 }, { reason: 3, gameMode: 0 }, { reason: 4, gameMode: 2 }])

@@ -27,7 +27,6 @@ export function disposeCombatTestResources(): void {
 }
 afterEach(disposeCombatTestResources);
 
-/** Unit fixtures own the runtime services that production supplies from its resource stack. */
 export function createTestCombatController(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -59,7 +58,6 @@ export class TestEndCombat extends EndCombat {
     super(bot, navigation, footing, () => DEFAULT_SURVIVAL_POLICY, context.survival, new CombatExecution(scope), context, recordDecision);
   }
 }
-/** The End fight's shared body alone, for tests that drive one attack against stubbed escape and danger. */
 export class TestEndCore extends EndCore {
   constructor(bot: Bot, navigation: NavigationRuntime, footing: FootingRecovery) {
     const scope = own(new ExecutionScope({ bot: bot.username, operation: "end_test", targetId: null }));

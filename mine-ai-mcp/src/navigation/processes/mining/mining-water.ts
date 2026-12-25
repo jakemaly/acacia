@@ -15,7 +15,6 @@ const touching = (cell: Vec3) => [
   ...HORIZONTAL.map((offset) => cell.plus(offset)),
 ];
 
-/** Remove feeding sources first; otherwise isolate the target's local water faces. */
 export async function clearMiningWater(
   bot: Bot,
   position: BlockPosition,
@@ -61,9 +60,6 @@ export async function clearMiningWater(
       const plugged = await place(bot, source, { ...(signal && { signal }) });
       if (plugged.kind !== "failed") removedSource = true;
     }
-    // A removed source takes successive scheduled water updates to drain its
-    // seven-cell horizontal spread. Observe those updates before sealing what
-    // is still being fed; never infer drained water from bucket inventory alone.
     for (let ticks = 0; removedSource && ticks < 40 &&
       (wetFaces().length > 0 || bot.blockAt(bot.entity.position.floored())?.name === "water"); ticks++)
       await waitForPhysicsTicks(bot, 1, lifetime);

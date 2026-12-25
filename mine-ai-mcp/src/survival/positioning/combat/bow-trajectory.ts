@@ -1,7 +1,9 @@
 import { Vec3 } from "vec3";
+import type { BlockRaycaster } from "../../../world/block-visibility.js";
+import type { EntityBody } from "../../../world/entity-geometry.js";
+import { projectileContact } from "../../perception/combat/exposure.js";
 
-// Vanilla full-charge arrows advance by velocity, then apply air drag and gravity each tick.
-const SPEED = 3;
+const FULL_SPEED = 3;
 const DRAG = 0.99;
 const GRAVITY = 0.05;
 
@@ -11,27 +13,21 @@ export interface BowTrajectory {
   readonly flightTicks: number;
 }
 
-/** Earliest positive intercept, with optional constant target motion in blocks per tick. */
-export function bowTrajectory(origin: Vec3, target: Vec3, targetVelocity = new Vec3(0, 0, 0)): BowTrajectory | null {
+export function bowTrajectory(origin: Vec3, target: Vec3, targetVelocity = new Vec3(0, 0, 0), speed = FULL_SPEED): BowTrajectory | null {
   const delta = target.minus(origin);
-  if (delta.norm() === 0) return null;
-  // Position after t ticks is launchVelocity * travel - (0, fall, 0).
+  if (delta.norm() === 0 || speed <= 0) return null;
   let travel = 0;
   let fall = 0;
   let drag = 1;
   for (let tick = 0; ; tick++) {
     const gravityVelocity = (GRAVITY * (1 - drag)) / (1 - DRAG);
-    // Even a vertically fired arrow cannot reach this height after it starts descending.
-    if (SPEED * travel - fall < delta.y + targetVelocity.y * tick && SPEED * drag - gravityVelocity <= targetVelocity.y) return null;
-    // Moving targets can descend indefinitely; bound that extrapolation.
+    if (speed * travel - fall < delta.y + targetVelocity.y * tick && speed * drag - gravityVelocity <= targetVelocity.y) return null;
     if (tick >= 120 && targetVelocity.norm() > 0) return null;
-    // Inside this tick both travel and fall are linear in its elapsed fraction.
-    // Requiring launch speed 3 makes the intercept equation a*f² + b*f + c = 0.
     const offset = delta.plus(targetVelocity.scaled(tick)).offset(0, fall, 0);
     const change = targetVelocity.offset(0, gravityVelocity, 0);
-    const a = change.dot(change) - SPEED ** 2 * drag ** 2;
-    const b = 2 * (offset.dot(change) - SPEED ** 2 * travel * drag);
-    const c = offset.dot(offset) - SPEED ** 2 * travel ** 2;
+    const a = change.dot(change) - speed ** 2 * drag ** 2;
+    const b = 2 * (offset.dot(change) - speed ** 2 * travel * drag);
+    const c = offset.dot(offset) - speed ** 2 * travel ** 2;
     const discriminant = b * b - 4 * a * c;
     let roots: number[];
     if (a === 0) roots = b === 0 ? [] : [-c / b];
@@ -63,7 +59,11 @@ export function bowTrajectory(origin: Vec3, target: Vec3, targetVelocity = new V
   }
 }
 
-/** Test the same tick segments the aimed arrow follows, rather than the eye-to-target chord. */
+export function bowLaunchSpeed(drawTicks: number): number {
+  const charge = Math.max(0, Math.min(drawTicks / 20, 1));
+  return FULL_SPEED * (charge * charge + 2 * charge) / 3;
+}
+
 export function clearBowTrajectory(
   trajectory: BowTrajectory,
   raycast: (origin: Vec3, direction: Vec3, distance: number) => unknown | null,
@@ -75,4 +75,29 @@ export function clearBowTrajectory(
     if (distance > 0 && raycast(from, delta.scaled(1 / distance), distance) !== null) return false;
   }
   return true;
+}
+
+export function firstBowContact<T extends EntityBody>(world: BlockRaycaster, trajectory: BowTrajectory, bodies: readonly T[]): T | null {
+  for (let index = 1; index < trajectory.points.length; index++) {
+    const position = trajectory.points[index - 1]!;
+    const velocity = trajectory.points[index]!.minus(position);
+    const segment = { position, velocity };
+    const length = velocity.norm();
+    let first: T | null = null;
+    let nearest = Infinity;
+    let tied = false;
+    for (const body of bodies) {
+      const hit = projectileContact(world, segment, body, length);
+      if (!hit) continue;
+      const distance = position.distanceTo(hit);
+      if (Math.abs(distance - nearest) < 0.0001) tied = true;
+      else if (distance < nearest) {
+        first = body;
+        nearest = distance;
+        tied = false;
+      }
+    }
+    if (first) return tied ? null : first;
+  }
+  return null;
 }

@@ -67,8 +67,6 @@ test("returns one typed nearest target from the canonical frontier view", (t) =>
       .run("2026-08-21T07:59:02.000Z");
   });
 
-  // The other bot is standing at the frontier centre. The result must still
-  // use navigator's status rather than choosing the globally shortest row.
   assert.deepEqual(refreshNearestFrontier(data, status), {
     chunkX: 1,
     chunkZ: 0,

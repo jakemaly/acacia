@@ -3,7 +3,6 @@ import test from "node:test";
 import { MemoryWorld } from "./memory-world.js";
 import { overheadPinningCell } from "./overhead-pin.js";
 
-/** A big dripleaf's flat leaf: a full-width slab from 0.6875 to 0.9375 of its cell. */
 const LEAF = { stateId: 7, collisionShapes: [{ minX: 0, minY: 0.6875, minZ: 0, maxX: 1, maxY: 0.9375, maxZ: 1 }] };
 const SOLID = { stateId: 1 };
 
@@ -20,9 +19,7 @@ function pool() {
 test("a leaf reset over a body in a one-deep pool is the cell holding it down", () => {
   const world = pool();
   world.load({ x: 0, y: -59, z: 0 }, LEAF);
-  // The server's hold, as observed: the leaf's underside less the crouch box.
   assert.deepEqual(overheadPinningCell(world, { x: 0.54, y: -59.8166, z: 0.5 }), { x: 0, y: -59, z: 0 });
-  // Mineflayer's own reading, a few hundredths higher each tick, says the same.
   assert.deepEqual(overheadPinningCell(world, { x: 0.54, y: -59.78, z: 0.5 }), { x: 0, y: -59, z: 0 });
 });
 

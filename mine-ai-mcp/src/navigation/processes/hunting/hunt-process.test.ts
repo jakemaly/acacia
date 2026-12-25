@@ -6,12 +6,6 @@ import { botFixture } from "../../../test-support/bot.js";
 import type { Goal } from "../../goals/goal.js";
 import { hunt, type EngagementOutcome, type HuntRequest, type HuntResult, type HuntTarget } from "./hunt-process.js";
 
-/**
- * A bot standing at the origin holding named entities. Every way this loop can
- * misread a route's outcome — walking forever after a mob that keeps its
- * distance, giving up on a species because one of them was behind a fence — is
- * a question a fake answers in a millisecond rather than in a live fixture.
- */
 function fakeBot(entities: readonly { id: number; at: Vec3; name?: string }[], feet = new Vec3(0, 64, 0)): Bot {
   return botFixture({
     position: feet,
@@ -33,11 +27,6 @@ function request(overrides: Partial<HuntRequest> = {}): HuntRequest {
   };
 }
 
-/**
- * Which entity a route was aimed at, read from the goal the process handed it.
- * A goal near one entity cannot resolve where that entity is not observed, so
- * the target is the one entity whose sighting alone keeps the goal active.
- */
 function aimedAt(bot: Bot, goal: Goal): number {
   const aimed = Object.values(bot.entities).filter(
     (entity) =>
@@ -50,7 +39,6 @@ function aimedAt(bot: Bot, goal: Goal): number {
   return aimed[0]!.id;
 }
 
-/** A route that puts the bot beside whichever entity it was aimed at. */
 function walkingRoute(bot: Bot): HuntRequest["route"] {
   return async (options) => {
     const target = bot.entities[aimedAt(bot, options.goal)]!;
@@ -173,9 +161,6 @@ test("the announced targets carry every sighting the model needs, nearest first"
     [
       { id: 8, position: { x: 20, y: 64, z: 0 }, distance: 20 },
       { id: 7, position: { x: 65, y: 64, z: 3 }, distance: 65.1 },
-      // A loaded target is a target however far off it is; the client's own
-      // view is the bound, and a hunt that refused what the model can already
-      // see would be inventing a smaller world than the one it reports.
       { id: 9, position: { x: 300, y: 64, z: 0 }, distance: 300 },
     ],
   );
@@ -198,7 +183,6 @@ test("enderman ranking keeps terrain priority inside a nearest-relative band for
         reconsiderApproach: true,
         contactRange: 12,
         isSatisfied: () => killed,
-        // Replays supported-ground preference: 9 is best, then 8, then 7.
         compareTargets: (left, right) => right.id - left.id,
         engage: async (id) => {
           engaged.push(id);
@@ -379,8 +363,6 @@ test("a target that keeps its distance ends the pursuit instead of walking forev
     request({
       route: async () => {
         routes += 1;
-        // The bot closes ten blocks and the rabbit runs ten more: a route that
-        // completes without ever arriving.
         bot.entity.position.translate(10, 0, 0);
         fleeing.translate(10, 0, 0);
         return { status: "completed", elapsedMs: 0 };

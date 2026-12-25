@@ -3,15 +3,12 @@ import { recordEvent, type SqlBotData } from "../bot-data/index.js";
 
 type Stack = { slot: number; name: string; used: number; maximum: number; warned: boolean };
 const worn = { 5: "head", 6: "chest", 7: "legs", 8: "feet", 45: "off_hand" } as const;
-// Vanilla LivingEntity.handleEntityEvent: status 47..52 names the broken slot.
 const breakSlots: Record<number, number> = { 48: 45, 49: 5, 50: 6, 51: 7, 52: 8 };
 
-/** Low-volume inventory notices, independent of which action owns the bot. */
 export function observeEquipmentEvents(bot: Bot, data: SqlBotData): () => void {
   let stacks: Stack[] = [];
   let pending = false;
   let disposed = false;
-  // Preserve the last equipped name if inventory removal precedes break status.
   const equipped = new Map<number, Stack>();
   const hand = () => 36 + bot.quickBarSlot;
   const location = (slot: number) => slot === hand() ? "main_hand" as const
@@ -29,8 +26,6 @@ export function observeEquipmentEvents(bot: Bot, data: SqlBotData): () => void {
     const next = snapshot();
     const unmatched = new Set(stacks);
     const matches = new Map<Stack, Stack>();
-    // Match unchanged stacks first, so swapping identical tools does not give
-    // the worn tool the fresh tool's warning state. Slot updates are batched.
     for (const item of next) {
       const previous = [...unmatched].find(old => old.name === item.name && old.maximum === item.maximum && old.used === item.used);
       if (previous) { matches.set(item, previous); unmatched.delete(previous); }

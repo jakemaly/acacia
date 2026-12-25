@@ -5,7 +5,6 @@ import { Vec3 } from "vec3";
 import { useItemAt } from "./item-use.js";
 import type { InventoryItem } from "./placement.js";
 
-/** A bot whose world and hand change `ticksUntilEffect` ticks after the item is used. */
 function usingBot(ticksUntilEffect: number, stackedBuckets = false) {
   const target = new Vec3(3, 63, 0);
   const calls: string[] = [];
@@ -75,7 +74,6 @@ test("an unconfirmed use reports what it observed, whichever evidence it was wai
   assert.match(unchanged.error, /\(3, 63, 0\)=water, hand=bucket/);
   assert.equal(world.bot.usingHeldItem, false, "an unconfirmed use still releases the item");
 
-  // A water bucket already in inventory is not evidence of a new scoop.
   const carried = usingBot(1_000);
   Object.defineProperty(carried.bot, "inventory", { value: { items: () => [{ name: "water_bucket", count: 1 }] } });
   const noGain = await useItemAt(carried.bot, {

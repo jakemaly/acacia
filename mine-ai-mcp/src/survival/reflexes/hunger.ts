@@ -2,6 +2,7 @@ import type { Bot } from "mineflayer";
 import type { CombatController } from "../combat/contract.js";
 import type { ReflexDriver } from "../control/driver.js";
 import { selectPolicyFood } from "../perception/food.js";
+import { isInFire, isInLava } from "../perception/body.js";
 import { BodyAbort } from "../../session/abort.js";
 import { isRawFood } from "../../world/food.js";
 import { rawFoodPermitted } from "../policy/food.js";
@@ -9,11 +10,9 @@ import type { SurvivalPolicyState } from "../state/survival-policy.js";
 import { eatFood } from "../../world/procedures/eating.js";
 import { decideHungerResponse, needsFood } from "../policy/environment.js";
 
-/** What the runner reports as the body's owner while the bot eats. */
 export const HUNGER_REFLEX = "hunger_reflex" as const;
 const CHECK_INTERVAL_TICKS = 20;
 
-/** Eating yields to active combat, including combat owned by a model request. */
 export function attachHungerReflex(
   bot: Bot,
   driver: ReflexDriver,
@@ -29,7 +28,8 @@ export function attachHungerReflex(
       const owner = driver.runner.status().owner;
       const bodyBusy = owner === "takeover" || owner === "yielding";
       const combatActive = combat.activeEngagement() !== null;
-      const selection = bodyBusy || combatActive ? null : selectPolicyFood(bot, policy.food);
+      const inFireOrLava = isInFire(bot) || isInLava(bot);
+      const selection = bodyBusy || combatActive || inFireOrLava ? null : selectPolicyFood(bot, policy.food);
       const facts = {
         food: bot.food,
         health: bot.health,
@@ -38,6 +38,7 @@ export function attachHungerReflex(
         rawFoodRule: selection?.withheld ? selection.verdict.reason : null,
         bodyBusy,
         combatActive,
+        inFireOrLava,
       };
       return { kind: "observed", danger: facts, evidence: facts };
     },
@@ -48,6 +49,7 @@ export function attachHungerReflex(
       scope: `food:${food}`,
       facts: () => ({
         hunger: bot.food,
+        inFireOrLava: isInFire(bot) || isInLava(bot),
         food: bot.inventory
           .items()
           .filter((item) => item.name === food)
@@ -56,11 +58,15 @@ export function attachHungerReflex(
       permissions: () => isRawFood(food) ? { ...policy.food.raw } : null,
     }),
     act: async (food, signal) => {
-      // A policy edit can land after sensing but before body admission.
-      if (isRawFood(food) && !rawFoodPermitted(policy.food.raw, { health: bot.health, hunger: bot.food }).permitted)
-        throw new BodyAbort({ kind: "policy_changed", revision: policy.snapshot().revision }, "Food policy revoked this meal.");
       const hungerBefore = bot.food;
       const saturationBefore = bot.foodSaturation;
+      if (isInFire(bot) || isInLava(bot))
+        return {
+          kind: "eating_failed" as const, food, hungerBefore, hungerAfter: hungerBefore,
+          saturationBefore, saturationAfter: saturationBefore, error: "The body entered fire or lava before eating.",
+        };
+      if (isRawFood(food) && !rawFoodPermitted(policy.food.raw, { health: bot.health, hunger: bot.food }).permitted)
+        throw new BodyAbort({ kind: "policy_changed", revision: policy.snapshot().revision }, "Food policy revoked this meal.");
       activeFood = food;
       const result = await eatFood(bot, { foodName: food }, { signal }).finally(() => {
         activeFood = null;

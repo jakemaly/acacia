@@ -31,7 +31,6 @@ export function formatSurvivalPolicy(policy: PolicySnapshot): string {
   ].join("\n");
 }
 
-/** One control surface for every reflex permission; remains available while a response owns the body. */
 export function createSetSurvivalPolicyAction(policy: SurvivalPolicyState) {
   const resultSchema = actionResultSchema({ policy: policySnapshotSchema });
   return defineAction({

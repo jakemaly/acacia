@@ -49,20 +49,10 @@ const SUPPORT_DIRECTIONS = [
   { offset: new Vec3(0, 1, 0), face: new Vec3(0, -1, 0) },
 ] as const;
 
-/**
- * The engine this action drives: the route to the cell and the two placement
- * primitives, which a test replaces with a fake world. The movement policy is
- * not among them: `createMovements` is pure, so the action builds it for real.
- */
 export interface PlaceBlockDependencies {
   readonly navigate: Navigate;
   readonly placeBlock: (bot: Bot, placement: Parameters<typeof placeBlock>[1]) => Promise<BlockPlacementResult>;
   readonly placeNearby: typeof placeCarriedBlockNearby;
-  /**
-   * How long the placed block's slot gets to show the item gone. Production
-   * omits it for the shared receipt window; a test shortens it so an
-   * unconfirmed count lapses for real.
-   */
   readonly inventorySettleMs?: number;
 }
 
@@ -82,7 +72,6 @@ function evidence(
   beforeBlock: string | null,
   support?: { block: WorldBlock; face: Vec3 },
   placed = false,
-  /** The settled count, on the paths that put a block down. */
   after: SettledInventoryCount = settledNow(bot, request.blockName),
 ): BlockPlacementEvidence {
   return {
@@ -119,9 +108,6 @@ async function approachTarget(
   ) {
     return null;
   }
-  // The goal is the whole reach, not a tighter ring: a target four blocks up a
-  // wall is reachable from the floor beneath it, and asking for closer left
-  // only cells inside the wall, which the route then planned to dig.
   const reach = nearGoal({ x: target.x, y: target.y, z: target.z }, PLACEMENT_REACH);
   const goal: Goal = {
     resolve(observation) {
@@ -133,9 +119,6 @@ async function approachTarget(
         ...resolved,
         revision: `placement-clear:${resolved.revision}:${obstructed ? currentCell : "clear"}`,
         isSatisfied: (node, world) => {
-          // Future stances are planned at their centres. At the actual cell,
-          // require the observed body to clear the target: entering the adjacent
-          // cell can still leave the player's shoulder inside the doorway.
           const position =
             cellKey(node.feet) === currentCell
               ? observation.position
@@ -156,7 +139,6 @@ async function approachTarget(
   });
 }
 
-/** Put one carried block on a cell chosen around the bot, without moving. */
 async function placeNearby(
   bot: Bot,
   request: PlaceBlockRequest,
@@ -178,8 +160,6 @@ async function placeNearby(
           "air",
           { block: bot.blockAt(result.position.offset(0, -1, 0)) ?? result.block, face: new Vec3(0, 1, 0) },
           true,
-          // The block update resolved the placement; the slot that loses the
-          // block is broadcast after it.
           await settleInventoryCount(bot, request.blockName, inventoryBefore - 1, {
             signal: context.signal,
             timeoutMs: dependencies.inventorySettleMs,
@@ -207,16 +187,6 @@ async function placeNearby(
   }
 }
 
-/**
- * Place one carried block, at the exact cell asked for or on a cell chosen nearby, and report only what was observed.
- *
- * With a target this is a one-cell build_structure, yet it keeps its own path:
- * build_structure reports a structure audit with BUILD_* refusals, walks to
- * the cell lowest-first and never places into a cell that would seal the bot
- * in, while place_block reports the support face, the confirmed inventory count
- * and PLACE_* refusals. Proxying would change both what is refused and what is
- * reported, so the two share only the world's placement primitive.
- */
 export async function executePlaceBlock(
   bot: Bot,
   request: PlaceBlockRequest,

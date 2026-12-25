@@ -96,6 +96,7 @@ test("Enderman attack attribution follows the observed victim, not its anger fla
   const dragon = { id: 3, name: "ender_dragon", kind: "Hostile mobs", isValid: true };
   const bot = Object.assign(new EventEmitter(), {
     game: { dimension: "overworld" },
+    registry: minecraftData("1.21.4"),
     entity: { id: 1 },
     entities: { 2: enderman, 3: dragon },
     _client: new EventEmitter(),
@@ -116,7 +117,8 @@ test("Enderman attack attribution follows the observed victim, not its anger fla
 test("recent attack evidence expires and a new hit receives a new identity", () => {
   const source = { id: 2, name: "zombie", kind: "Hostile mobs", isValid: true };
   const bot = Object.assign(new EventEmitter(), {
-    game: { dimension: "overworld" }, entity: { id: 1 }, entities: { 2: source }, _client: new EventEmitter(),
+    game: { dimension: "overworld" }, registry: minecraftData("1.21.4"),
+    entity: { id: 1 }, entities: { 2: source }, _client: new EventEmitter(),
   }) as unknown as Bot;
   using perception = new CombatPerception(bot);
   bot.emit("entityHurt", bot.entity, bot.entities[2]!);

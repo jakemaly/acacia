@@ -2,13 +2,11 @@ import type { Bot } from "mineflayer";
 import { waitForPhysicsTicks } from "../../utils/physics-ticks.js";
 import { recordCombatResourceReceipt } from "../../execution/combat-resource-receipts.js";
 
-
 import { SHIELD_READY_TICKS } from "../perception/combat/observations.js";
 interface BowDraw extends Disposable {
   release(): void;
 }
 
-/** One engagement's commanded item use. Target and weapon decisions stay with the controller. */
 export class CombatItemUse {
   #posture: "idle" | "shield" | "drawing" = "idle";
   readonly #bot: Bot;
@@ -28,7 +26,6 @@ export class CombatItemUse {
   }
   get drawingBow(): boolean { return this.#posture === "drawing"; }
 
-  /** Navigation can change slots or use an item; its return does not prove our old guard survived. */
   invalidateShield(): void {
     if (this.#posture === "shield") this.#posture = "idle";
     this.record("shield_invalidated");
@@ -41,7 +38,6 @@ export class CombatItemUse {
     await this.#holdFacing(SHIELD_READY_TICKS);
   }
 
-  /** One owner for shield readiness and waiting; the caller assesses geometry and its own lifecycle. */
   async guardUntil<Outcome>(assess: () => Outcome | null): Promise<Outcome> {
     await this.raiseShield();
     for (;;) {
@@ -51,7 +47,6 @@ export class CombatItemUse {
     }
   }
 
-  /** Reassert off-hand use after a swing without paying readiness again. */
   activateShield(): void {
     this.#bot.activateItem(true);
     this.#posture = "shield";
@@ -64,11 +59,8 @@ export class CombatItemUse {
     this.record("shield_lowered");
   }
 
-  /** Leaving the draw's scope without releasing an arrow cancels it. */
   drawBow(): BowDraw {
     this.#cancelDraw();
-    // Invalidating local posture does not release server-side shield use.
-    // End that use before requesting the other hand, or vanilla ignores the draw.
     this.lowerShield();
     this.#bot.activateItem();
     this.#posture = "drawing";
@@ -86,7 +78,6 @@ export class CombatItemUse {
 
   #cancelDraw(): void {
     if (this.#posture !== "drawing") return;
-    // Changing slots cancels a bow draw; releasing use would fire it.
     const slot = this.#bot.quickBarSlot;
     this.#bot.setQuickBarSlot((slot + 1) % 9);
     this.#bot.setQuickBarSlot(slot);
@@ -94,7 +85,6 @@ export class CombatItemUse {
     this.record("bow_cancelled");
   }
 
-  /** Settle controls and repeat release after a tick, as the existing cleanup requires. */
   async neutralise(settleMovement: () => Promise<void>, ownerSignal: AbortSignal, keepShield = false): Promise<void> {
     const lower = () => {
       if (keepShield && this.shieldRaised) this.record("shield_kept");
@@ -112,9 +102,6 @@ export class CombatItemUse {
         }
         lower();
       } finally {
-        // A health cancellation can precede the same hit's velocity packet.
-        // Finish item release, then the landing, then relinquish controls.
-        // There must be no awaited cleanup after the physical handoff.
         try {
           await settleMovement();
         } finally {

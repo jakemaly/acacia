@@ -1,29 +1,3 @@
-/**
- * Incremental A* over planning states.
- *
- * A planning state is where the bot's feet are, how many scaffold blocks it
- * has left, and the overlay of edits its route so far has predicted. Search
- * asks the catalogue for the edges out of each state, prices them with the
- * goal's heuristic (in ticks, the same unit as costs), and expands the
- * cheapest estimate first.
- *
- * It runs in slices. `advance` spends a small compute budget and returns a
- * `SearchUpdate`: progress, a complete route, a partial segment worth walking,
- * no path, a limit reached, stale, or cancelled. The run yields to the event
- * loop between slices so physics keeps running, and only compute time counts
- * against the search's timeouts.
- *
- * Nodes are indices into a `NodeStore` of columns; the `OpenSet` and the
- * `ArrivalFrontier` read the numbers they compare straight out of it. Partial
- * routes follow Baritone. `PartialRouteCandidates` keeps, for each of several
- * appetites for spending, the node the search would walk to if it had to
- * stop now; once one of them has travelled far enough the short primary
- * timeout applies, and on expiry a segment toward the strictest travelled
- * candidate is cut and returned. The frontier keeps the Pareto set of ways to
- * reach a cell with different scaffold counts, so scaffolds do not multiply
- * the graph. A route's own preconditions name the blocks a change to which
- * invalidates it; the run watches those.
- */
 import type { ResolvedGoal } from "../goals/goal.js";
 import type { PlannedStep, RoutePlan } from "../movements/movement.js";
 import { blockKey, packKey } from "../world/world.js";
@@ -61,60 +35,28 @@ export interface PlanningBudget {
   readonly maximumExpansions?: number;
 }
 
-/** A node index that names no node: the root has no parent, and a search may have no goal node yet. */
 const NO_NODE = -1;
 
 const PROGRESS_COEFFICIENTS = [1.5, 2, 2.5, 3, 4, 5, 10] as const;
-/**
- * How far a partial route must carry the bot before it is worth committing.
- *
- * Baritone's `AbstractNodeCostSearch.MIN_DIST_PATH`, also five. Its `bestSoFar`
- * walks the coefficient family and returns the first node that has travelled
- * this far, giving up entirely rather than hand back a path that barely moves.
- * The lowest-heuristic node is where that matters here: it is regularly one
- * step toward a target it cannot actually reach, and committing to it spends a
- * movement to arrive somewhere no better.
- */
 const MINIMUM_PARTIAL_ROUTE_BLOCKS = 5;
 
 interface ProgressSelection {
   readonly node: number;
   readonly selectedBy: PartialRouteCheckpoint["selectedBy"];
-  /** Whether the node cleared `MINIMUM_PARTIAL_ROUTE_BLOCKS` of displacement. */
   readonly travelled: boolean;
 }
 
-/**
- * The best node seen for one appetite for spending.
- *
- * A node scores `heuristic + cost / coefficient`. A small coefficient charges
- * the cost nearly in full, so the slot holds a node that got nearer the goal
- * cheaply; a large one barely charges it, so the slot holds whatever is
- * nearest the goal at almost any price.
- */
 interface Candidate {
   readonly coefficient: number;
   node: number;
   score: number;
 }
 
-/**
- * Where the search would walk if it had to stop now.
- *
- * One candidate per coefficient, strict to permissive, plus the nearest node
- * at any price for the diagnostics. Selection prefers the strictest candidate
- * that has actually gone somewhere: at least `MINIMUM_PARTIAL_ROUTE_BLOCKS`
- * from the start. The first time any candidate has, the search has a
- * fallback and stays that way; that is Baritone's `failing` flag turning off,
- * and it is what lets the short primary timeout apply.
- */
 class PartialRouteCandidates {
   readonly #store: NodeStore;
   readonly #candidates: readonly Candidate[];
-  /** The nearest node seen by heuristic alone, whatever it cost: the limit of the family. */
   #nearest = NO_NODE;
   #nearestHeuristic = Number.POSITIVE_INFINITY;
-  /** The best node by the most permissive score, kept even when it never beat the root, so a checkpoint can say how far short it fell. */
   #mostPermissive: { readonly node: number; readonly score: number } | null = null;
   #hasTravelled = false;
 
@@ -147,12 +89,10 @@ class PartialRouteCandidates {
     }
   }
 
-  /** Whether some candidate has ever gone far enough to be worth walking to. */
   get hasTravelled(): boolean {
     return this.#hasTravelled;
   }
 
-  /** Whether the node is at least `MINIMUM_PARTIAL_ROUTE_BLOCKS` from where the search started. */
   travelled(node: number): boolean {
     const from = this.#store.feet(this.root);
     const to = this.#store.feet(node);
@@ -162,7 +102,6 @@ class PartialRouteCandidates {
     return dx * dx + dy * dy + dz * dz >= MINIMUM_PARTIAL_ROUTE_BLOCKS ** 2;
   }
 
-  /** The goal if reached; else the strictest travelled candidate; else the strictest that moved; else `closest`. */
   select(goal: number, closest: number): ProgressSelection {
     if (goal !== NO_NODE) return { node: goal, selectedBy: "goal", travelled: true };
     const moved = (candidate: Candidate) => this.#store.parent[candidate.node] !== NO_NODE;
@@ -177,14 +116,12 @@ class PartialRouteCandidates {
     return this.#nearest;
   }
 
-  /** The best node by the most permissive score, and the coefficient it was scored with. */
   get mostPermissive(): Candidate | null {
     const seen = this.#mostPermissive;
     return seen && { coefficient: this.#candidates[this.#candidates.length - 1]!.coefficient, ...seen };
   }
 }
 
-/** What is true for the whole of one search: what the catalogue needs, and the catalogue itself. */
 export interface SearchContext extends GenerationContext {
   readonly catalogue: MovementCatalogue;
 }
@@ -198,15 +135,6 @@ interface SearchOptions {
   readonly now?: () => number;
 }
 
-/**
- * Where the bot will be standing when it swings, not where it is now.
- *
- * Digging underwater without Aqua Affinity is five times slower and digging
- * mid-air is five times slower again, and the estimator already models both.
- * Hardcoding "dry and grounded" at every call site made the planner price an
- * underwater excavation as if it were on land, so it chose routes it then had
- * to pay far more for.
- */
 function digContextAt(options: SearchOptions, state: PlanningState) {
   const { x, y, z } = state.node.feet;
   const head = state.overlay.blockAt(options.context.world, x, y + 1, z);
@@ -214,15 +142,11 @@ function digContextAt(options: SearchOptions, state: PlanningState) {
   return {
     submergedAtEyes: head.kind === "loaded" && head.traits.liquid === "water",
     onGround: below.kind === "loaded" && !below.traits.empty && below.traits.liquid === null,
-    // Mining Fatigue is the dangerous direction: it makes a dig slower than
-    // the route priced it, so confirmation windows and progress checks fire on
-    // a movement that was always going to take longer.
     aquaAffinity: options.context.player.aquaAffinity,
     effects: options.context.player.effects,
   };
 }
 
-/** The nodes from the first step out of the root to `node`, in walking order. */
 function routeNodes(store: NodeStore, node: number): readonly number[] {
   const nodes: number[] = [];
   let cursor = node;
@@ -264,9 +188,6 @@ function buildPlan(
   let endpoint = route.length > 0 ? store.parent[route[0]!]! : node;
   for (const item of route) {
     const step = reconstructStep(options, store, item);
-    // Baritone's Path.postProcess cuts a path at the first movement that
-    // became impossible while calculation was running. The executor will
-    // replan from this valid prefix instead of trusting stale search state.
     if (step === null) break;
     steps.push(step);
     endpoint = item;
@@ -295,25 +216,11 @@ function buildPlan(
   });
 }
 
-/** What one attempt to cut a partial route yielded. */
 type SegmentAttempt =
   | { readonly kind: "segment"; readonly plan: RoutePlan }
-  /** A node was worth walking toward, but the movements to it no longer hold in the world. */
   | { readonly kind: "stale" }
-  /** Nothing has travelled far enough to be worth walking. */
   | { readonly kind: "none" };
 
-/**
- * Turn a partial-route selection into a committed segment, or refuse it.
- *
- * Baritone gives up rather than hand back a path that barely moves, and the
- * lowest-heuristic node is where that matters here. It is not a member of the
- * coefficient family, and with a target below it is reliably the node one step
- * up the column above that target — a tick of estimate bought with a movement
- * `maximumDrop` will not undo. Collection walked onto a canopy that way and
- * abandoned a drop and half a trunk. A `closest` that has genuinely travelled
- * is still worth committing; one that has not is refused.
- */
 function attemptSegment(
   options: SearchOptions,
   store: NodeStore,
@@ -322,35 +229,20 @@ function attemptSegment(
 ): SegmentAttempt {
   if (store.parent[selection.node] === NO_NODE) return { kind: "none" };
   if (selection.selectedBy === "closest" && !selection.travelled) return { kind: "none" };
-  // Keep the useful endpoint that earned this selection. A fixed prefix can
-  // end during a detour's initial retreat, where the next search cheaply walks
-  // straight back and repeats the same detour forever.
   const plan = buildPlan(options, store, selection.node, visited, false);
   return plan ? { kind: "segment", plan } : { kind: "stale" };
 }
 
-/**
- * One incremental A* search, advanced a slice at a time.
- *
- * Construction seeds the open set with the start state; `advance` expands
- * until the slice's budget is spent or something terminal is known, and
- * reports it as a `SearchUpdate`. The search owns its node store, its open
- * set, its arrival frontier, its progress selector, and its evidence
- * counters, and nothing outside it touches them.
- */
 export class IncrementalSearch {
   readonly #options: SearchOptions;
   readonly #now: () => number;
-  /** The goal with its heuristic scaled by the policy's weight; nothing reads `options.goal` after construction. */
   readonly #goal: SearchOptions["goal"];
   readonly #store = new NodeStore();
   readonly #open = new OpenSet(this.#store);
   readonly #arrivals = new ArrivalFrontier(this.#store);
   readonly #root: number;
   readonly #candidates: PartialRouteCandidates;
-  /** The lowest-estimate node expanded so far, ties to the cheaper route; what a failure points at. */
   #closest: number;
-  /** The cheapest goal-satisfying node generated so far, offered first when a partial route is cut. */
   #bestGoal = NO_NODE;
   #visited = 0;
   #generated = 1;
@@ -358,22 +250,12 @@ export class IncrementalSearch {
   #computeMs = 0;
   #outsideRadius: number | null = null;
   #cancelled = false;
-  /** Set the first time a timeout finds nothing worth walking, so that checkpoint is reported once. */
   #unavailablePartialRouteReported = false;
-  /** When the current slice began, and the checkpoint it will report if a timeout found no candidate. */
   #slice: { began: number; checkpoint: PartialRouteCheckpoint | undefined } = { began: 0, checkpoint: undefined };
 
   constructor(options: SearchOptions) {
     this.#options = options;
     this.#now = options.now ?? performance.now.bind(performance);
-    // Goals report ticks, the same unit as costs, so nothing is converted here.
-    // They used to report blocks and be scaled by the cheapest per-block edge,
-    // which is admissible and far too weak: the cheapest edge is a deep drop at
-    // about 2.85 ticks a block while ordinary travel costs four or five, so the
-    // estimate under-promised on nearly every real route. Worse, it flattened
-    // the axes — ten blocks up scored the same as ten blocks along, when it
-    // costs more than twice as much — and `cavern-ore-return` went from 13
-    // visited nodes to 6,230 and failed.
     this.#goal = options.goal;
     const heuristic = this.#goal.heuristic(options.start.node);
     this.#root = this.#store.add(
@@ -396,7 +278,6 @@ export class IncrementalSearch {
     this.#cancelled = true;
   }
 
-  /** Expand until this slice's budget is spent or something terminal is known. */
   advance(budget: PlanningBudget = {}): SearchUpdate {
     this.#slices += 1;
     this.#slice = { began: this.#now(), checkpoint: undefined };
@@ -407,8 +288,6 @@ export class IncrementalSearch {
     while (this.#open.size && expanded < maxExpansions && this.#now() - this.#slice.began < maxMs) {
       if (this.#cancelled) return { kind: "cancelled", evidence: this.#evidence() };
       const current = this.#open.pop();
-      // A queued node that a cheaper arrival has since superseded, or that
-      // the scaffold frontier has dominated, is skipped rather than deleted.
       if (store.finish[current] === null && !this.#arrivals.isLive(current)) continue;
       this.#visited += 1;
       expanded += 1;
@@ -442,7 +321,6 @@ export class IncrementalSearch {
     );
   }
 
-  /** Every exit charges this slice's compute time to the search before the update is built. */
   #finish(build: () => SearchUpdate): SearchUpdate {
     this.#computeMs += this.#now() - this.#slice.began;
     return build();
@@ -480,10 +358,6 @@ export class IncrementalSearch {
     };
   }
 
-  /**
-   * The short budget applies once a segment is worth walking; the long
-   * budget applies while nothing is. The radius clips the frontier separately.
-   */
   #limitReached(): SearchUpdate | undefined {
     const limits = this.#options.limits;
     if (!limits) return undefined;
@@ -547,7 +421,6 @@ export class IncrementalSearch {
     }
   }
 
-  /** Clip generated nodes before they can enter either the open set or a partial plan. */
   #withinRadius(x: number, y: number, z: number): boolean {
     const maximum = this.#options.limits?.maximumRadius;
     if (maximum === undefined) return true;
@@ -558,7 +431,6 @@ export class IncrementalSearch {
     return false;
   }
 
-  /** Ask the catalogue for every transition out of `current`; queue the ones that improve on a known arrival. */
   #expand(current: number): void {
     const { context } = this.#options;
     const store = this.#store;
@@ -568,8 +440,6 @@ export class IncrementalSearch {
     const finish = this.#goal.finish?.(state, context, digContext);
     if (finish && this.#withinRadius(finish.to.x, finish.to.y, finish.to.z)) {
       const cost = store.cost[current]! + finish.cost;
-      // A terminal excavation changes the world without changing feet. It
-      // competes in the queue, but is not another arrival at that feet cell.
       const terminal = store.add(
         blockKey(finish.to),
         finish.state,
@@ -584,8 +454,6 @@ export class IncrementalSearch {
       this.#open.push(terminal);
       this.#generated += 1;
     }
-    // The catalogue's rows are read by index, and a movement is only made for
-    // a row that improves on a known arrival; about half of them do not.
     const movements = context.catalogue.generate(state, context, digContext);
     for (let index = 0; index < movements.length; index += 1) {
       const x = movements.toX[index]!;
@@ -595,9 +463,6 @@ export class IncrementalSearch {
       const key = packKey(x, y, z);
       const cost = store.cost[current]! + movements.cost[index]!;
       if (this.#arrivals.dominated(key, movements.remainingScaffolds[index]!, cost)) continue;
-      // Only now is the row's sight settled: whether its digs can be seen is
-      // the dear part of a dig and can only refuse the row, never reprice it,
-      // so the rows a known arrival beats are never asked.
       if (!movements.settle(index)) continue;
       this.#generated += 1;
       const arrival = movements.movement(index).state;

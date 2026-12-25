@@ -1,8 +1,3 @@
-/**
- * The collect_mob_drop test world: a bot with loaded mobs and one counted
- * drop, a pursuit that walks straight to each, and effects that script the
- * fights. Shared by the hunt's own tests and its shield-gate tests.
- */
 import type { Bot } from "mineflayer";
 import assert from "node:assert/strict";
 import { Vec3 } from "vec3";
@@ -28,12 +23,10 @@ export function mob(id: number, entityType: number, name: string, x: number, kin
   } as Entity;
 }
 
-/** A plain hunt for one white wool: no spawner camp and no observation window. */
-export function huntRequest(mobName: string, allowWithoutShield = false): HuntMobRequest {
-  return { campSpawner: false, allowWithoutShield, observeForMs: 0, mobName, dropName: "white_wool", count: 1 };
+export function huntRequest(mobName: string): HuntMobRequest {
+  return { campSpawner: false, observeForMs: 0, mobName, dropName: "white_wool", count: 1 };
 }
 
-/** A bot beside `targets` whose inventory counts `inventory.count` white wool and nothing else. */
 export function huntBot(targets: readonly Entity[], inventory: { count: number }, health = 20): Bot {
   const bot = botFixture(
     { position: new Vec3(0, 64, 0), entities: Object.fromEntries(targets.map((target) => [target.id, target])) },
@@ -45,25 +38,14 @@ export function huntBot(targets: readonly Entity[], inventory: { count: number }
     },
   );
   bot.entity.id = 0;
-  // The wool count is scripted: the hunt's effects credit a drop by raising it.
   bot.inventory.count = (itemId: number) => (itemId === registry.itemsByName.white_wool!.id ? inventory.count : 0);
   bot.inventory.emptySlotCount = () => 36;
   return bot;
 }
 
-/**
- * A pursuit that reaches every matching loaded mob in turn, nearest first.
- *
- * The walk itself is the hunt process's own subject, tested against a fake
- * route in `hunt-process.test.ts`. What these tests ask is what the action
- * makes of each thing the pursuit can report, so this stands in for the walk
- * and for nothing else.
- */
 export function pursueLoaded(bot: Bot): HuntMobDependencies["pursue"] {
   return async (pursuit) => {
     const retired = new Set<number>();
-    // The real process's rule: an unreachable fight is a stop on that target,
-    // and a second stop gives it up.
     type Sighting = {
       readonly id: number;
       readonly position: { x: number; y: number; z: number };
@@ -99,8 +81,6 @@ export function pursueLoaded(bot: Bot): HuntMobDependencies["pursue"] {
       if (previous?.id !== target.id)
         pursuit.onTargetChanged?.({ previous, selected: target, reason: selectionReason });
       previous = target;
-      const refused = pursuit.preflight?.(bot.entities[target.id]!);
-      if (refused) return { status: "capability_blocked", reason: describe(refused, target) };
       const engagement = await pursuit.engage(target.id);
       if (engagement.kind === "stopped") return { status: "stopped", reason: describe(engagement.reason, target) };
       if (engagement.kind === "unreachable") {
@@ -138,10 +118,6 @@ export function died(attacks: number, x: number): TargetEngagement {
   return { outcome: outcome("died", attacks), deathPosition: { x, y: 64, z: 0 } };
 }
 
-/**
- * Hunt effects that play `engagements` in order, credit one drop to
- * `inventory` per collected death, and sweep `swept` other drops after each.
- */
 export function dependencies(
   bot: Bot,
   inventory: { count: number },
@@ -167,12 +143,10 @@ export function dependencies(
     },
     sweepDropsAfterDeath: async () => swept,
     gatherLoadedDrops: async () => 0,
-    shieldPermitted: () => true,
   };
 }
 
 export const fakeNavigation = { cancel: () => undefined } as unknown as NavigationRuntime;
-/** A combat controller that loses every target and hands off safely. */
 export const fakeCombat: CombatController = {
   resourceRefusal: () => null,
   policy: new SurvivalPolicyState({} as Bot),

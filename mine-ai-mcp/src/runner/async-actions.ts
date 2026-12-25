@@ -56,7 +56,6 @@ function execution(record: RecordData): Execution {
 function reason(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 function refused(code: string, error: string): Refusal { return { state: "refused", code, error }; }
 
-/** Durable execution rows are separate from the log of individual MCP calls. */
 export class ExecutionStore {
   constructor(private readonly data: SqlBotData, private readonly botId: string) {}
   load(): RecordData[] {
@@ -72,7 +71,6 @@ export class ExecutionStore {
   }
 }
 
-/** One logical execution service per bot, shared by disposable MCP connections. */
 export class AsyncActions {
   readonly #records = new Map<string, Execution>();
   readonly #submissions = new Map<string, Execution>();
@@ -87,10 +85,12 @@ export class AsyncActions {
     for (const record of store?.load() ?? []) {
       if (!record.terminal) {
         const last = record.checkpoint?.progress;
+        const request = record.checkpoint?.request;
         record.terminal = {
           output: {
             action: record.action, durationMs: last?.elapsedMs ?? 0,
             result: { kind: "runtime_failure", status: "failed", error: "[RUNTIME_INTERRUPTED] Previous runtime ended before recording settlement. World effects are unknown; execution was not replayed." },
+            ...(request ? { request: { ...request, state: { kind: "returned" } } } : {}),
             ...(last ? { progress: { ...last, state: "settled",
               positionAgeMs: last.positionSampledAt ? Math.max(0, Date.now() - Date.parse(last.positionSampledAt)) : null,
               movementCoverage: { complete: false, discontinuities: [...last.movementCoverage.discontinuities, "runtime_interrupted"] } } } : {}),
@@ -135,7 +135,6 @@ export class AsyncActions {
     this.#records.set(record.actionId, admitted);
     this.#submissions.set(record.submissionId, admitted);
     this.#active = admitted;
-    // Calling run synchronously reserves the physical runner before another admission can interleave.
     const outcome = this.run(action, input, undefined, requestId, record.actionId);
     record.checkpoint = this.#live(admitted);
     admitted.dirty = true;

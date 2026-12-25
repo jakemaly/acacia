@@ -1,11 +1,3 @@
-/**
- * One navigation run, from admission to settled outcome.
- *
- * Every test here drives `createNavigator().startRun` against the fake bot,
- * so the navigator's admission and cleanup and the run's search, execution,
- * and revision are proven together, as they run. What `runNavigation` adds
- * on top has its own test in `../navigate.test.ts`.
- */
 import type { Goal } from "../goals/goal.js";
 import { exactBlockGoal, itemPickupGoal, nearEntityGoal, nearGoal } from "../goals/index.js";
 import type { PlannedStep } from "../movements/movement.js";
@@ -15,6 +7,7 @@ import type { NavigationObservation } from "../world/world.js";
 import { createNavigator } from "./navigator.js";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MessageChannel } from "node:worker_threads";
 import { botFixture } from "../../test-support/bot.js";
 import {
   countingTelemetry,
@@ -27,10 +20,7 @@ import {
 import { createMovementCatalogue, type MovementCatalogue } from "../movements/catalogue.js";
 
 const walking = () => createMovementPolicy({ allowSprinting: false });
-/** Commit as soon as there is a segment worth walking, so a run is made of continuations rather than one route. */
 const EARLY_COMMIT = { primaryTimeoutMs: 0, failureTimeoutMs: 1_000 } as const;
-
-// ── Admission, stopping, and cleanup ─────────────────────────────────────────
 
 test("the service admits one run and settles from observed final state", async () => {
   const world = flatWorld();
@@ -48,7 +38,6 @@ test("the service admits one run and settles from observed final state", async (
   assert.equal(actuator.current.position.x, 2.5);
   assert.equal(navigator.running, false);
   assert.equal(world.listenerCount, 0);
-  // Measured after cleanup, so a leak would show here rather than being hidden.
   assert.deepEqual(outcome.evidence.cleanup, { listeners: 0, controls: 0, expectations: 0 });
 });
 
@@ -86,7 +75,6 @@ test("a run stops in the words of whoever asked, before it moves, and a timeout 
   assert.equal(byOperator.evidence.cleanup.listeners, 0);
 });
 
-/** Each row breaks one thing a run depends on; the run must still release the navigator and say what failed. */
 const BROKEN = [
   {
     name: "a failed control release",
@@ -96,7 +84,6 @@ const BROKEN = [
       };
     },
     message: "control release failed",
-    /** A release that throws is still followed by the run reporting its cleanup and settlement. */
     reports: ["cleanup_completed", "run_settled"],
   },
   {
@@ -246,11 +233,6 @@ test("an arrival cancelled by observed pickup is stopped rather than an internal
 });
 
 test("a plan-ahead search that meets the goal leaves the arrival to the route still being walked", async () => {
-  // A blaze rod rolled into reach while a partial pickup route was walked. The
-  // plan-ahead search saw the goal met and ran the pickup arrival itself, beside
-  // the step that still owned the body. The pickup was then observed, its
-  // arrival rejected with the stop's reason, and nothing awaited that search
-  // until the step came back: an unhandled "pickup_observed" ended the client.
   const stop = new AbortController();
   let stepping = false;
   const arrivals: string[] = [];
@@ -261,7 +243,6 @@ test("a plan-ahead search that meets the goal leaves the arrival to the route st
     }
     override async prepareMovement(step: PlannedStep, _token?: unknown, signal?: AbortSignal) {
       stepping = true;
-      // The drop rolls to where the body is before the step reports itself done.
       this.arrive(step.to, movingEntityObservation(step.to.x, step.to.x));
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 30);
@@ -276,8 +257,6 @@ test("a plan-ahead search that meets the goal leaves the arrival to the route st
     policy: walking(),
     signal: stop.signal,
     searchLimits: EARLY_COMMIT,
-    // The pickup arrival steers toward the item tick by tick, so it is still
-    // waiting on its signal when the inventory proves the pickup.
     onArrival: async ({ signal }) => {
       arrivals.push(stepping ? "while walking" : "after the route");
       stop.abort("pickup_observed");
@@ -297,8 +276,6 @@ test("a plan-ahead search that meets the goal leaves the arrival to the route st
 });
 
 test("a plan-ahead search that throws while its segment is walked settles the run as an internal error", async () => {
-  // Nothing awaits a plan-ahead search until its segment has been walked, so
-  // its failure must wait there rather than escape as an unhandled rejection.
   class SlowStepBot extends FakeNavigationBot {
     override async prepareMovement(step: PlannedStep) {
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -340,8 +317,6 @@ test("a plan-ahead search that throws while its segment is walked settles the ru
   assert.equal(navigator.running, false);
 });
 
-// ── Continuing under one run ─────────────────────────────────────────────────
-
 test("a non-terminal arrival continues under the same navigation run", async () => {
   const actuator = new FakeNavigationBot();
   let destination = 1;
@@ -379,6 +354,39 @@ test("a non-terminal arrival continues under the same navigation run", async () 
   assert.equal(counts.replans, 0);
 });
 
+test("immediate arrival continuations let a timer deliver cancellation", async () => {
+  const world = flatWorld();
+  const navigator = createNavigator({ world, bot: new FakeNavigationBot() });
+  const channel = new MessageChannel();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let arrivals = 0;
+  let cancelledAt = 0;
+  channel.port2.once("message", () => {
+    cancelledAt = arrivals;
+    navigator.cancelActive("server observation cancelled the route");
+  });
+  try {
+    const result = await settle(navigator, {
+      goal: exactBlockGoal({ x: 0, y: 63, z: 0 }),
+      policy: walking(),
+      onArrival: () => {
+        if (++arrivals === 1) timer = setTimeout(() => channel.port1.postMessage("cancel"), 0);
+        return arrivals < 512 ? { kind: "continue" } : { kind: "completed" };
+      },
+    });
+    assert.equal(result.kind, "stopped");
+    if (result.kind === "stopped") assert.equal(result.reason, "server observation cancelled the route");
+    assert.ok(cancelledAt >= 1 && cancelledAt < 512);
+    assert.equal(arrivals, cancelledAt);
+    assert.equal(navigator.running, false);
+    assert.equal(world.listenerCount, 0);
+  } finally {
+    clearTimeout(timer);
+    channel.port1.close();
+    channel.port2.close();
+  }
+});
+
 test("a calculation failure can revise a process goal under the same navigation run", async () => {
   let destination = 5;
   let runs = 0;
@@ -411,15 +419,10 @@ test("a calculation failure can revise a process goal under the same navigation 
   assert.equal(outcome.kind, "completed");
   assert.equal(runs, 1);
   assert.deepEqual(failures, ["continue"]);
-  // The revised goal is already satisfied where the bot stands, so nothing is searched again.
   assert.equal(counts.searches, 1);
 });
 
 test("the next segment is searched for while the current one is being walked", async () => {
-  // Baritone plans ahead for the same reason: a search that runs while the bot
-  // is walking costs nothing it was going to spend standing still. The proof is
-  // ordering — the continuation must be under way before the segment it follows
-  // has finished being executed, not afterwards.
   const actuator = new FakeNavigationBot();
   actuator.current = observation(-5);
   const order: string[] = [];
@@ -450,10 +453,6 @@ test("the next segment is searched for while the current one is being walked", a
   await settle(navigator, { goal: nearGoal({ x: 5, y: 63, z: 0 }, 0), policy: walking(), searchLimits: EARLY_COMMIT });
   assert.equal(holding, false);
 
-  // Serially every search is separated from the next by the segment it produced:
-  // `search, committed, step..., search`. Planning ahead starts the follow-up as
-  // soon as the segment is in hand, so two searches meet with no execution
-  // between them — which cannot happen while searching and walking take turns.
   const overlapped = order.some(
     (entry, index) => entry.startsWith("search:") && (order[index + 1] ?? "").startsWith("search:"),
   );
@@ -474,23 +473,15 @@ class OvershootingBot extends FakeNavigationBot {
 }
 
 test("a continuation the bot did not arrive at is stopped, not waited for", async () => {
-  // The plan-ahead search runs under the larger budget. When the route ends
-  // somewhere other than where that search assumed, its answer is useless and
-  // the run must not stand still until it is finished. The proof is how many
-  // slices the continuation gets: a stopped search ends within one slice of
-  // the route ending, while an awaited one runs to its answer.
   const actuator = new OvershootingBot(2);
   actuator.current = observation(-5);
   const real = createMovementCatalogue();
   let slow = false;
-  // Each expansion of the continuation costs more than a slice's budget, so an
-  // awaited continuation would need one slice per node on the way to the goal.
   const catalogue: MovementCatalogue = {
     generate(state, context, digContext) {
       if (slow) {
         const until = performance.now() + 20;
         while (performance.now() < until) {
-          /* burn one slice */
         }
       }
       return real.generate(state, context, digContext);
@@ -506,8 +497,6 @@ test("a continuation the bot did not arrive at is stopped, not waited for", asyn
     createId: () => "abandoned",
     telemetry: onEvent((event) => {
       if (event.kind === "search_started") {
-        // Only the first continuation is under test; the replanned route
-        // starts a second, legitimate one that is walked to and used.
         if (event.reason === "segment_continuation" && continuationId === null) continuationId = event.searchId;
         slow = event.searchId === continuationId;
       }
@@ -550,8 +539,6 @@ test("a failed plan-ahead search recalculates inline from the reached endpoint",
   assert.ok(counts.replans >= 1);
 });
 
-// ── A goal that changes while the run is under way ───────────────────────────
-
 function movingEntityObservation(playerX: number, targetX: number): NavigationObservation {
   return {
     ...observation(playerX),
@@ -589,11 +576,6 @@ class MovingEntityBot extends FakeNavigationBot {
   }
 }
 
-/**
- * The target moves, or vanishes, on the first search slice. A search limit
- * that expires on the first node makes the stale answer the only one on
- * offer, and the revised goal must win over it.
- */
 const PLANNING_REVISIONS = [
   { change: "moves nearby", target: 4, searchLimits: undefined, expect: { kind: "completed", slices: null, x: null } },
   {
@@ -637,21 +619,12 @@ test("a goal revised during planning keeps a route whose terminal state still sa
 });
 
 test("a target oscillating between two cells is not mistaken for a repeated search", async () => {
-  // A dropped item can cross a cell boundary and cross back while the bot is
-  // still planning and has not moved. Each abandoned search used to leave its
-  // identity behind, so the third round matched the first and the run failed
-  // with `repeated_search` having never taken a step. Removing the settling
-  // wait before pickup made that reachable in ordinary play.
   const actuator = new MovingEntityBot();
   let flips = 0;
   const navigator = createNavigator({
     world: flatWorld(),
     bot: actuator,
     createId: () => "oscillating-goal",
-    // Each flip must meet a finished search. On the wall clock a loaded
-    // machine split the first search over its 8 ms slice, the flip landed
-    // mid-search, and the target was back in its first cell before a route
-    // was committed: two flips, and the repeat never arose.
     now: () => 0,
     telemetry: onEvent((event) => {
       if (event.kind !== "search_slice" || flips >= 4) return;
@@ -660,16 +633,9 @@ test("a target oscillating between two cells is not mistaken for a repeated sear
     }),
   });
   const outcome = await settle(navigator, {
-    // The two cells lie on opposite sides of the bot, so no stance on a route
-    // to one reaches the item at the other and a flip genuinely invalidates
-    // the route it was planned for. A goal both satisfy would simply retain
-    // the plan and never reach the ledger this guards.
     goal: itemPickupGoal({ id: 7 }),
     policy: walking(),
   });
-  // Three flips is the smallest number that returns the target to its first
-  // cell, which is the repeat the guard has to tell apart; every search here
-  // finishes in one slice, so all four happen before arrival.
   assert.equal(flips, 4);
   assert.equal(outcome.kind, "completed");
 });
@@ -754,8 +720,6 @@ test("a discovered target replaces a partial exploration route that now leads aw
   assert.equal(actuator.current.position.x, -2.5);
 });
 
-// ── Movement that does not go to plan ────────────────────────────────────────
-
 test("a movement failure that reaches a new checkpoint stabilizes through a replacement search", async () => {
   class RecoveringBot extends FakeNavigationBot {
     failedOnce = false;
@@ -814,7 +778,6 @@ test("a calculation that fails after a movement failure reports what it was repl
     createNavigator({ world: flatWorld(), bot: new ToollessBot(), createId: () => "replan-after-failure" }),
     {
       goal: exactBlockGoal({ x: 3, y: 63, z: 0 }),
-      // Once the tool is gone, no step is affordable: the replan has nowhere to go.
       policy: createMovementPolicy({
         allowSprinting: false,
         decideStep: () =>
@@ -831,13 +794,10 @@ test("a calculation that fails after a movement failure reports what it was repl
 
 test("each search plans with the scaffold the policy offers when that search starts", async () => {
   const world = flatWorld();
-  // A four-block chasm across the whole world: no jump, drop, dig, or detour crosses it, only a bridge.
   for (const x of [1, 2, 3, 4])
     for (let z = -5; z <= 5; z += 1) for (const y of [59, 60, 61, 62]) world.load({ x, y, z }, { stateId: 0 });
   const bot = new FakeNavigationBot();
   bot.current = { ...observation(), inventory: new Map([[2, 4]]) };
-  // The production policy reads its scaffold from the live inventory; the run
-  // must read it when a search starts, not when the policy was made.
   let offered: { itemType: number; stateId: number } | null = null;
   const policy = Object.freeze({
     ...createMovementPolicy({ allowSprinting: false, allowParkour: false }),
@@ -864,9 +824,6 @@ test("each search plans with the scaffold the policy offers when that search sta
 
 test("a run pushed back to where it began reports no progress after three routes", async () => {
   let executed = 0;
-  // Every route walks to its cell and completes, and something moves the bot
-  // back before the next observation, as water flow did beside a drop. The
-  // inventory changes each time, so this is not the same search twice.
   class PushedBackBot extends FakeNavigationBot {
     override async prepareMovement(step: PlannedStep) {
       executed += 1;
@@ -891,13 +848,6 @@ test("a run pushed back to where it began reports no progress after three routes
 });
 
 test("lava arriving beside a committed route replans it before the bot walks past", async () => {
-  // pathfinder/flowing-lava-course, Spreader (lava-proof t00001): a cup's lava
-  // landed at 332,-59,0 beside the route already committed through 332,-1. It
-  // touched no cell the route read, so nothing replanned, and the bot walked
-  // on past lava that fills 332,-1 on its next update. Here lava lands beside
-  // the third cell of a straight walk while the first step is under way. Spent
-  // lava (the Collector's, beside the cell it was digging from) refuses no
-  // step, and the route walks on.
   const lavaState = botFixture().registry.blocksByName.lava!.minStateId;
   const walk = async (level: number) => {
     const world = flatWorld();
@@ -978,12 +928,7 @@ test("a timed-out calculation carries its actual search statistics to the caller
   assert.ok(result.failure.search.computeMs >= 0);
 });
 
-// ── The registered step field ────────────────────────────────────────────────
-
 test("each search freezes one step field snapshot, and a request may opt out of the field altogether", async () => {
-  // Every search's reads land in the bucket opened when it started, so a
-  // snapshot leaking from one search into another shows up as two fingerprints
-  // in one bucket.
   const buckets: Array<Set<string>> = [];
   let snapshots = 0;
   const { counts, telemetry } = countingTelemetry((event) => {
@@ -1009,15 +954,11 @@ test("each search freezes one step field snapshot, and a request may opt out of 
   assert.equal(outcome.kind, "completed");
   if (outcome.kind !== "completed") return;
   assert.ok(counts.searches > 1, `expected several searches, saw ${counts.searches}`);
-  // Asked once per search: not once per run, which two live searches would
-  // share, and not once per cell, which would let a mob move mid-search.
   assert.equal(snapshots, counts.searches);
   for (const [index, used] of buckets.entries()) {
     assert.ok(used.size <= 1, `search ${index} read ${used.size} snapshots: ${[...used].join(", ")}`);
   }
 
-  // What combat's approach, cover, and evade routes say. They walk toward the
-  // thing the field prices, so the provider is never consulted for them.
   const asked = snapshots;
   await settle(navigator, { goal: nearGoal({ x: 3, y: 63, z: 0 }, 0), policy: walking(), stepField: null });
   assert.equal(snapshots, asked);
@@ -1031,9 +972,6 @@ test("the step field's fingerprint is part of a search's identity", async () => 
   });
   navigator.setStepFieldProvider(() => ({ costAt: () => 0, fingerprint: "zombie@2,63,0" }));
   const outcome = await settle(navigator, {
-    // A cell outside the loaded world, so the search reports no path, and a
-    // process that asks to carry on regardless: the run then plans the very
-    // same question a second time, which is the repeat the identity catches.
     goal: exactBlockGoal({ x: 20, y: 63, z: 0 }),
     policy: walking(),
     onCalculationFailure: () => ({ kind: "continue" }),
@@ -1044,12 +982,8 @@ test("the step field's fingerprint is part of a search's identity", async () => 
   assert.equal(outcome.failure.kind, "no_progress");
   if (outcome.failure.kind !== "no_progress") return;
   assert.equal(outcome.failure.reason, "repeated_search");
-  // A field that has moved is a different question, not the run going in
-  // circles, so the fingerprint has to be in the identity that says so.
   assert.match(outcome.failure.observation, /\|field:zombie@2,63,0$/);
 });
-
-// ── The bot is not where the search thought ──────────────────────────────────
 
 for (const displacement of ["airborne", "different_cell", "within_cell"] as const) {
   test(`stationary search revalidates its start after ${displacement} motion`, async () => {

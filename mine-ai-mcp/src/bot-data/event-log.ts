@@ -33,7 +33,6 @@ const playerDeathPayloadSchema = z.strictObject({
     y: z.number(),
     z: z.number(),
   }),
-  /** The server's own account of what killed the bot, as the chat line reads; null when none arrived. */
   cause: z.string().nullable(),
 });
 
@@ -54,7 +53,6 @@ const playerDimensionChangePayloadSchema = z.strictObject({
   }),
 });
 
-/** The bot arrived in another dimension, through a portal or by being moved there. */
 const playerDimensionChangeEventInputSchema = z.strictObject({
   type: z.literal("player_dimension_change"),
   observedAt: z.string().min(1),
@@ -103,12 +101,6 @@ export type BotEventInput = z.output<typeof botEventInputSchema>;
 
 const storedEventFields = { eventId: z.number().int().positive(), botId: z.string().min(1) };
 
-/**
- * An event as read back: exactly what `recordEvent` accepts, plus its id and
- * owner. Event types that are no longer written are not readable either; a
- * store written before they were retired carries an older schema version and
- * is refused when it opens (see `SQL_BOT_DATA_SCHEMA_VERSION`).
- */
 export const botEventSchema = z.discriminatedUnion("type", [
   equipmentEventInputSchema.extend(storedEventFields),
   survivalEventInputSchema.extend(storedEventFields),
@@ -126,7 +118,6 @@ export const notificationSummarySchema = z.strictObject({
 });
 export type NotificationSummary = z.output<typeof notificationSummarySchema>;
 
-/** Append one typed observation to the durable event chronology. */
 export function recordEvent(data: SqlBotData, botId: string, input: BotEventInput): BotEvent {
   const owner = eventBotId(botId);
   const event = botEventInputSchema.parse(input);
@@ -158,7 +149,6 @@ export function recordEvent(data: SqlBotData, botId: string, input: BotEventInpu
   }, { name: "recordEvent" });
 }
 
-/** Read the compact notice selected by notification policy without advancing the event cursor. */
 export function readNotificationSummary(data: SqlBotData, botId: string): NotificationSummary {
   const owner = eventBotId(botId);
   const unread = data.read(
@@ -187,7 +177,6 @@ export function readNotificationSummary(data: SqlBotData, botId: string): Notifi
       .reverse()
       .map((row) => {
         const summary = String(row.summary);
-        // Reflex previews need enough room for the interruption and observed vitals.
         const limit = row.event_type === "survival_outcome" ? 200 : 40;
         return summary.length <= limit ? summary : `${summary.slice(0, limit)}...`;
       }),

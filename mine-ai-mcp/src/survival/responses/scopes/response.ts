@@ -59,8 +59,6 @@ export function answeredResponses(
   return new Set(answeredResponseEntries(bot, policy, survival).keys());
 }
 
-/** The same exclusions by the entry that answered each, for a caller that
- * also records which failure excluded the response. */
 export function answeredResponseEntries(
   bot: Bot,
   policy: () => Readonly<Pick<SurvivalPolicy, "combat" | "food">>,

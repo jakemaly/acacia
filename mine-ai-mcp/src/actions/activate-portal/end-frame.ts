@@ -10,7 +10,6 @@ export interface EndPortalFrame {
   readonly interior: readonly Vec3[];
 }
 
-/** Twelve inward-facing sockets around a three-by-three opening; corners are absent. */
 export function endFrameAt(center: Vec3): EndPortalFrame {
   const sockets: EndPortalFrame["sockets"][number][] = [];
   const interior: Vec3[] = [];
@@ -38,7 +37,6 @@ export function endFrameIntact(bot: Bot, frame: EndPortalFrame): boolean {
 }
 
 export function findEndFrame(bot: Bot, target: Vec3): EndPortalFrame | null {
-  // The named socket can be any of the three sockets on any side.
   for (const dx of [-2, -1, 0, 1, 2])
     for (const dz of [-2, -1, 0, 1, 2]) {
       if ((Math.abs(dx) === 2) === (Math.abs(dz) === 2)) continue;
@@ -48,7 +46,6 @@ export function findEndFrame(bot: Bot, target: Vec3): EndPortalFrame | null {
   return null;
 }
 
-/** Keep the player's entire 0.6-block-wide body outside the opening, even above it. */
 export function outsideEndOpening(frame: EndPortalFrame, feet: Position3): boolean {
   const { center } = frame;
   return (

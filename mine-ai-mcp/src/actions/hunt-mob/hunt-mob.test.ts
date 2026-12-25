@@ -4,6 +4,8 @@ import test from "node:test";
 import { Vec3 } from "vec3";
 import type { NavigationRuntime } from "../../navigation/index.js";
 import { hunt } from "../../navigation/processes/hunting/hunt-process.js";
+import { SpawnerCamp } from "./spawner-camp.js";
+import { MemoryWorld } from "../../navigation/world/memory-world.js";
 import { ActionRunner } from "../../runner/action-runner.js";
 import type { CombatController } from "../../survival/index.js";
 import { Budgets } from "../../survival/state/budgets.js";
@@ -27,13 +29,10 @@ import {
   formatHuntMobResult,
   gatherLoadedDrops,
   huntMob,
+  huntMobDependencies,
   type HuntMobDependencies,
 } from "./hunt-mob.js";
 
-// A wound during the fight is combat's to answer: for a hostile quarry that
-// is health recovery, for a passive one it is nothing at all. Either way the
-// hunt's own fight boundary must not cancel the engagement, and the outcome
-// combat reports is the one the hunt keeps.
 test("a wound mid-engagement is left to combat and its terminal evidence is kept", async () => {
   const rows = [
     { quarry: mob(7, 1, "blaze", 2, "Hostile mobs"), reported: outcome("capability_blocked", 2, { reason: "recovery", observation: "No food remains." }) },
@@ -57,6 +56,54 @@ test("a wound mid-engagement is left to combat and its terminal evidence is kept
     assert.equal(bot.listenerCount("health"), 0, name);
     assert.equal(bot.listenerCount("entityDead"), 0, name);
   }
+});
+
+test("hunt checkpoints sample distance only for a currently valid selected quarry", async () => {
+  const inventory = { count: 0 };
+  const bot = huntBot([], inventory);
+  const sheep = mob(7, bot.registry.entitiesByName.sheep!.id, "sheep", 12);
+  bot.entities[sheep.id] = sheep;
+  let selected!: () => void;
+  const ready = new Promise<void>((resolve) => { selected = resolve; });
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const action = createCollectMobDropAction(bot, fakeNavigation, fakeCombat, createDiscardedItems(), {
+    ...dependencies(bot, inventory, []),
+    pursue: async (pursuit) => {
+      pursuit.onTargetChanged?.({ previous: null, selected: { id: sheep.id, position: { x: 12, y: 64, z: 0 }, distance: 12 }, reason: "initial" });
+      selected();
+      await waiting;
+      return { status: "no_targets", reason: null };
+    },
+  });
+  const runner = new ActionRunner();
+  const pending = runner.run({ ...action, execution: { kind: "resumable_task" } },
+    { mob_name: "sheep", drop_name: "white_wool", count: 1, observe_for_ms: 100 });
+  await ready;
+  const checkpoint = () => runner.request()?.evidence?.checkpoint as { phase: string; selectedTargetDistance: number | null };
+  assert.equal(checkpoint().selectedTargetDistance, 12);
+  sheep.position = new Vec3(3, 68, 0);
+  assert.equal(checkpoint().selectedTargetDistance, 5, "samples current three-dimensional separation");
+  sheep.isValid = false;
+  assert.equal(checkpoint().selectedTargetDistance, null, "a stale selected ID is not a sighting");
+  sheep.isValid = true;
+  delete bot.entities[sheep.id];
+  assert.equal(checkpoint().selectedTargetDistance, null, "an unloaded selected target has no distance");
+  bot.entities[sheep.id] = sheep;
+  sheep.entityType = bot.registry.entitiesByName.cow!.id;
+  assert.equal(checkpoint().selectedTargetDistance, null, "a reused ID for another species is not the quarry");
+  sheep.entityType = bot.registry.entitiesByName.sheep!.id;
+  sheep.position = new Vec3(Number.NaN, 64, 0);
+  assert.equal(checkpoint().selectedTargetDistance, null, "invalid positions do not enter telemetry");
+  sheep.isValid = false;
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checkpoint().phase, "observing");
+  sheep.isValid = true;
+  sheep.position = new Vec3(3, 68, 0);
+  assert.equal(checkpoint().selectedTargetDistance, null, "observation mode does not reuse a sticky target");
+  sheep.isValid = false;
+  await pending;
 });
 
 test("quota attainment waits for handoff and cannot report success when withdrawal is unsafe", async () => {
@@ -141,7 +188,6 @@ for (const gainedDuringReflex of [false, true])
       budgets,
     );
     const runner = new ActionRunner();
-    // The window is the request's own, so a short one lapses for real.
     const pending = runner.run(
       { ...action, execution: { kind: "resumable_task" } },
       { mob_name: "sheep", drop_name: "white_wool", count: 1, observe_for_ms: 30 },
@@ -149,7 +195,6 @@ for (const gainedDuringReflex of [false, true])
     await new Promise((resolve) => setImmediate(resolve));
     const original = runner.request();
     assert.equal(budgets.snapshot()[0]?.name, "quarry_observation");
-    // The reflex outlasts the whole 30 ms observation window.
     const claim = runner.claim("hunger_reflex", "Eating while awaiting quarry", async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       if (gainedDuringReflex) inventory.count++;
@@ -207,9 +252,6 @@ for (const { reflexGain, dropName } of [
         mob_name: dropName === "arrow" ? "skeleton" : "sheep",
         drop_name: dropName,
         count: 2,
-        // The subject here is the arrow hunt's bow reserve, not the shield gate
-        // a shieldless skeleton hunt would otherwise be refused by.
-        allow_without_shield: true,
       },
     );
     await firstRun;
@@ -232,9 +274,6 @@ for (const { reflexGain, dropName } of [
 }
 
 test("a hunt resumed with its drop in hand succeeds although its shield broke meanwhile", async () => {
-  // .mine-labs/hunts-run14b 2026-10-20T22-05-26-941Z-t00001: the rod was
-  // taken, a reflex fight broke the shield, and the resumed hunt's shield gate
-  // refused the next approach and returned shield_required, rod in hand.
   const inventory = { count: 0 };
   const bot = huntBot([], inventory);
   const shield = { name: "shield" } as unknown as ReturnType<typeof bot.inventory.items>[number];
@@ -267,6 +306,41 @@ test("a hunt resumed with its drop in hand succeeds although its shield broke me
   assert.equal(claim.kind, "claimed");
   const output = await pending;
   assert.equal(output.result.status, "succeeded");
+});
+
+test("the real pursuit does not select a cube that has gone down to a lava shore", async () => {
+  const inventory = { count: 0 };
+  const type = minecraftData("1.21.4").entitiesByName.magma_cube.id;
+  const cube = mob(7, type, "magma_cube", 6, "Hostile mobs");
+  cube.position.y = 50;
+  const bot = huntBot([cube], inventory);
+  const world = new MemoryWorld();
+  world.load({ x: 7, y: 49, z: 0 }, { stateId: 102, collisionShapes: [], traits: { liquid: "lava", empty: true } });
+  let approached = 0;
+  const navigation = {
+    ...fakeNavigation,
+    world,
+    navigate: async () => {
+      approached++;
+      throw new Error("The hunt must not walk after a cube at a lava shore below");
+    },
+  } as NavigationRuntime;
+  let engaged = 0;
+  const combat = {
+    ...fakeCombat,
+    policy: new SurvivalPolicyState(bot),
+    engage: async (...args: Parameters<typeof fakeCombat.engage>) => {
+      engaged++;
+      return fakeCombat.engage(...args);
+    },
+  };
+  const result = await huntMob(bot, huntRequest("magma_cube"), {}, {
+    ...dependencies(bot, inventory, []),
+    pursue: huntMobDependencies(bot, navigation, combat).pursue,
+  });
+  assert.equal(approached, 0);
+  assert.equal(engaged, 0);
+  assert.equal(result.hunt.targetsEngaged, 0);
 });
 
 test("a terminal reflex interruption returns the hunt's uncollected drop sightings", async () => {
@@ -516,10 +590,8 @@ test("reports the controller's verdict when a fight ends without a kill", async 
   const bot = huntBot([target], inventory);
   const result = await huntMob(
     bot,
-    huntRequest("blaze", true),
+    huntRequest("blaze"),
     {},
-    // An unreachable fight is a stop on that target, not on the hunt: the one
-    // loaded blaze is tried twice before the hunt gives it up.
     dependencies(bot, inventory, [
       {
         outcome: outcome("unreachable", 0, { observation: "Combat approach stopped: no route.", projectileGuards: 2 }),
@@ -571,7 +643,7 @@ test("a wounded hunt delegates recovery to the engagement instead of refusing th
   let engaged = 0;
   const result = await huntMob(
     bot,
-    huntRequest("blaze", true),
+    huntRequest("blaze"),
     {},
     {
       ...dependencies(bot, inventory, []),
@@ -687,7 +759,6 @@ test("evidence lists quarry as loaded at return, not as the pursuit once scanned
     ...base,
     engageTarget: async (...args: Parameters<HuntMobDependencies["engageTarget"]>) => {
       const engagement = await base.engageTarget(...args);
-      // The kill unloads its victim and the survivor wanders before the report is written.
       delete bot.entities[7];
       bot.entities[8]!.position = new Vec3(9, 64, 0);
       return engagement;
@@ -752,4 +823,65 @@ test("the report rounds leftover drop positions and counts quarry beyond the nea
   assert.match(text, /#24769 bone ×2 at 859.9,84,214 \(in air, above air; last seen 2026-09-14T13:35:24.184Z\)/);
   assert.match(text, /#115 at 16,64,0 \(16 blocks\); \+4 more farther away/);
   assert.doesNotMatch(text, /#116 at/);
+});
+
+for (const campSpawner of [new Vec3(0, 64, 0), true] as const)
+test(`spawner camping ${campSpawner === true ? "at the closest spawner" : "at exact coordinates"} excludes distant quarry and preserves the anchor for pickup`, async () => {
+  const inventory = { count: 0 };
+  const registry = minecraftData("1.21.4");
+  const near = mob(7, registry.entitiesByName.blaze.id, "blaze", 5, "Hostile mobs");
+  const far = mob(8, registry.entitiesByName.blaze.id, "blaze", 30, "Hostile mobs");
+  const bot = huntBot([near, far], inventory);
+  const anchor = new Vec3(0, 64, 0);
+  bot.blockAt = (() => ({ name: "spawner" })) as unknown as typeof bot.blockAt;
+  const spawner = registry.blocksByName.spawner.minStateId!;
+  bot.world.getColumns = () => [{ chunkX: 0, chunkZ: 0, column: { minY: 64, sections: [{
+    solidBlockCount: 1, data: {}, palette: [spawner],
+    get: ({ x, y, z }: Vec3) => x + y + z === 0 ? spawner : 0,
+  }] } as never }];
+  let selected = false;
+  const result = await huntMob(bot, { ...huntRequest("blaze"), observeForMs: 10, campSpawner }, {}, {
+    ...dependencies(bot, inventory, []),
+    createCamp: (wait, position) => {
+      assert.deepEqual(position, anchor);
+      return new SpawnerCamp(bot, position!, wait, async () => ({ status: "completed", elapsedMs: 0 }));
+    },
+    gatherLoadedDrops: async (_drop, _context, source) => { assert.deepEqual(source, anchor); return 0; },
+    pursue: async (pursuit) => {
+      assert.equal(pursuit.matches(near), true);
+      assert.equal(pursuit.matches(far), false);
+      selected = true;
+      inventory.count = 1;
+      return { status: "satisfied", reason: null };
+    },
+  });
+  assert.equal(selected, true);
+  assert.equal(result.status, "succeeded");
+});
+
+test("exact spawner camp excludes distant requested drops", async () => {
+  const inventory = { count: 0 };
+  const bot = huntBot([], inventory);
+  bot.entities[9] = { id: 9, isValid: true, position: new Vec3(30, 64, 0), getDroppedItem: () => ({ name: "white_wool", count: 1 }) } as Entity;
+  let routes = 0;
+  const gathered = await gatherLoadedDrops(bot, { navigate: async () => { routes++; return { status: "completed", elapsedMs: 0 }; } } as unknown as NavigationRuntime,
+    { name: "white_wool", id: bot.registry.itemsByName.white_wool!.id }, {}, createDiscardedItems(), new Vec3(0, 64, 0));
+  assert.equal(gathered, 0);
+  assert.equal(routes, 0);
+});
+
+test("an exact spawner camp refuses an unobserved source before moving or gathering", async () => {
+  const inventory = { count: 0 };
+  const bot = huntBot([], inventory);
+  bot.blockAt = (() => null) as typeof bot.blockAt;
+  let acted = false;
+  const result = await huntMob(bot, { ...huntRequest("blaze"), observeForMs: 10, campSpawner: { x: 0, y: 64, z: 0 } }, {}, {
+    ...dependencies(bot, inventory, []),
+    createCamp: (wait, position) => new SpawnerCamp(bot, position!, wait, async () => { acted = true; return { status: "completed", elapsedMs: 0 }; }),
+    gatherLoadedDrops: async () => { acted = true; return 0; },
+    pursue: async () => { acted = true; return { status: "no_targets", reason: null }; },
+  });
+  assert.equal(result.status, "failed");
+  assert.equal(result.termination, "spawner_unavailable");
+  assert.equal(acted, false);
 });

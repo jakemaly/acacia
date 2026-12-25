@@ -29,8 +29,6 @@ test("water admission rejects partial floors, lava, existing sources and unloade
   const world = floor(1);
   const cell = { x: 0, y: 1, z: 0 };
   assert.equal(waterableLanding(world, cell), true);
-  // A waterloggable floor is the fatal case: leaves pass every other check,
-  // then absorb the pour instead of holding a source above them.
   for (const block of [{ stateId: 1, collisionShapes: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 0.5, maxZ: 1 }] }, { stateId: 1, traits: { liquid: "lava" as const } }, { stateId: 1, traits: { damaging: true } }, {stateId: 1, traits: {waterlogged: true}}, {stateId: 1, traits: {waterloggable: true}}, {stateId: 1, traits: {falling: true}}]) {
     world.load({ x: 0, y: 0, z: 0 }, block);
     assert.equal(waterableLanding(world, cell), false);
@@ -57,29 +55,17 @@ test("the body's edge catches a raised full floor before its centre reaches the 
   world.load({ x: 1, y: 1, z: 0 }, { stateId: 1 });
   assert.deepEqual(predictWaterLanding({ x: 0.95, y: 5, z: 0.5 }, { x: 0, y: -1, z: 0 }, world)?.cell,
     { x: 1, y: 2, z: 0 });
-  // A falling body can step onto a corner entered during horizontal movement.
   assert.deepEqual(predictWaterLanding({ x: 0.5, y: 2.1, z: 0.5 }, { x: 0.5, y: -0.5, z: 0 }, world)?.cell,
     { x: 1, y: 2, z: 0 });
   assert.deepEqual(predictWaterLanding({ x: 0.5, y: 1.6, z: 0.5 }, { x: 0.5, y: -0.5, z: 0 }, world)?.cell,
     { x: 0, y: 1, z: 0 }, "a wall whose top is already above the feet stops the drift, and the body lands beside it");
 });
 
-/**
- * Seed 8675309, 20 October: the dragon knocked the bot off a staircase, and
- * it fell eleven blocks toward 17,60,27 drifting north at 0.3 to 0.7 blocks a
- * tick. A step of end stone at 15-17,60,26 stood just north of that landing.
- * Each forecast carried the drift on into that step and was refused whole, so
- * from 70.5 down to 60.2 there was no forecast and no pour; the body met the
- * step at z 27.3, stopped, and landed on 17,59,27 dry. The same refusal beside
- * a tower's wall let a later fall from the staircase kill the bot.
- */
 test("a fall drifting into a step beside its landing is forecast to stop against it and land", () => {
-  // The observed step: end stone at y 60 north of the landing, over a floor at 59.
   const step = new Set(["15,60,25", "15,60,26", "15,60,27", "16,60,25", "16,60,26", "17,60,25", "17,60,26", "18,60,25", "19,60,25"]);
   const world = new MemoryWorld();
   for (let x = 13; x <= 22; x++) for (let z = 22; z <= 42; z++) for (let y = 55; y <= 75; y++)
     world.load({ x, y, z }, { stateId: y <= 59 || step.has(`${x},${y},${z}`) ? 1 : 0 });
-  // Recorded feet and post-physics velocity, ten blocks up and in the last ticks.
   for (const [position, velocity] of [
     [{ x: 17.6799, y: 70.5358, z: 35.2905 }, { x: -0.0133, y: -0.3043, z: -0.9632 }],
     [{ x: 17.5845, y: 63.4405, z: 28.3811 }, { x: -0.0047, y: -1.0248, z: -0.3413 }],
@@ -96,7 +82,6 @@ test("a fall drifting into a step beside its landing is forecast to stop against
 test("the recorded eighth-tower diagonal corner gives two ticks to pour", () => {
   const world = floor(61);
   world.load({ x: 15, y: 61, z: -12 }, { stateId: 1 });
-  // Expand this fixture's loaded air and lower floor into the recorded Z range.
   for (let x = 14; x <= 18; x++) for (let z = -13; z <= -9; z++)
     for (let y = 60; y <= 100; y++)
       world.load({ x, y, z }, { stateId: y === 60 || (x === 15 && y === 61 && z === -12) ? 1 : 0 });
@@ -111,11 +96,6 @@ test("Nether and unknown dimensions never admit a water bucket", () => {
   for (const dimension of ["the_nether", "custom:void"]) assert.equal(bucketAvailable(botFixture({dimension,items:[{name:"water_bucket",count:1}]})),false);
 });
 
-/**
- * A bot falling at `velocityY` with one water bucket in hotbar slot 36, which
- * it holds once selected, over stone at y 0 or over `blocks`. `overrides` adds
- * what the test watches, typically `activateItem`.
- */
 function fallingWithBucket(position: Vec3, velocityY: number, overrides: Record<string, unknown> = {}, blocks?: CellReader) {
   const item = { name: "water_bucket", count: 1, slot: 36 };
   const bot = botFixture(
@@ -135,7 +115,6 @@ function fallingWithBucket(position: Vec3, velocityY: number, overrides: Record<
   return { bot, item };
 }
 
-/** Cells named in `named` over stone at y 0, where a named water cell is a source a bucket can scoop. */
 function sourceWorld() {
   const named: Record<string, string> = {};
   const read = worldOf(named, { groundY: 0 });
@@ -147,7 +126,6 @@ function sourceWorld() {
   return { named, blocks };
 }
 
-/** Server velocity packets are in 1/8000 blocks per tick; 15294 is a relaunch upward. */
 function impulse(bot: ReturnType<typeof botFixture>, client: EventEmitter, y: number) {
   client.emit("entity_velocity", { entityId: bot.entity.id, velocity: { y } });
 }
@@ -391,8 +369,6 @@ test("dry oak leaves are refused as a landing floor, and the forecast finds no l
   const world = floor(1);
   const cell = { x: 0, y: 1, z: 0 };
   assert.equal(waterableLanding(world, cell), true, "the plain floor this fixture builds is landable");
-  // The block that killed MineAI_v3 on a planned 32-block bucket drop: a full
-  // cube, safe support, not yet waterlogged, and it swallows the poured water.
   const bot = botFixture();
   const leaves = observeMineflayerBlock(
     blockClass(bot).fromStateId(bot.registry.blocksByName.oak_leaves!.defaultState, 0));
@@ -408,19 +384,12 @@ test("dry oak leaves are refused as a landing floor, and the forecast finds no l
 });
 
 test("a pour through grass in the landing cell protects from the source above and recovers it there", async () => {
-  // collect/cast-obsidian location 1, 2026-10-21: a nine-block bucket drop
-  // onto short grass. A bucket's ray stops on the grass's outline, and water
-  // goes into the cell beside the face it hits, so the source appeared one
-  // cell above the landing (-808,109,810), flowed down over the grass, and
-  // the bot landed unhurt in it. The landing was reported as not protected
-  // because no source stood in the landing cell itself.
   const item = { name: "water_bucket", count: 1, slot: 36 };
   const named: Record<string, string> = { "0,1,0": "short_grass" };
   const read = worldOf(named, { groundY: 0 });
   const blocks: CellReader = (cell) => {
     const block = read(cell);
     if (block?.name === "water") block.getProperties = () => ({ level: cell.y === 2 ? 0 : 7 });
-    // Grass has an outline a bucket's ray stops on, and no collision.
     if (block?.name === "short_grass") Object.assign(block, { shapes: [], boundingBox: "empty" });
     return block;
   };

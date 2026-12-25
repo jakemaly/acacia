@@ -26,7 +26,8 @@ function fixture() {
   };
   const stop = observeCombatResourceEvents(bot, runner as never);
   return { bot, client, arrow, observed, stop, idle: () => { owner = null as never; },
-    directHunt: () => { owner = "task"; action = "collect_mob_drop"; }, nextRequest: () => { scope = "request-2"; } };
+    directHunt: () => { owner = "task"; action = "collect_mob_drop"; },
+    objective: () => { owner = "task"; action = "run_objective"; }, nextRequest: () => { scope = "request-2"; } };
 }
 
 test("recorded packet sequence requires confirmation before counting an arrow release", () => {
@@ -50,6 +51,22 @@ test("a delayed arrow confirmation cannot bleed into a successor request", () =>
     f.arrow.count = 2;
     (f.bot.inventory as EventEmitter).emit("updateSlot", 10, { ...f.arrow, count: 3 }, f.arrow);
     assert.deepEqual(f.observed, []);
+  } finally { f.stop(); }
+});
+
+test("a verified arrow release inside an objective counts its ammunition and bow wear", () => {
+  const f = fixture();
+  try {
+    f.objective();
+    recordCombatResourceReceipt(f.bot, { kind: "arrow_release_command" });
+    assert.deepEqual(f.observed, []);
+    f.arrow.count = 2;
+    (f.bot.inventory as EventEmitter).emit("updateSlot", 10, { ...f.arrow, count: 3 }, f.arrow);
+    (f.bot.inventory as EventEmitter).emit("updateSlot", 36,
+      { name: "bow", slot: 36, count: 1, durabilityUsed: 2 },
+      { name: "bow", slot: 36, count: 1, durabilityUsed: 3 });
+    assert.deepEqual(f.observed, [{ kind: "arrow_fired" },
+      { kind: "durability_used", slot: 36, item: "bow", before: 2, now: 3 }]);
   } finally { f.stop(); }
 });
 

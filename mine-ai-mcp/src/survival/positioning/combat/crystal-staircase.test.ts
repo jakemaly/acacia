@@ -6,7 +6,6 @@ import { Vec3 } from "vec3";
 import { botFixture } from "../../../test-support/bot.js";
 import { buildCrystalStaircase, pillarShortfall, planCrystalStaircase, staircaseShortfall } from "./crystal-staircase.js";
 
-/** A native spike: obsidian strictly below the bedrock pedestal, the crystal one above it, and only the two narrow towers caged. */
 for (const radius of [2, 3, 5]) test(`radius ${radius} staircase preserves its layout after construction and counts only missing treads`, async () => {
   const blocks: Record<string, string> = {};
   for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) blocks[`${x},60,${z}`] = "end_stone";
@@ -34,12 +33,10 @@ for (const radius of [2, 3, 5]) test(`radius ${radius} staircase preserves its l
     "the tower is never mined");
   assert.ok(plan.tower.length > 0 && plan.tower.every(cell => bot.blockAt(cell)?.name === "obsidian"), "the protected top layers are the tower's own obsidian");
   if (radius <= 3) {
-    // The rim one below the pedestal's top face is within reach: full cover, feet outside the top layer.
     assert.deepEqual(plan.stance, new Vec3(2, 88, -radius));
     assert.equal(plan.covered, true);
     assert.equal(bot.blockAt(plan.stance)?.name, "air");
   } else {
-    // Out of reach from the rim: swing from the top layer's far diagonal, standing on native obsidian.
     assert.deepEqual(plan.stance, new Vec3(3, 89, -3));
     assert.equal(plan.covered, false);
     assert.equal(bot.blockAt(plan.stance.offset(0, -1, 0))?.name, "obsidian");

@@ -17,20 +17,12 @@ import type { CrystalStaircase, CrystalObservation } from "../../perception/comb
 import { equipCombatLoadout, readCombatItems, selectRangedLoadout } from "../../weapons/equipment.js";
 import { EndCore, type EndCombatResult, type EndMoveResult } from "./core.js";
 
-/** Health points held back beyond the blast estimate before an exposed swing. */
 const CRYSTAL_BLAST_MARGIN = 2;
-/** Blocks one melee request may dig off its attack line: a shelter's walls and cap are at most a few. */
 const CRYSTAL_LINE_DIGS = 6;
-/** A perched cloud lives ten seconds of server time and a fireball's thirty; a loaded server stretches both. */
 const CRYSTAL_BREATH_WAIT_MS = 45_000;
-/** A native perch takes off after at most four ten-second flamings, with scans
- * and roars between; the margin covers a loaded server stretching them. */
 const CRYSTAL_PERCH_WAIT_MS = 90_000;
-// Vanilla ServerLevel sends explosion packets only when distance squared is
-// below 4096. Beyond this range a destroyed crystal can vanish without a receipt.
 const EXPLOSION_RECEIPT_RANGE = 64;
 
-/** Destroys one End crystal: shoot it, or climb and swing, waiting out breath and perches. */
 export class CrystalAttack {
   constructor(private readonly end: EndCore) {}
 
@@ -41,8 +33,6 @@ export class CrystalAttack {
     const loadedTarget = bot.entities[targetId];
     if (loadedTarget && loadedTarget !== observation.target && !observation.destroyed)
       return this.crystalResult(observation, "stopped", "The selected crystal identity is no longer observed.");
-    // A released arrow and its receipts survive body takeovers. Never fire a
-    // second arrow simply because the first attempt yielded to a reflex.
     if (observation.meleeReturn) return this.climbToCrystal(signal, observation);
     if (observation.destroyed || observation.shot) return this.observeCrystalShot(observation, signal);
     const target = bot.entities[targetId];
@@ -75,8 +65,6 @@ export class CrystalAttack {
     if (!this.end.policy().combat.bow)
       return this.crystalResult(observation, "stopped", "[COMBAT_CONSTRAINED] Bow use is prohibited.");
     const aim = target.position.offset(0, 1.75, 0);
-    // A power-six crystal explosion reaches twelve blocks. Keep the firing
-    // body beyond that radius rather than relying on unverified blast cover.
     const canShoot = (feet: Vec3) => {
       const distance = feet.distanceTo(target.position);
       if (
@@ -86,9 +74,6 @@ export class CrystalAttack {
         perchedDragonContact(bot, feet)
       )
         return false;
-      // Vanilla arrows start one tenth below the eyes. The lower parallel ray
-      // leaves clearance for spread: native high shots otherwise clipped the
-      // pillar's upper edge even with a nominally clear center trajectory.
       const trajectory = bowTrajectory(feet.offset(0, 1.52, 0), aim);
       return (
         trajectory !== null &&
@@ -101,8 +86,6 @@ export class CrystalAttack {
         clearBowTrajectory(trajectory, (p, d, n) => {
           const hit = bot.world.raycast(p, d, n);
           if (hit) return hit;
-          // A full block is a pillar ledge; narrow cage bars still use their
-          // actual shape, since inflating them would close every firing slit.
           return bot.world.raycast(p.offset(0, -0.5, 0), d, n, (block) =>
             block.shapes.some((s) => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1),
           );
@@ -112,9 +95,6 @@ export class CrystalAttack {
     const use = new CombatItemUse(bot, async (ticks) => {
       for (let i = 0; i < ticks; i++) await this.end.tick(signal);
     });
-    // A route ends within its cell, not at its exact center. Remember a cell
-    // whose actual arrival lost the narrow cage sightline so the next search
-    // must choose a different firing stance instead of returning there forever.
     const unusableStances = new Set<string>();
     try {
       for (;;) {
@@ -141,8 +121,6 @@ export class CrystalAttack {
         const foodFailure = await this.end.eatForRegeneration(signal);
         if (foodFailure) return this.crystalResult(observation, "stopped", foodFailure);
         while (!canShoot(bot.entity.position)) {
-          // Give navigation actual firing openings to approach, rather than
-          // the tower itself. Reachability remains the pathfinder's decision.
           const openings = await findCrystalOpenings({
             world: this.end.navigation.world, columns: bot.world.getColumns(),
             origin: bot.entity.position.clone(), target: target.position.clone(),
@@ -163,7 +141,6 @@ export class CrystalAttack {
             resolve: () => ({
               kind: "active",
               revision: `crystal-shot:${targetId}`,
-              // With no sampled opening, keep searching reachable cells.
               heuristic: ({ feet }) => openings.length === 0 ? 0 : Math.min(...openings.map(cell =>
                 Math.hypot(feet.x - cell.x, feet.y - cell.y, feet.z - cell.z))),
               isSatisfied: ({ feet }) =>
@@ -195,8 +172,6 @@ export class CrystalAttack {
         let interrupted = false;
         const drawn = await this.end.phase("shoot", async () => {
           using draw = use.drawBow();
-          // The use packet can arrive after this client's current physics tick.
-          // One extra tick ensures the server has the full twenty-tick draw.
           for (let ticks = 0; ticks < 21; ticks++) {
             if (!target.isValid || observation.destroyed) return this.observeCrystalShot(observation, signal);
             if (this.end.danger || !canShoot(bot.entity.position)) {
@@ -228,7 +203,6 @@ export class CrystalAttack {
         if (!signal.aborted) await this.end.settle(signal);
       }, signal);
     }
-    // Keep request listeners alive through item cleanup and reconcile AFTER it.
     return this.observeCrystalShot(observation, signal);
   }
 
@@ -255,7 +229,6 @@ export class CrystalAttack {
       observation.target?.isValid;
     if (!observation.destroyed && !loaded && observation.shot && observation.target) {
       const site = observation.target.position;
-      // A native pedestal provides a stable place to revisit after a retreat.
       const pedestal = this.end.bot.blockAt(site.offset(0, -1, 0));
       if (observation.nativePedestalObserved || pedestal?.name === "bedrock" || pedestal?.name === "obsidian") {
         for (;;) {
@@ -271,7 +244,6 @@ export class CrystalAttack {
             () => this.end.danger || observation.destroyed || this.end.bot.game.dimension !== observation.dimension);
           if (moved.kind === "failed") { await this.end.tick(signal); continue; }
           if (moved.kind !== "arrived") continue;
-          // Fresh server time after returning allows tracked entities to arrive.
           const age = this.end.bot.time.age;
           while (this.end.bot.time.age - age < 40 && !this.end.danger && !observation.destroyed) await this.end.tick(signal);
           if (this.end.danger) continue;
@@ -330,10 +302,6 @@ export class CrystalAttack {
       return this.crystalResult(observation, "stopped", "Selected crystal is no longer observed");
     const start = (observation.meleeReturn ??= bot.entity.position.floored());
     const pedestal = crystal.position.offset(0, -1, 0).floored();
-    // Walking and returning preserve the reusable treads; only the builder
-    // places the declared staircase, so supply estimates exclude hidden routes.
-    // The pillar approach is the exception: its route is the scaffolding, and
-    // the descent digs back through it. The tower stays protected either way.
     const pillar = observation.approach === "pillar";
     const protectedCells = () => new Set([packKey(pedestal.x, pedestal.y, pedestal.z),
       ...(observation.staircase?.tower.map(p => packKey(p.x, p.y, p.z)) ?? []),
@@ -343,8 +311,6 @@ export class CrystalAttack {
       allowDigging: this.end.policy().combat.terrain.dig, scaffolding: pillar && this.end.policy().combat.terrain.place,
       protectedCells: protectedCells(),
     });
-    // What the bot itself may have left on the attack line: shelter walls and
-    // caps, or scaffold. The tower, its pedestal, its cage and the treads stay.
     const placedByBot = (position: Vec3) => {
       const block = bot.blockAt(position);
       return block !== null && block.name !== "bedrock" && !protectedCells().has(packKey(position.x, position.y, position.z)) &&
@@ -353,8 +319,6 @@ export class CrystalAttack {
     let lineDigs = 0;
     while (!observation.destroyed && !observation.shot) {
       signal.throwIfAborted();
-      // An approach pass answers a lost crystal with "changed" before any real
-      // wait; without this check the climb re-entered itself and never yielded.
       if (!crystal.isValid) return this.crystalResult(observation, "stopped", "Selected crystal is no longer observed");
       if (this.end.danger) {
         const escape = await this.end.evade(signal);
@@ -389,9 +353,6 @@ export class CrystalAttack {
       const feet = bot.entity.position.clone();
       const aim = crystalMeleeAim(bot, crystal.position);
       if (!aim) {
-        // A dragon shelter raised on the stance leaves its walls and cap
-        // between the eye and the crystal; dig them out rather than refuse
-        // every retry from the same cell.
         const obstruction = this.end.policy().combat.terrain.dig && lineDigs < CRYSTAL_LINE_DIGS
           ? crystalMeleeObstruction(bot, crystal.position, feet.offset(0, observedEyeHeight(bot.entity), 0), placedByBot)
           : null;
@@ -404,10 +365,6 @@ export class CrystalAttack {
         observation.fail("cage_uncleared");
         return this.crystalResult(observation, "stopped", "[CRYSTAL_ATTACK_CORNER_BLOCKED] The staircase is complete but the stance lacks a clear melee hit within reach. Inspect the cage opening before retrying.");
       }
-      // An exposed stance on the tower top must leave the body out of the
-      // critical band after the blast. A live swing lost 5.7 health against an
-      // estimate of 5.3, so the estimate is close rather than pessimistic;
-      // the margin covers the body standing off the cell centre.
       const floor = this.end.policy().combat.critical_health;
       const blastUnsafe = (estimate: ReturnType<typeof crystalBlastEstimate>) =>
         !estimate.covered && bot.health - estimate.damage - CRYSTAL_BLAST_MARGIN <= floor;
@@ -417,10 +374,8 @@ export class CrystalAttack {
         return this.crystalResult(observation, "stopped", `[CRYSTAL_BLAST_UNSAFE] The swing stance on the tower top is exposed to the crystal blast: estimated ${blast.damage.toFixed(1)} damage after armor (exposure ${blast.exposure.toFixed(2)}, ${blast.rawDamage} raw) plus a ${CRYSTAL_BLAST_MARGIN} point margin at health ${bot.health} would end at or below critical_health ${floor}. Heal, wear stronger armor, or destroy this crystal with the bow; the tower is not mined for cover.`);
       }
       await bot.lookAt(aim, true);
-      // The dragon can move us while aiming. Never swing on a stale stance.
       if (this.end.danger || !bot.entity.onGround) continue;
       if (!crystalMeleeAim(bot, crystal.position)) continue;
-      // Native explosions retain one point of raw damage even at zero exposure.
       if (bot.health <= 1)
         return this.crystalResult(observation, "stopped", "Too little health for the crystal explosion's minimum damage");
       if (!this.end.policy().combat.melee)
@@ -450,11 +405,6 @@ export class CrystalAttack {
           };
         }
       }
-      // The walk home can cross the fountain while the dragon sits on it. An
-      // unrestricted route stepped up into the perched wing's reach, the
-      // escape stepped one block down out of it, and the two alternated until
-      // the take-off launched the body. Route around that reach as the head
-      // approach does; when it closes every route, wait for the perch to change.
       const descended = await this.end.move(crystalReturnGoal(start), signal, () => this.end.danger,
         this.end.avoidingDragon(movements()));
       if (descended.kind === "changed") continue;
@@ -466,20 +416,12 @@ export class CrystalAttack {
     }
   }
 
-  /**
-   * A perched dragon's breath settled on the floor beside the raised cell the
-   * bot stood on: not exposed, so no escape ran, but navigation refuses every
-   * step into the breath, and the staircase read its closed routes as
-   * unreachable treads. A fireball's cloud on a tread above the bot closes the
-   * one-wide staircase the same way. Wait for that breath to go, then build again.
-   */
   private async breathPassed(signal: AbortSignal, staircase: CrystalStaircase | null): Promise<boolean> {
     const treads = staircase?.cells.filter(cell => cell.blockName === "air").map(cell => cell.position) ?? [];
     const beside = [...breathBesideFeet(this.end.bot, this.end.bot.entity.position), ...breathOverStances(this.end.bot, treads)]
       .map(cloud => cloud.id);
     if (beside.length === 0) return false;
     for (const deadline = Date.now() + CRYSTAL_BREATH_WAIT_MS; Date.now() < deadline;) {
-      // Danger or lost footing is a changed scene the approach loop answers itself.
       if (this.end.danger || this.end.footing.needed) return true;
       const present = new Set(readDragonCloudHazards(this.end.bot).map(cloud => cloud.id));
       if (beside.every(id => !present.has(id))) return true;
@@ -488,12 +430,6 @@ export class CrystalAttack {
     return false;
   }
 
-  /**
-   * A perched dragon's reach can close every return route from the clear cell
-   * the body stands on. Hold that cell until the perch changes (a turn moves
-   * the wings, a take-off ends it) or danger arrives, then route again. False
-   * when no dragon is perched, or the perch outlasts `deadline`.
-   */
   private async perchChanged(signal: AbortSignal, deadline: number): Promise<boolean> {
     const pose = () => JSON.stringify(Object.values(this.end.bot.entities)
       .filter(entity => entity.isValid && entity.name === "ender_dragon" && isDragonPerched(dragonPhase(this.end.bot, entity)))

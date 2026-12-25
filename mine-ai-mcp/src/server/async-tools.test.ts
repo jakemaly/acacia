@@ -4,12 +4,15 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { defineAction, actionResultSchema } from "../actions/action.js";
+import { createRunObjectiveAction } from "../actions/objective/index.js";
 import { ActionRunner } from "../runner/action-runner.js";
 import { AsyncActions } from "../runner/async-actions.js";
 import type { SurvivalStatus } from "../survival/evidence/contract.js";
 import { DEFAULT_SURVIVAL_POLICY } from "../survival/policy/contract.js";
 import { deferred } from "../test-support/async.js";
+import { botFixture } from "../test-support/bot.js";
 import { createMinecraftMcpServer } from "./mcp.js";
+import { formatFinalProgress, formatProtocol } from "./async-format.js";
 
 for (const outputSchemaReferences of [false, true]) {
 test(`MCP accepts immediately, retains work across client reconnect, and delivers full typed output before the successor (references=${outputSchemaReferences})`, async (t) => {
@@ -95,7 +98,6 @@ test(`MCP accepts immediately, retains work across client reconnect, and deliver
   await service.settled();
   const refused = await reconnected.callTool({ name: action.name, arguments: { submission_id: "two", rationale: "Check the result retrieval gate" } });
   const refusalText = (refused.structuredContent as { response: { markdown: string } }).response.markdown;
-  // The gate itself is the service's (async-actions.test.ts); here, how its refusal reads.
   assert.match(refusalText.replaceAll("\\", ""), /Refused \(RESULT_NOT_RETRIEVED\)/);
   const finalReply = await reconnected.callTool({ name: "wait_for_action", arguments: { action_id: accepted.actionId, timeout_ms: 1000, rationale: "Read result", response_format: "json" } });
   const final = (finalReply.structuredContent as { response: { data: { state: string; output: { result: { collected: number } } } } }).response.data;
@@ -120,6 +122,41 @@ test(`MCP accepts immediately, retains work across client reconnect, and deliver
 });
 }
 
+test("objective Markdown projects the live step while the typed history retains its original evidence", async () => {
+  const started = deferred(), finish = deferred();
+  const runner = new ActionRunner();
+  const navigate = defineAction({
+    name: "navigate", description: "Navigate", inputSchema: z.looseObject({}),
+    resultSchema: actionResultSchema({}), formatResult: () => "Arrived", execution: { kind: "task" },
+    parse: input => z.object({ x: z.number() }).parse(input),
+    execute: async ({ x }, { observeProgress }) => {
+      observeProgress?.(() => ({ baseline: null,
+        checkpoint: { remainingDistance: x, internalRouteCells: "full route evidence" },
+        completion: { kind: "current", observed: false, owes: "Arrive at the chosen point." } }));
+      if (x === 2) { started.resolve(); await finish.promise; }
+      return { status: "succeeded" };
+    },
+  });
+  const action = createRunObjectiveAction(botFixture(), () => [navigate]);
+  const service = new AsyncActions(runner, runner.run);
+  const admitted = service.submit(action, { objective: { kind: "journey", waypoints: [{ x: 1, z: 1 }, { x: 2, z: 2 }] } }, { submission_id: "project" }, 3);
+  assert.equal(admitted.state, "accepted");
+  await started.promise;
+  try {
+    const pending = await service.wait(admitted.actionId, 0);
+    assert.equal(pending.state, "pending");
+    assert.match(JSON.stringify(pending.progress.request?.evidence?.checkpoint), /full route evidence/);
+    const markdown = formatProtocol(pending);
+    assert.match(markdown, /Reach waypoint 2/);
+    assert.match(markdown, /Remaining Distance:\*\* 2/i);
+    assert.doesNotMatch(markdown, /full route evidence|Steps 1|waypoints/i);
+  } finally { finish.resolve(); }
+  const terminal = await service.wait(admitted.actionId, 1000);
+  assert.equal(terminal.state, "settled");
+  assert.match(JSON.stringify(terminal.output.result), /full route evidence/);
+  assert.ok(terminal.output.progress);
+  assert.doesNotMatch(formatFinalProgress(terminal.output.progress, terminal.output.request), /full route evidence|Steps 1/);
+});
 
 test("initial waits return typed results or progress, deduplicate retries, and cancellation stops only the wait", async (t) => {
   const gate = deferred();
@@ -172,8 +209,6 @@ test("initial waits return typed results or progress, deduplicate retries, and c
   assert.equal(final.state, "settled");
   assert.equal(final.actionId, pending.actionId);
   assert.equal(final.output?.result.count, 1);
-  // wait_timeout_ms is a reply option, not part of the submission, so a retry
-  // that changes it is the same submission and does not run again.
   assert.equal(attempts, 2, "Changing wait timeout on retry must not repeat execution");
   assert.equal(service.status().awaitingResult, null);
   const markdown = await client.callTool({ name: action.name, arguments: {

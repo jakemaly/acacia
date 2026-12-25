@@ -1,5 +1,4 @@
 import { exploreCheckpointSchema } from "../checkpoint-schemas.js";
-/** Expand one remembered world boundary through short, observable Pathfinder legs. */
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import {
@@ -29,17 +28,16 @@ import {
   unitVectorForHeading,
   type ExploreFrontierRequest,
   type ExploreFrontierResult,
+  type FortressEvidence,
   type UnitVector,
 } from "./contract.js";
 
 const LEG_DISTANCE = 16;
-// One scaffold must save roughly 16 walking blocks (5 ticks each). Exploration
-// can follow a shore instead of spending its expedition supplies on a bridge.
 const EXPLORATION_PLACEMENT_PENALTY = 80;
-/** A leg is judged at the feet cell's centre; the settled bot may stand up to half a block short of it. */
 const ARRIVAL_SLACK = 0.5;
 const MIN_FORWARD_PROGRESS = 0.5;
 const EXPLORE_FRONTIER_QUERIES = [nearestFrontierQuery] as const;
+const FORTRESS_BLOCKS = ["nether_bricks", "nether_brick_fence", "nether_brick_stairs"] as const;
 
 interface RecordedExpansion {
   readonly baseline: number;
@@ -48,7 +46,6 @@ interface RecordedExpansion {
   expandedChunks: number;
 }
 
-/** Execute one data-bound exploration request. */
 export async function exploreFrontier(
   bot: Bot,
   request: ExploreFrontierRequest,
@@ -60,7 +57,6 @@ export async function exploreFrontier(
   return beginExploreFrontier(bot, request, frontier, navigation, botData)(context);
 }
 
-/** Keep the requested boundary and observed expansion across interrupted attempts. */
 export function beginExploreFrontier(
   bot: Bot,
   request: ExploreFrontierRequest,
@@ -71,30 +67,56 @@ export function beginExploreFrontier(
   const start = bot.entity.position.clone();
   const dimension = bot.game.dimension;
   const vector = unitVectorForHeading(request.heading);
+  const scoutFortress = request.stopAtFortress && dimension === "the_nether";
+  const fortressBlockIds = scoutFortress ? FORTRESS_BLOCKS.flatMap(name => {
+    const entry = bot.registry.blocksByName[name];
+    return entry ? [entry.id] : [];
+  }) : [];
   let recorded: RecordedExpansion | null = null;
   let enteredBiome: { x: number; y: number; z: number } | null = null;
   return async (context) => {
+    let fortress: FortressEvidence | null = null;
     context.observeProgress?.(() => ({ baseline: { start: position(start), dimension },
       checkpoint: { phase: "exploring", expandedChunks: recorded?.expandedChunks ?? 0, requested: request.chunks,
         enteredBiome: enteredBiome ? { ...enteredBiome } : null },
-      completion: { kind: "current", observed: request.biome ? enteredBiome !== null : (recorded?.expandedChunks ?? 0) >= request.chunks,
-        owes: "Observe the requested frontier expansion or enter the requested biome with supported footing." },
+      completion: { kind: "current", observed: fortress !== null || (request.biome ? enteredBiome !== null : (recorded?.expandedChunks ?? 0) >= request.chunks),
+        owes: scoutFortress ? "Observe loaded fortress evidence or complete the requested exploration."
+          : "Observe the requested frontier expansion or enter the requested biome with supported footing." },
     }));
     let unsubscribe = () => {};
-    const biomeStop = new AbortController();
+    const observedStop = new AbortController();
+    let fortressTicks = 0;
+    const observeFortress = () => {
+      if (!scoutFortress || fortress || bot.game.dimension !== dimension) return;
+      const blaze = Object.values(bot.entities).find(entity => entity?.isValid && entity.name === "blaze" && entity.position &&
+        [entity.position.x, entity.position.y, entity.position.z].every(Number.isFinite));
+      if (blaze) fortress = { kind: "blaze", position: position(blaze.position) };
+      else {
+        const cell = fortressBlockIds.length ? bot.findBlocks({ matching: fortressBlockIds, maxDistance: 96, count: 1 })[0] : undefined;
+        const block = cell ? bot.blockAt(cell) : null;
+        const kind = block && FORTRESS_BLOCKS.find(name => name === block.name);
+        if (kind && block) fortress = { kind, position: position(block.position) };
+      }
+      if (fortress) observedStop.abort("Observed loaded Nether fortress evidence.");
+    };
+    const sampleFortress = () => { if (++fortressTicks % 20 === 0) observeFortress(); };
     const observeBiome = () => {
       if (!request.biome || enteredBiome || bot.game.dimension !== dimension || !bot.entity.onGround) return;
       const feet = bot.entity.position.floored();
-      // World returns biome ID 0 for an unloaded column. Only a loaded column
-      // and the connection's registry establish the biome at these feet.
       if (!bot.world.getColumnAt(feet)) return;
       if (bot.registry.biomes[bot.world.getBiome(feet)]?.name !== request.biome) return;
       enteredBiome = position(feet);
-      biomeStop.abort(`Observed ${request.biome} at the grounded bot's feet.`);
+      observedStop.abort(`Observed ${request.biome} at the grounded bot's feet.`);
     };
 
     try {
       context.signal?.throwIfAborted();
+      if (scoutFortress) {
+        observeFortress();
+        if (fortress) return settleExploration({ bot, request, vector, dimension, recorded: recorded ?? freshExpansion(0),
+          start, enteredBiome, fortress, error: null, botData });
+        bot.on("physicsTick", sampleFortress);
+      }
       if (request.biome) {
         if (!bot.registry.biomesArray.some((biome) => biome.name === request.biome)) {
           return settleExploration({
@@ -105,6 +127,7 @@ export function beginExploreFrontier(
             recorded: recorded ?? freshExpansion(0),
             start,
             enteredBiome,
+            fortress,
             error: exploreOutcomes.unknownBiome(request.biome),
             botData,
           });
@@ -119,6 +142,7 @@ export function beginExploreFrontier(
             recorded: recorded ?? freshExpansion(0),
             start,
             enteredBiome,
+            fortress,
             error: null,
             botData,
           });
@@ -127,6 +151,8 @@ export function beginExploreFrontier(
       }
       await frontier.idle();
       context.signal?.throwIfAborted();
+      if (fortress && bot.game.dimension === dimension) return settleExploration({ bot, request, vector, dimension,
+        recorded: recorded ?? freshExpansion(0), start, enteredBiome, fortress, error: null, botData });
 
       const frontierError = frontier.status().error;
       if (frontierError) {
@@ -138,6 +164,7 @@ export function beginExploreFrontier(
           recorded: recorded ?? freshExpansion(0),
           start,
           enteredBiome,
+          fortress,
           error: exploreOutcomes.frontierError(frontierError),
           botData,
         });
@@ -152,6 +179,7 @@ export function beginExploreFrontier(
           recorded: recorded ?? freshExpansion(0),
           start,
           enteredBiome,
+          fortress,
           error: exploreOutcomes.dimensionChanged(dimension, bot.game.dimension),
           botData,
         });
@@ -168,6 +196,7 @@ export function beginExploreFrontier(
             recorded: freshExpansion(0),
             start,
             enteredBiome,
+            fortress,
             error: exploreOutcomes.emptyFrontier(dimension),
             botData,
           });
@@ -180,34 +209,21 @@ export function beginExploreFrontier(
         expansion.expandedChunks = eligibleExpandedChunks(expansion, start, bot.entity.position, vector);
         return expansion.expandedChunks;
       };
-      // There is no await between the baseline read and this subscription, so a
-      // chunk event cannot slip into an unobserved gap on the JavaScript thread.
-      // Only records observed during exploration count, as before. A resumed
-      // attempt adds to the same evidence without accepting shared writes or
-      // retaining a listener while another response owns the bot.
       unsubscribe = frontier.onRecorded((chunk) => rememberRecordedChunk(expansion, chunk, dimension, vector));
 
-      // Standard bot movements with digging and scaffolding enabled allow
-      // the bot to navigate natural uneven terrain, scale hills/cliffs, break
-      // obstructing foliage, and bridge gaps during frontier exploration.
       const movements = createMovements(bot, { placementPenalty: EXPLORATION_PLACEMENT_PENALTY });
 
       let stopError: string | null = null;
-      while (enteredBiome === null && currentExpansion() < request.chunks) {
+      while (enteredBiome === null && fortress === null && currentExpansion() < request.chunks) {
         context.signal?.throwIfAborted();
         const legStart = bot.entity.position.clone();
         let route: NavigationResult;
         try {
-          // A short horizontal leg can require a long climb or excavation.
-          // Request scope and Pathfinder's failure/cancellation own its end;
-          // the former 30-second deadline cut off a progressing Nether ascent.
-          // The leg asks for ground gained along the heading, not a point on
-          // it: a point over the lava sea was bridged rather than walked round.
           route = await navigation.navigate({
             movements,
             goal: advanceGoal(legStart, vector, LEG_DISTANCE),
             signal: context.signal,
-            ...(request.biome && { stopSignal: biomeStop.signal }),
+            ...((request.biome || scoutFortress) && { stopSignal: observedStop.signal }),
           });
         } catch (cause) {
           context.signal?.throwIfAborted();
@@ -223,7 +239,7 @@ export function beginExploreFrontier(
           stopError = exploreOutcomes.dimensionChanged(dimension, bot.game.dimension);
           break;
         }
-        if (enteredBiome !== null || currentExpansion() >= request.chunks) break;
+        if (enteredBiome !== null || fortress !== null || currentExpansion() >= request.chunks) break;
 
         const currentFrontierError = frontier.status().error;
         if (currentFrontierError) {
@@ -249,17 +265,17 @@ export function beginExploreFrontier(
         recorded,
         start,
         enteredBiome,
+        fortress,
         error: stopError,
         botData,
       });
     } finally {
-      // Preserve columns already corroborated by this attempt's movement even
-      // when a takeover aborts navigation before its result can be inspected.
       if (recorded && bot.game.dimension === dimension) {
         recorded.expandedChunks = eligibleExpandedChunks(recorded, start, bot.entity.position, vector);
       }
       unsubscribe();
       if (request.biome) bot.off("physicsTick", observeBiome);
+      if (scoutFortress) bot.off("physicsTick", sampleFortress);
     }
   };
 }
@@ -289,9 +305,6 @@ function positionProjection(position: Pick<Vec3, "x" | "z">, vector: UnitVector)
 
 function eligibleExpandedChunks(expansion: RecordedExpansion, start: Vec3, current: Vec3, vector: UnitVector): number {
   const committed = Math.max(0, Math.floor(expansion.furthestBoundary - expansion.baseline + 1e-9));
-  // A late spawn-ring packet is locally committed evidence, but it is not
-  // exploration. Corroborate directional expansion with the distance this
-  // action actually travelled, allowing only the arrival slack of a settled leg.
   const travelled = Math.max(0, forwardProgress(start, current, vector));
   const travelledChunkColumns = Math.floor((travelled + ARRIVAL_SLACK) / LEG_DISTANCE);
   return Math.max(expansion.expandedChunks, Math.min(committed, travelledChunkColumns));
@@ -323,6 +336,7 @@ interface SettleInput {
   readonly recorded: RecordedExpansion;
   readonly start: Vec3;
   readonly enteredBiome: { x: number; y: number; z: number } | null;
+  readonly fortress: FortressEvidence | null;
   readonly error: string | null;
   readonly botData?: SqlBotData;
 }
@@ -342,6 +356,7 @@ function settleExploration(input: SettleInput): ExploreFrontierResult {
     start: position(input.start),
     end: position(input.bot.entity.position),
     nearestFrontier,
+    ...(input.fortress && { fortress: input.fortress }),
     ...(input.request.biome !== undefined && {
       biome:
         input.enteredBiome === null
@@ -350,7 +365,7 @@ function settleExploration(input: SettleInput): ExploreFrontierResult {
     }),
   };
   const source = sqlActionSource(EXPLORE_FRONTIER_QUERIES);
-  const reached = input.request.biome ? input.enteredBiome !== null : expanded >= input.request.chunks;
+  const reached = input.fortress !== null || (input.request.biome ? input.enteredBiome !== null : expanded >= input.request.chunks);
   if (reached && input.error === null) {
     return { status: "succeeded", explored, source };
   }
@@ -375,6 +390,7 @@ export function formatExploreFrontierResult(result: ExploreFrontierResult): stri
     `- Start: \`${explored.start.x}, ${explored.start.y}, ${explored.start.z}\``,
     `- End: \`${explored.end.x}, ${explored.end.y}, ${explored.end.z}\``,
     `- Nearest frontier: ${nearest}`,
+    ...(explored.fortress ? [`- Fortress evidence: \`${explored.fortress.kind}\` at \`${explored.fortress.position.x}, ${explored.fortress.position.y}, ${explored.fortress.position.z}\``] : []),
     ...(explored.biome
       ? [
           explored.biome.status === "entered"

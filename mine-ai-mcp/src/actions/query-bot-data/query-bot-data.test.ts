@@ -16,8 +16,8 @@ const REGISTRY = {
 test("legacy player chat cannot reach notifications, event pages, or model SQL", async (t) => {
   const data = temporaryBotData({ closeAfter: t });
   recordEvent(data, "MineAI", {
-    type: "player_message", observedAt: "2026-11-26T12:00:00.000Z", summary: "aycelol: private",
-    payload: { username: "aycelol", channel: "chat", direction: "incoming", message: "private", addressed: false },
+    type: "player_message", observedAt: "2026-11-26T12:00:00.000Z", summary: "Visitor: private",
+    payload: { username: "Visitor", channel: "chat", direction: "incoming", message: "private", addressed: false },
   });
   assert.deepEqual(readNotificationSummary(data, "MineAI"), { unreadCount: 0 });
   assert.deepEqual(readRecentEvents(data, "MineAI", 10).events, []);
@@ -36,19 +36,18 @@ test("legacy player chat cannot reach notifications, event pages, or model SQL",
 test("stored death text cannot leak a player name through gameplay events or SQL", async (t) => {
   const data = temporaryBotData({ closeAfter: t });
   recordEvent(data, "MineAI", {
-    type: "player_death", observedAt: "2026-11-26T12:00:00.000Z", summary: "MineAI was slain by aycelol",
-    payload: { dimension: "overworld", position: { x: 1, y: 64, z: 2 }, cause: "MineAI was slain by aycelol" },
+    type: "player_death", observedAt: "2026-11-26T12:00:00.000Z", summary: "MineAI was slain by Visitor",
+    payload: { dimension: "overworld", position: { x: 1, y: 64, z: 2 }, cause: "MineAI was slain by Visitor" },
   });
-  assert.doesNotMatch(JSON.stringify(readNotificationSummary(data, "MineAI")), /aycelol/);
-  assert.doesNotMatch(JSON.stringify(readRecentEvents(data, "MineAI", 10)), /aycelol/);
-  assert.doesNotMatch(JSON.stringify(await queryBotData(data, { sql: "SELECT cause FROM bot_last_death" })), /aycelol/);
+  assert.doesNotMatch(JSON.stringify(readNotificationSummary(data, "MineAI")), /Visitor/);
+  assert.doesNotMatch(JSON.stringify(readRecentEvents(data, "MineAI", 10)), /Visitor/);
+  assert.doesNotMatch(JSON.stringify(await queryBotData(data, { sql: "SELECT cause FROM bot_last_death" })), /Visitor/);
 });
 
 test("queries bot data and Minecraft knowledge on one connection", async (t) => {
   const data = temporaryBotData({ closeAfter: t });
   installMinecraftKnowledge(data, REGISTRY);
 
-  // The query connection is the writing connection: no snapshot sits between them.
   assert.deepEqual((await queryBotData(data, { sql: "SELECT COUNT(*) FROM main.frontier_chunks" })).rows, [[0]]);
   recordChunk(data, "oak_log");
   assert.deepEqual((await queryBotData(data, { sql: "SELECT COUNT(*) FROM main.frontier_chunks" })).rows, [[1]]);

@@ -2,7 +2,6 @@ import { channel } from "node:diagnostics_channel";
 import { randomUUID } from "node:crypto";
 import { synchronousDiagnostic } from "./synchronous-diagnostic.js";
 
-/** Matches navigation's 8 ms search slices, leaving room in a 50 ms physics tick. */
 export const EXECUTION_SLICE_MS = 8;
 export const executionChannel = channel("mine-ai.execution");
 
@@ -10,7 +9,6 @@ export interface ExecutionOwner {
   readonly bot: string;
   readonly operation: string;
   readonly targetId: number | null;
-  /** Durable action request identity, when this scope owns an action invocation. */
   readonly requestId?: number | null;
   readonly actionId?: string;
 }
@@ -33,11 +31,6 @@ export type ExecutionEvent = ExecutionTransition & {
   readonly activePhase: string | null;
 };
 
-/**
- * Budget uninterrupted execution, never the duration or progress of an action.
- * A setImmediate sentinel distinguishes real event-loop turns from resolved
- * promises. It is scheduled only while this scope has work, not in a busy poll.
- */
 export class ExecutionScope implements Disposable {
   readonly #id = randomUUID();
   #sequence = 0;
@@ -47,7 +40,6 @@ export class ExecutionScope implements Disposable {
 
   constructor(readonly owner: ExecutionOwner) {}
 
-  /** An awaited subsystem reports its own current work without ending the scope. */
   progress(phase: string, reason: string): void {
     this.#phase = phase;
     this.#publish({ kind: "progress", reason });
@@ -77,7 +69,6 @@ export class ExecutionScope implements Disposable {
     }
   }
 
-  /** Attribute synchronous callbacks before they can block the runtime's timer. */
   runSync<T>(phase: string, effect: () => T): T {
     const previous = this.#phase;
     this.#phase = phase;
@@ -116,7 +107,6 @@ export class ExecutionScope implements Disposable {
   }
 }
 
-/** The channel is package-owned; subscribers receive only ExecutionScope events. */
 export function observeExecution(listener: (event: ExecutionEvent) => void): () => void {
   const receive = (message: unknown) => listener(message as ExecutionEvent);
   executionChannel.subscribe(receive);

@@ -26,7 +26,6 @@ export type CombatHandoff =
     }
   | { readonly kind: "unsafe"; readonly reason: string; readonly position: Position3; readonly observedAt: number };
 
-/** Response choice is shared; this owner proves the current physical handoff. */
 export async function secureCombatHandoff(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -56,11 +55,7 @@ export async function secureCombatHandoff(
       !isInLava(bot) &&
       !incomingFireball(bot, HOSTILE_OBSERVATION_RANGE) &&
       !dragonDanger(bot) &&
-      // The body is stationary here. Expanding it to a retreat corridor can
-      // intersect a projectile outside the walls of a completed shelter.
       incomingShieldProjectiles(bot).length === 0 &&
-      // The block holding the body, which need not be under its centre: a
-      // withdrawal can stop with the centre over an edge.
       safeSupportingCell(navigation.world, bot.entity.position) !== null
     );
   };

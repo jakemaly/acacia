@@ -2,7 +2,6 @@ import type { Bot } from "mineflayer";
 import type { Vec3 } from "vec3";
 import { dragonPhase, entityHealth, isDragonLanding, isDragonPerched } from "../../../world/end-fight.js";
 
-/** One requested perch window, including the ticks spent under a reflex. */
 export class PerchObservation implements Disposable {
   readonly dimension: string;
   readonly healthBefore: number | null;

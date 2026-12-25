@@ -18,9 +18,6 @@ import type { CombatPerception } from "../survival/perception/combat/observation
 
 const vectorSchema = z.object({ x: z.number(), y: z.number(), z: z.number() });
 const velocityComponent = z.number().int().min(-32768).max(32767);
-// 1.21.4 entity_velocity carries vec3i16 in 1/8000 block per tick units.
-// Keep the server integers as well as their decoded value, not entity.velocity
-// after client physics has already changed it.
 const velocitySchema = z
   .object({
     entityId: z.number().int(),
@@ -60,7 +57,6 @@ const correctionSchema = z.object({
   dz: z.number(),
   yaw: z.number(),
   pitch: z.number(),
-  // Protodef's named bit flags also carry the original mask in _value.
   flags: z.union([z.number(), z.object({ _value: z.number() }).transform((value) => value._value)]),
 });
 const vector = (value: { x: number; y: number; z: number } | undefined) =>
@@ -90,7 +86,6 @@ export interface IncidentObserverOptions {
   readonly published: (reference: IncidentReference) => void;
 }
 
-/** Passive runtime observations. No debug switch, controls, or raw packet dumps. */
 export function observeIncidents(
   bot: Bot,
   navigation: Pick<NavigationRuntime, "world" | "onEvent">,
@@ -172,8 +167,6 @@ export function observeIncidents(
           }
         : null;
     previous = { atMs, dimension, position: { x: position.x, y: position.y, z: position.z } };
-    // Read the collision cells touched by the 0.6-wide, 1.8-high player and
-    // the layer directly beneath it. A stalagmite must not become a cube here.
     const cells: { x: number; y: number; z: number; block: ReturnType<NavigationRuntime["world"]["blockAt"]> }[] = [];
     for (let x = Math.floor(position.x - 0.3); x <= Math.floor(position.x + 0.3); x++) {
       for (let z = Math.floor(position.z - 0.3); z <= Math.floor(position.z + 0.3); z++) {
@@ -188,8 +181,6 @@ export function observeIncidents(
         bot.getControlState(control),
       ]),
     );
-    // Thirty-two blocks covers nearby threats and approaching projectiles;
-    // entities outside this observation radius are explicitly not captured.
     const entities = Object.values(bot.entities)
       .filter(
         (entity) =>
@@ -235,9 +226,6 @@ export function observeIncidents(
         controls,
         cells,
         mineflayerUsingHeldItem: bot.usingHeldItem ?? null,
-        // Mineflayer's local use flag can clear on a swing while the server
-        // still reports off-hand use. Retain both instead of calling either
-        // flag proof of a correctly oriented, ready shield.
         serverLivingEntityFlags: observedFlags(useFlagsIndex),
         entityRadius: 32,
         entities,
@@ -268,8 +256,6 @@ export function observeIncidents(
     health = bot.health;
     if (health !== before) recorder.record("health_changed", { before, after: health });
     if (health < before) {
-      // Health packets can aggregate several hits. Keep uncorrelated losses
-      // explicit instead of assigning them to a stale attacker.
       const source = lastHit && Date.now() - lastHit.atMs < 250 ? lastHit.source : "unattributed";
       healthLossFollowingSource[source] = (healthLossFollowingSource[source] ?? 0) + before - health;
       lastHit = null;
@@ -288,7 +274,7 @@ export function observeIncidents(
       dimension: bot.game.dimension,
       position: vector(bot.entity.position),
     });
-    previous = null; // Never label a teleport delta as local movement.
+    previous = null;
   };
   const onRespawn = () => {
     previous = null;
@@ -305,8 +291,6 @@ export function observeIncidents(
   bot.on("respawn", onRespawn);
   listeners.defer(() => bot.off("respawn", onRespawn));
 
-  // These schemas deliberately select only diagnostic fields from 1.21.4.
-  // Unsupported packet shapes are recorded as unavailable, never guessed.
   function packet<T>(
     name: string,
     schema: z.ZodType<T>,
@@ -328,14 +312,10 @@ export function observeIncidents(
   packet(
     "damage_event",
     damageSchema,
-    // Keep all received damage before attribution. A health loss without a
-    // matching hit must be distinguishable from an entity-filter mismatch.
     () => true,
     (value) => {
       if (value.entityId === bot.entity.id) {
         const shared = observedFlags(sharedFlagsIndex);
-        // Dynamic IDs remain the authoritative key. Names are not guessed
-        // from a vanilla registry when a server can install a data pack.
         const source = damageSourceName(bot, value.sourceTypeId) ?? `damage_type:${value.sourceTypeId}`;
         const cause = attacker(value.sourceCauseId);
         const angle = cause?.bearingRadians;
@@ -366,8 +346,6 @@ export function observeIncidents(
           burning: shared === null ? null : (shared & 1) !== 0,
         });
       }
-      // Zero means no causing/direct entity in this protocol, not an unknown entity ID.
-      // Ordinary mob hits stay in history; a death still freezes them.
       if (value.entityId === bot.entity.id && value.sourceCauseId === 0 && value.sourceDirectId === 0)
         capture("non_entity_damage", { damage: value });
     },
@@ -378,12 +356,10 @@ export function observeIncidents(
       botEntityId: bot.entity.id, fields: parsed.data });
     else recorder.record("packet_unavailable", { packet: "update_health", reason: "unsupported diagnostic fields" });
   };
-  // Record before Mineflayer emits health: a scenario may capture immediately.
   bot._client.prependListener("update_health", onHealthPacket);
   listeners.defer(() => bot._client.off("update_health", onHealthPacket));
   const onVelocity = (raw: unknown) => {
     const parsed = velocitySchema.safeParse(raw);
-    // Without a supported identity we cannot attribute this packet to our bot.
     if (!parsed.success || parsed.data.entityId !== bot.entity.id) return;
     if (parsed.data.velocity === null)
       recorder.record("packet_unavailable", { packet: "entity_velocity", reason: "unsupported diagnostic fields" });
@@ -430,8 +406,6 @@ export function observeIncidents(
     connectionLost: onEnd,
     async close() {
       ownedListeners.dispose();
-      // Successful trials and assertion failures also need their final history.
-      // Flush an existing death first so this lifecycle capture cannot coalesce it.
       await recorder.flush();
       await capture("runtime_closed");
       await recorder.flush();

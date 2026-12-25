@@ -2,10 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
-/** Production imports relative to one module root, including whether they can run code. */
 export function sourceImports(root: string, directory: string) {
   return readdirSync(join(root, directory), { recursive: true, encoding: "utf8" })
-    // `*.test-support.ts` sits beside the tests it serves and is left out of the build like them.
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith(".test-support.ts"))
     .flatMap((file) => {
       const path = join(root, directory, file);
@@ -29,19 +27,8 @@ export function sourceImports(root: string, directory: string) {
     });
 }
 
-/**
- * A module's first-level folders and files, top layer first. A row may name
- * `*` for every entry no other row names. Code may import its own row or any
- * row below it, never one above.
- */
 export type Layers = readonly (readonly string[])[];
 
-/**
- * Every production import between a module's first-level entries that reaches
- * a higher layer, type imports included: a type filed upstairs still makes the
- * lower code read the upper. Entries no row names are reported too, so a new
- * folder has to be placed before it can import anything.
- */
 export function layerViolations(root: string, layers: Layers): string[] {
   const rowOf = (entry: string) => {
     const row = layers.findIndex((names) => names.includes(entry));

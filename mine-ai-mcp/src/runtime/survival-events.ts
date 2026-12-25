@@ -11,7 +11,6 @@ import { formatSurvivalOutcome } from "../survival/evidence/format.js";
 import type { SurvivalObserver } from "../survival/evidence/status.js";
 import type { Facts } from "../utils/facts.js";
 
-/** Internal receipts go to incident traces; only completed reflex outcomes notify the bot. */
 export function attachSurvivalReceipts(
   bot: Bot,
   data: SqlBotData,
@@ -62,8 +61,6 @@ export function attachSurvivalReceipts(
       }),
     ),
     combat.onDecision((event) => {
-      // These are in-process typed observations; convert Vec3 instances to their
-      // serialized coordinates at this persistence boundary only.
       const evidence: Facts = JSON.parse(JSON.stringify(event));
       publish(
         event.kind === "phase"

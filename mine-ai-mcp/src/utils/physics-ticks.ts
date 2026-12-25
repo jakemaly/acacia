@@ -3,7 +3,6 @@ interface PhysicsTickSource {
   off(event: "physicsTick", listener: () => void): unknown;
 }
 
-/** Wait for observed physics, releasing immediately on abort even if physics has stopped. */
 export async function waitForPhysicsTicks(
   source: PhysicsTickSource,
   ticks: number,

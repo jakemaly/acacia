@@ -4,39 +4,14 @@ import type { BlockPosition } from "../../../utils/geometry.js";
 import { withinItemPickupReach } from "../../world/item-geometry.js";
 import type { MineRequest, MineTarget } from "./mine-process.js";
 
-/** Associate a just-broken source with its nearby observed item entity. */
 const DROP_PROXIMITY_SQUARED = 9;
 
-/**
- * How long a just-broken source remains a provisional drop target.
- *
- * Baritone bounds the same wait with `mineDropLoiterDurationMSThanksLouca` and
- * keeps its expected drops in a map with timestamps. Once an item entity is
- * observed, its live position owns the target instead.
- */
 const DROP_LOITER_MS = 250;
 
-/**
- * Mineflayer can apply an item's destroy-entity packet before its inventory
- * packet. This is not Baritone's anticipated-drop timer: it is a separate
- * window in which a vanished entity still represents a pending pickup.
- */
 const OBSERVED_DROP_SETTLE_MS = 1_500;
 
-/**
- * How long the bot may overlap a live item's pickup box without an inventory
- * gain before the item is judged one the inventory cannot take.
- *
- * Vanilla holds a block drop back for ten ticks and a tossed item for forty,
- * so an item still lying under the bot well past that is not being delivered.
- * Baritone has no such bound because it has no notion of a full inventory;
- * without one, a drop that never enters held the run at that cell until the
- * server despawned it five minutes later, then mined the next block and did
- * the same again.
- */
 export const DROP_PICKUP_TIMEOUT_MS = 3_000;
 
-/** Bridge block removal, item spawn, and inventory packets without aging live drops out. */
 export class MineDropTracker {
   readonly #observedDrops = new Map<
     number,
@@ -47,7 +22,6 @@ export class MineDropTracker {
     }
   >();
   readonly #anticipatedDrops = new Map<string, { readonly position: BlockPosition; readonly expiresAt: number }>();
-  /** When the bot began overlapping each live item, and the gain it had then. */
   readonly #touching = new Map<number, { readonly since: number; readonly inventoryGain: number }>();
 
   constructor(
@@ -57,7 +31,6 @@ export class MineDropTracker {
     private readonly anticipatedBlacklist: ReadonlySet<string>,
   ) {}
 
-  /** A native tossed/falling item has not reached the cell a pickup route can judge yet. */
   inFlight(entityId: number): boolean {
     const entity = this.bot.entities[entityId];
     if (!entity || !entity.velocity || entity.velocity.y === 0) return false;
@@ -72,7 +45,6 @@ export class MineDropTracker {
     this.#anticipatedDrops.set(cellKey(position), { position, expiresAt: now + DROP_LOITER_MS });
   }
 
-  /** A live item the bot has overlapped for the whole pickup timeout without gaining anything. */
   pickupStalled(entityId: number, now: number): boolean {
     const touching = this.#touching.get(entityId);
     return touching !== undefined && now - touching.since >= DROP_PICKUP_TIMEOUT_MS;
@@ -81,19 +53,12 @@ export class MineDropTracker {
   update(targets: readonly MineTarget[]): MineTarget[] {
     const found = [...targets];
     const observedAt = (this.request.now ?? Date.now)();
-    // Baritone keeps a just-broken location in `anticipatedDrops` while the
-    // server is between its block-change and item-spawn packets. Without that
-    // bridge, removing the final requested block briefly invalidates the goal
-    // and ends collection before its drop can exist.
     for (const [key, anticipated] of this.#anticipatedDrops) {
       if (anticipated.expiresAt <= observedAt || this.anticipatedBlacklist.has(key)) {
         this.#anticipatedDrops.delete(key);
         continue;
       }
 
-      // Mineflayer publishes the entity before its item-stack metadata on some
-      // runs. Baritone's EntityItem is identifiable immediately, so follow the
-      // new item entity near this known source while Mineflayer catches up.
       const spawnedItem = Object.values(this.bot.entities ?? {})
         .filter((entity) => entity.name === "item")
         .filter((entity) => !this.droppedBlacklist.has(entity.id) && !this.request.ignoredDropIds?.has(entity.id))
@@ -112,10 +77,6 @@ export class MineDropTracker {
       }
     }
 
-    // Baritone re-derives every live EntityItem on each scan and never ages one
-    // into its blacklist. Keep the same entity alive here regardless of age. A
-    // drop that vanishes gets a separate settlement state because Mineflayer
-    // can apply the destroy-entity packet one tick before its inventory packet.
     for (const target of found) {
       if (target.kind !== "drop") continue;
       this.#observedDrops.set(target.entityId, {
@@ -124,9 +85,6 @@ export class MineDropTracker {
       });
     }
 
-    // A drop the bot overlaps is either entering the inventory or unable to.
-    // The overlap is timed from the last inventory change, so a stack that is
-    // still filling from a pile of items is not judged by its first arrival.
     const feet = this.bot.entity?.position;
     const gain = this.request.observedInventoryGain();
     const overlapped = new Set<number>();

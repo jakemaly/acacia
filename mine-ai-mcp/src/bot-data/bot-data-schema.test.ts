@@ -49,8 +49,6 @@ test("describes every queryable table and column, in the terms a model has to re
     ),
   );
 
-  // Coverage alone would be satisfied by empty prose; a description has to say
-  // what the value means, key format and unit included.
   assert.deepEqual(
     data.read(`
       SELECT table_name, column_name, description

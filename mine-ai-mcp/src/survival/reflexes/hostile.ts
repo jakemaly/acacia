@@ -16,6 +16,7 @@ import { HOSTILE_OBSERVATION_RANGE, isHostile, observeHostileContact } from "../
 import { combatDecisionEvidence, decideCombatResponse } from "../policy/combat/decision.js";
 
 import { executeHostileResponse } from "../combat/respond.js";
+import { fortressReturnCanResume } from "../combat/return-guard.js";
 import {
   type HostileSettlement,
 } from "../combat/response-result.js";
@@ -28,6 +29,7 @@ import {
 import type { HostileResponse } from "../policy/combat/response.js";
 
 import type { Facts } from "../../utils/facts.js";
+import type { Vec3 } from "vec3";
 import type { ResponseDecision } from "../policy/decision.js";
 import { CombatPerception } from "../perception/combat/observations.js";
 import { encounterBaseline, type EncounterEvidence } from "../responses/encounter.js";
@@ -43,7 +45,6 @@ export interface HostileReflex extends AsyncDisposable {
   activeResponse(): HostileResponse["kind"] | null;
 }
 
-/** Hostile observations and execution; admission, cancellation and failure retention belong to the driver. */
 export function attachHostileReflex(
   bot: Bot,
   driver: ReflexDriver,
@@ -61,6 +62,14 @@ export function attachHostileReflex(
   let closing: Promise<void> | null = null;
   const answeredAttacks = new Map<number, number>();
   const unreachableIds = new Set<number>();
+  let failedEscape: { readonly at: Vec3; readonly tick: number; readonly ids: ReadonlySet<number>; readonly attempts: number } | null = null;
+  const unalteredEscape = (ids: readonly number[]) => failedEscape !== null &&
+    perception.tick - failedEscape.tick <= 20 && bot.entity.position.distanceTo(failedEscape.at) < 1.5 &&
+    ids.length > 0 && ids.every((id) => failedEscape!.ids.has(id));
+  const failedEscapeEntry = (ids: readonly number[]) => {
+    if (!failedEscape || failedEscape.attempts < 2 || !unalteredEscape(ids)) return null;
+    return driver.answered.find("combat.evade", `cell:${failedEscape.at.floored()}`);
+  };
 
   const context: ResponseContext = {
     perception,
@@ -98,6 +107,7 @@ export function attachHostileReflex(
   const resetPolicy = () => {
     encounterThreats.clear();
     answeredAttacks.clear();
+    failedEscape = null;
     transition(policy.reset("Death or dimension change; defaults restored."));
   };
   bot.on("death", resetPolicy);
@@ -113,6 +123,7 @@ export function attachHostileReflex(
     if (victim.id !== bot.entity.id || !isHostile(source)) return;
     unreachableIds.delete(source.id);
     for (const kind of ["fight", "hide", "evade"] as const) {
+      if (kind === "evade" && failedEscapeEntry([source.id])) continue;
       const scope = responseScope(bot, () => policy.effective, kind, kind === "fight" ? source.id : undefined);
       driver.answered.forget(scope.capability, scope.scope);
     }
@@ -143,21 +154,18 @@ export function attachHostileReflex(
         policy.constrain(null);
         transition(policy.endEncounter());
       }
-      // An attack arriving during an older response can precede that response's
-      // failure receipt. Reopen the scope after settlement until the new hit
-      // is actually admitted, not merely when its packet arrives.
+      const escapeEntry = failedEscapeEntry(contacts.map(({ id }) => id));
       for (const contact of contacts) {
         const hit = perception.recentAttack(contact.id);
         if (hit === null || hit === answeredAttacks.get(contact.id)) continue;
         for (const kind of ["fight", "hide", "evade"] as const) {
+          if (kind === "evade" && escapeEntry) continue;
           const scope = responseScope(bot, () => policy.effective, kind, kind === "fight" ? contact.id : undefined);
           driver.answered.forget(scope.capability, scope.scope);
         }
       }
-      // Aggression without attribution can require avoidance; it is not an attack authorization.
-      // One read of the answered scopes serves both the decision and the
-      // receipt's entry ids, so the two cannot disagree within a tick.
       const blocked = answeredResponseEntries(bot, () => policy.effective, driver);
+      if (escapeEntry) blocked.set("evade", escapeEntry.id);
       const observedFacts = observeCombatDecision(bot, {
         perception,
         resolvedIds,
@@ -197,7 +205,6 @@ export function attachHostileReflex(
         if (entry !== undefined) entries.set("fight", entry);
       }
       if (facts.fireball) {
-        // The decision facts record only that deflect was answered, not by which entry.
         const scope = responseScope(bot, () => policy.effective, "deflect", facts.fireball.id);
         const entry = driver.answered.find(scope.capability, scope.scope);
         if (entry) entries.set("deflect", entry.id);
@@ -205,6 +212,9 @@ export function attachHostileReflex(
 
       const settling = policy.settling;
       const combatOwnsBody = controller.activeEngagement()?.kind === "mob";
+      const returningThroughLull = directive.kind === "fight" && facts.contacts.some((contact) =>
+        contact.id === directive.targetId && contact.ranged && !contact.inReach) &&
+        fortressReturnCanResume(bot, perception, policy.combat);
       if (!settling && !combatOwnsBody) policy.constrain(directive.kind === "constrained" ? directive.reason : null);
       return {
         kind: "observed",
@@ -215,6 +225,7 @@ export function attachHostileReflex(
           facts,
           settling,
           combatOwnsBody,
+          returningThroughLull,
           entries: [...entries].map(([response, entry]) => ({ response, entry })),
         },
         evidence: {
@@ -230,14 +241,17 @@ export function attachHostileReflex(
         },
       };
     },
-    decisionFacts: ({ facts, directive, purpose, prepareShield, settling, combatOwnsBody, entries }): Facts => ({
+    decisionFacts: ({ facts, directive, purpose, prepareShield, settling, combatOwnsBody, returningThroughLull, entries }): Facts => ({
       selection: combatDecisionEvidence(facts, purpose, directive),
       prepareShield,
       settling,
       combatOwnsBody,
+      returningThroughLull,
       entries: entries.map((entry) => ({ ...entry })),
     }),
     decide: (observed): ResponseDecision<HostileResponse | ShieldPreparation> => {
+      if (observed.returningThroughLull && !observed.settling && !observed.combatOwnsBody)
+        return { kind: "handled", by: "fortress_return" };
       if (observed.prepareShield && observed.directive.kind === "none" && !observed.settling && !observed.combatOwnsBody)
         return { kind: "respond", response: { kind: "prepare_shield" }, name: "prepare_shield",
           reason: "Equip an available shield before nearby hostiles require a guard." };
@@ -277,6 +291,7 @@ export function attachHostileReflex(
         reason: directive.kind === "fight" ? "Permitted response to hostile contact." : directive.reason,
       });
       const healthBefore = bot.health;
+      const responseStart = bot.entity.position.clone();
       const death: {
         value: {
           position: EncounterEvidence["finalPosition"];
@@ -351,6 +366,17 @@ export function attachHostileReflex(
         }
         if (settlement.physical?.response === "evade" && settlement.physical.result.kind === "separated")
           for (const id of answeredAttackers) attackerIds.delete(id);
+        if (settlement.physical?.response === "evade") {
+          const evade = settlement.physical;
+          if (evade.result.kind === "exhausted" && evade.searchExhausted &&
+            bot.entity.position.distanceTo(responseStart) < 1.5) {
+            const ids = evade.threats.map(({ id }) => id);
+            failedEscape = {
+              at: bot.entity.position.clone(), tick: perception.tick, ids: new Set(ids),
+              attempts: unalteredEscape(ids) ? failedEscape!.attempts + 1 : 1,
+            };
+          } else failedEscape = null;
+        }
         return settlement;
       } finally {
         bot.off("death", captureDeath);

@@ -5,7 +5,6 @@ import { deathMessage } from "../world/death-message.js";
 type DeathListener = BotEvents["death"];
 type CancelForegroundAction = (reason: string) => unknown;
 
-/** Persist queryable player events for the lifetime of one connected runtime. */
 export function observePlayerEvents(
   bot: Bot,
   data: SqlBotData,
@@ -28,8 +27,6 @@ export function observePlayerEvents(
     lastDeathMessage = null;
     const summary = `${bot.username} died at ${position.x}, ${position.y}, ${position.z} in ${dimension}${cause ? `: ${cause}` : ""}.`;
 
-    // The server's death line can name another player; keep it in operator
-    // evidence without placing it in the agent's cancellation response.
     cancelForegroundAction(`${bot.username} died.`);
     recordEvent(data, bot.username, {
       type: "player_death",
@@ -39,8 +36,6 @@ export function observePlayerEvents(
     });
   };
 
-  // Respawn updates the dimension before the destination position packet.
-  // Record arrival only when forcedMove observes that new position.
   let dimension = bot.game.dimension;
   let crossing: { from: string; to: string } | null = null;
   const onRespawn = () => {

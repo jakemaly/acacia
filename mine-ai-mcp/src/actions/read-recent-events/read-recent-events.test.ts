@@ -28,18 +28,18 @@ test("legacy chat is hidden while gameplay events remain readable", (t) => {
   assert.throws(() => parseReadRecentEventsRequest({ limit: 0 }));
   assert.throws(() => parseReadRecentEventsRequest({ limit: 101 }));
   const data = temporaryBotData({ closeAfter: t });
-  recordEvent(data, "MineAI", playerMessage("private", "aycelol"));
+  recordEvent(data, "MineAI", playerMessage("private", "Visitor"));
   recordEvent(data, "MineAI", gameplayEvent("arrived"));
   const result = readRecentBotEvents(data, "MineAI", { limit: 50 });
   assert.equal(result.status, "succeeded");
   assert.deepEqual(result.events.map((event) => event.summary), ["arrived"]);
-  assert.doesNotMatch(JSON.stringify(result), /private|aycelol/);
+  assert.doesNotMatch(JSON.stringify(result), /private|Visitor/);
   assert.match(formatReadRecentEventsResult(result), /dimension change/);
 });
 
 test("gameplay pages skip legacy chat and advance the cursor atomically", (t) => {
   const data = temporaryBotData({ closeAfter: t });
-  recordEvent(data, "collector", playerMessage("private", "aycelol"));
+  recordEvent(data, "collector", playerMessage("private", "Visitor"));
   recordEvent(data, "collector", gameplayEvent("first"));
   recordEvent(data, "collector", gameplayEvent("second"));
   recordEvent(data, "collector", gameplayEvent("third"));
@@ -58,7 +58,6 @@ test("gameplay pages skip legacy chat and advance the cursor atomically", (t) =>
   assert.equal(last.remainingEventCount, 0);
   assert.deepEqual(readNotificationSummary(data, "collector"), { unreadCount: 0 });
 });
-
 
 test("returns and formats a player death lifecycle event through the existing event page", (t) => {
   const data = temporaryBotData({ closeAfter: t });

@@ -25,12 +25,9 @@ export interface CreeperObservation {
   readonly swelling: boolean;
   readonly observed: boolean;
   readonly exposed?: boolean;
-  /** Conservative remaining native fuse ticks; first-seen active fuses are due. */
   readonly fuseRemainingTicks?: number;
 }
 
-/** Connection-owned clearance survives target changes and physical fight lifetimes.
- * Missing entities retain their last position; disappearance is not proof of death. */
 export class CreeperClearance {
   readonly #pending = new Map<number, { position: Vec3; clearTicks: number; explosionTick: number | null }>();
   readonly #fuses = new Map<number, { entity: Entity; tick: number; remaining: number }>();
@@ -50,20 +47,15 @@ export class CreeperClearance {
     return remaining;
   }
   require(threats: readonly CreeperObservation[]): void {
-    // Once cover has discharged one fuse, another pending fuse must not rearm
-    // it on every read. Actual exposure or swelling can admit it again.
     for (const threat of threats) if ((threat.exposed !== false || threat.swelling) && !this.#pending.has(threat.id))
       this.#pending.set(threat.id, { position: threat.position.clone(), clearTicks: 0, explosionTick: null });
   }
-  /** A matching blast followed by removal discharges its fuse. Neither a
-   * disappearance alone nor a different nearby explosion establishes that. */
   exploded(packet: unknown, tick: number): void {
     const parsed = explosionPosition.safeParse(packet);
     if (!parsed.success) return;
     const { x, y, z: zPosition } = parsed.data;
     for (const [id, state] of this.#pending) {
       const position = this.bot.entities[id]?.position ?? state.position;
-      // A swelling creeper stands still; allow a sub-block packet discrepancy.
       if (Math.hypot(position.x - x, position.y - y, position.z - zPosition) <= 0.75) state.explosionTick = tick;
     }
   }
@@ -86,8 +78,6 @@ export class CreeperClearance {
       const distance = state.position.distanceTo(this.bot.entity.position);
       const swelling = observed && isSwelling(this.bot, entity);
       const exposed = observed ? hasExposedBody(this.bot, entity) : true;
-      // Solid occlusion plus a full observed unwind also ends the emergency.
-      // A missing entity or a shield command cannot establish this protection.
       if (tick !== this.#lastTick) state.clearTicks = distance > CREEPER_CLEARANCE || (observed && !exposed && !swelling) ? state.clearTicks + 1 : 0;
       if (state.clearTicks >= FUSE_UNWIND_TICKS) { this.#pending.delete(id); continue; }
       observations.set(id, { id, position: state.position.clone(), distance, swelling, observed, exposed,

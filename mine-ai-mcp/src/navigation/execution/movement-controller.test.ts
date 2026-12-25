@@ -11,11 +11,9 @@ import {
   createMovementController,
 } from "./movement-controller.js";
 
-/** Every fixture here walks along +x unless it says otherwise. */
 const yaw = facing(1, 0);
 const CONTINUOUS: MovementExecution = { end: "continuous" };
 const SETTLED: MovementExecution = { end: "settled" };
-/** The shipped water rise. Only a fixture about sinking beneath a ceiling names another. */
 const WATER_RISE = 0.6;
 
 test("submerged arrival waits for a held depth band and seabed arrival waits for actual footing", () => {
@@ -28,17 +26,14 @@ test("submerged arrival waits for a held depth band and seabed arrival waits for
   assert.equal(controller.advance(landed).kind, "arrived");
 });
 
-/** A physics snapshot. Anything unnamed is a still, dry, grounded body facing +x. */
 function snap(fields: Partial<MovementSnapshot> & { position: Position3 }): MovementSnapshot {
   return { velocity: STILL, onGround: true, isInWater: false, climbing: false, yaw, ...fields };
 }
 
-/** Standing `projected` blocks along the run from the takeoff cell's centre, carrying `speed`. */
 function gapSnapshot(projected: number, speed: number): MovementSnapshot {
   return snap({ position: { x: 0.5 + projected, y: 63, z: 0.5 }, velocity: { x: speed, y: 0, z: 0 } });
 }
 
-/** Airborne over the run at (`x`, `y`), carrying (`vx`, `vy`). */
 function flight(x: number, y: number, vx: number, vy = 0): MovementSnapshot {
   return snap({ position: { x, y, z: 0.5 }, velocity: { x: vx, y: vy, z: 0 }, onGround: false });
 }
@@ -47,7 +42,6 @@ function control(step: PlannedStep, start: MovementSnapshot, execution: Movement
   return createMovementController(step, start, execution, waterRise);
 }
 
-/** The tick, asserting the movement still owns the body. */
 function running(
   tick: MovementTick,
   message = "the movement released the body",
@@ -57,14 +51,11 @@ function running(
   return tick;
 }
 
-/** One drop of the given shape, aimed at the centre of `to`. */
 function dropStep(to: Position3, from: Position3 = { x: 0, y: 63, z: 0 }): PlannedStep {
   return movementStep("drop", from, to);
 }
 
 test("a gap launches on its observed takeoff boundary, whatever speed it carries", () => {
-  // Takeoff is spatial: every kind leaves at its own boundary with the run-up
-  // it has, and earns the rest of the speed in flight.
   for (const { step, takeoffPosition } of [
     { step: gapStep("jump", 2), takeoffPosition: 0.5 },
     { step: gapStep("sprint_jump", 3), takeoffPosition: 0.7 },
@@ -76,18 +67,15 @@ test("a gap launches on its observed takeoff boundary, whatever speed it carries
     assert.equal(ready.initialControls.jump, true, `${step.id} waited for unavailable supported runway`);
   }
 
-  // Carried speed does not bring the boundary closer.
   const jump = gapStep("jump", 2);
   assert.equal(control(jump, gapSnapshot(0.49, 0.2), CONTINUOUS).initialControls.jump, false);
   assert.equal(control(jump, gapSnapshot(0.5, 0.2), CONTINUOUS).initialControls.jump, true);
 
-  // A gap accepts the same fractional supported feet height as the planner.
   const fractional = snap({ position: { x: 0.5, y: 62.875, z: 0.5 } });
   const lowFloor = control(jump, fractional, CONTINUOUS);
   assert.equal(lowFloor.advance(fractional).kind, "running");
   assert.equal(running(lowFloor.advance(snap({ position: { x: 1.05, y: 62.875, z: 0.5 } }))).controls.jump, true);
 
-  // A damaging gap floor launches before the feet enter its cell.
   const damaging = control(gapStep("parkour", 2, 1), gapSnapshot(0.275, 0), {
     end: "settled",
     gapTakeoffPosition: 0.2,
@@ -112,8 +100,6 @@ test("a landing past the pad's centre brakes while any of the body still has sup
   const fast = control(gapStep("parkour", 4), gapSnapshot(0, 0), SETTLED);
   fast.advance(gapSnapshot(0.55, 0.25));
   fast.advance(flight(2.5, 64, 0.3));
-  // The fortress incident landed near the far lip at 0.259 blocks/tick.
-  // Merely releasing forward let the body coast off the one-block pad.
   const touchdown = running(fast.advance(gapSnapshot(4.238, 0.259)), "Landing released the moving body");
   assert.equal(touchdown.steeringTarget, undefined, "braking never turns the head");
   assert.equal(touchdown.controls.back, true, "the coast would carry the body past the landing centre");
@@ -125,8 +111,6 @@ test("a landing past the pad's centre brakes while any of the body still has sup
   const grounded = control(gapStep("jump", 2), gapSnapshot(-0.1, 0), SETTLED);
   grounded.advance(gapSnapshot(0.526, 0.196));
   grounded.advance(flight(1.8, 64, 0.16));
-  // Live netherrack collection touched down 0.01 past the pad's far edge.
-  // Its centre was outside the cell, but 0.29 of the body remained supported.
   const edge = running(grounded.advance(gapSnapshot(2.51027, 0.18427)), "The supported edge landing was released");
   assert.equal(edge.controls.forward, false);
   assert.equal(edge.controls.back, true);
@@ -146,8 +130,6 @@ test("cancelling a committed gap retains flight controls and settles the landing
   );
   assert.equal(controller.advance(gapSnapshot(4, 0.02)).kind, "arrived");
 
-  // A run-up cancellation asks whether the residual momentum can stop on the
-  // takeoff block, not whether the movement has launched.
   const moving = control(gapStep("jump", 2), gapSnapshot(0, 0), CONTINUOUS);
   moving.advance(gapSnapshot(0.3, 0.2));
   assert.equal(moving.cancel(gapSnapshot(0.3, 0.2)), "settling");
@@ -158,8 +140,6 @@ test("cancelling a committed gap retains flight controls and settles the landing
 test("cancelling before the movement tick at a launch lip retains the jump instead of coasting into lava", () => {
   const controller = control(gapStep("jump", 2), gapSnapshot(0, 0), CONTINUOUS);
   controller.advance(gapSnapshot(0.4, 0.2));
-  // Combat's listener runs first. Physics has crossed the lip but the jump
-  // controller's previous phase still says approaching.
   const atLip = gapSnapshot(0.61, 0.21);
   assert.equal(controller.cancel(atLip), "settling");
   assert.equal(running(controller.advance(atLip)).controls.jump, true);
@@ -237,11 +217,6 @@ test("the approach is released on how fast the bot is going, not on what kind of
   const at = (x: number, speed: number) => snap({ position: { x, y: 63, z: 0.5 }, velocity: { x: speed, y: 0, z: 0 } });
   const start = at(0.5, 0);
 
-  // Same cell, same distance to run, different speed. A sprinting bot needs to
-  // stop pushing here; a crawling one does not, and the old constant table
-  // could not tell them apart because it only knew the step was a `sprint`.
-  // 0.5 blocks a tick is a carried sprint; 0.05 is a bot that has nearly
-  // stalled. Both are 0.9 blocks from the target centre.
   assert.equal(running(control(step, start, SETTLED).advance(at(4.6, 0.5))).controls.forward, false);
   assert.equal(running(control(step, start, SETTLED).advance(at(4.6, 0.05))).controls.forward, true);
   const sideways = control(step, start, SETTLED).advance({ ...at(4.6, 0), velocity: { x: 0, y: 0, z: 0.5 } });
@@ -252,21 +227,16 @@ test("a drop through a vine lets the climbable lower the bot before pushing on",
   const step = movementStep("drop", { x: 98, y: -2, z: 89 }, { x: 98, y: -3, z: 90 }, { expectedTicks: 12 });
   const at = (position: Position3, onGround: boolean) =>
     snap({ position, velocity: { x: 0, y: onGround ? 0 : -0.15, z: 0 }, onGround, climbing: true });
-  // Handed over mid-slide: the feet cell is the source, 0.47 above its floor.
-  // Pushing forward here meets the wall at head height and climbs the vine.
   const controller = control(step, at({ x: 98.3, y: -1.53, z: 89.6 }, false), CONTINUOUS);
   assert.equal(running(controller.advance(at({ x: 98.3, y: -1.7, z: 89.6 }, false))).controls.forward, false);
   assert.equal(running(controller.advance(at({ x: 98.3, y: -2, z: 89.6 }, true))).controls.forward, true);
-  // Sliding through the destination cell is not arrival either.
   assert.equal(running(controller.advance(at({ x: 98.5, y: -2.4, z: 90.5 }, false))).controls.forward, false);
   assert.equal(controller.advance(at({ x: 98.5, y: -3, z: 90.5 }, true)).kind, "arrived");
 });
 
 test("stopping distance is the coast the bot actually has to cancel", () => {
   assert.equal(stoppingDistance({ x: 0, y: 0, z: 0 }), 0);
-  // Vertical speed is not part of a horizontal approach.
   assert.equal(stoppingDistance({ x: 0, y: -3, z: 0 }), 0);
-  // Diagonal travel coasts by its resultant, not by either component.
   assert.equal(stoppingDistance({ x: 0.3, y: 0, z: 0.4 }), 1);
 });
 
@@ -279,8 +249,6 @@ test("swimming corrects toward its planned height without fighting a descent", (
   assert.equal(control(swim(63), start, CONTINUOUS).initialControls.jump, true);
   assert.equal(control(swim(62), start, CONTINUOUS).initialControls.jump, false);
 
-  // The live falling-column trap held the feet 0.6 blocks too high to fit
-  // beneath the next cell's ceiling. Sink before trying to cross its edge.
   const lowCeiling = control(swim(63, 1), start, CONTINUOUS, 0);
   const beneathEdge = running(lowCeiling.advance({ ...start, position: { x: 0.7, y: 63.6, z: 0.5 } }));
   assert.equal(beneathEdge.controls.jump, false);
@@ -305,8 +273,6 @@ test("swimming corrects toward its planned height without fighting a descent", (
   const waterline = horizontal.advance({ ...start, position: { x: 1.5, y: 62.95, z: 0.5 } });
   assert.equal(running(waterline).controls.jump, true);
 
-  // Entering a destination cell is not enough: at a corner the remaining
-  // sideways momentum would carry the body past its safe corridor.
   const drifting = running(
     horizontal.advance({ ...start, position: { x: 1.05, y: 63.4, z: 0.5 }, velocity: { x: 0.1, y: 0, z: 0.04 } }),
   );
@@ -322,8 +288,6 @@ test("swimming corrects toward its planned height without fighting a descent", (
   assert.equal(aligned.controls.forward, true);
   assert.equal(aligned.controls.left, true);
   assert.equal(aligned.steeringTarget, undefined);
-  // The tree-bank current holds this sideways offset while opposing forward
-  // travel. Pure sideways alignment never advances into the destination cell.
   const againstCurrent = running(corner.advance({ ...start, position: { x: 0.8, y: 63, z: 0.34 } }));
   assert.equal(againstCurrent.controls.forward, true);
   assert.equal(againstCurrent.controls.right, true);
@@ -356,15 +320,12 @@ test("an airborne gap steers toward its landing and brakes only when the coast w
   assert.equal(airborne.controls.sprint, true);
   assert.equal(airborne.controls.jump, false);
 
-  // An ascending gap brakes before carrying its airborne body beyond the landing.
   const beyond = control(gapStep("parkour", 2, 1), gapSnapshot(0.5, 0.25), CONTINUOUS);
   const overshooting = running(beyond.advance(flight(2.21, 64.249, 0.282, 0.083)));
   assert.equal(overshooting.controls.forward, false);
   assert.equal(overshooting.controls.back, true);
   assert.equal(overshooting.controls.sprint, false);
 
-  // Native soul-sand crossing: the leading edge reaches the level landing at
-  // x=2, but braking here leaves the trailing edge in the lava at touchdown.
   const straddling = control(
     gapStep("jump", 2),
     { ...gapSnapshot(0.54, 0.21), position: { x: 1.04, y: 62.875, z: 0.5 } },
@@ -488,15 +449,12 @@ test("a climb holds jump only while ascending; descending lets the ladder lower 
   assert.equal(down.advance(onLadder(64.4)).kind, "running");
   assert.equal(down.advance(onLadder(63.9)).kind, "arrived", "the feet entering the lower cell is the arrival");
 
-  // Standing on the ladder's plate against the wall, 0.15 short of the column
-  // centre: walk off it toward the centre, then release once the ladder holds.
   const fromTop = control(climb(64, 63), onLadder(64), CONTINUOUS);
   const onPlate = running(
     fromTop.advance({ ...onLadder(64), position: { x: 0.35, y: 64, z: 0.5 }, onGround: true, climbing: false }),
   );
   assert.equal(onPlate.controls.forward, true, "step off the plate toward the column centre");
   assert.equal(onPlate.steeringTarget, undefined, "a column has no heading to face");
-  // A hair short of the centre the body still overlaps the plate: keep pushing.
   const nearCentre = fromTop.advance({
     ...onLadder(64),
     position: { x: 0.49, y: 64, z: 0.5 },
@@ -504,8 +462,6 @@ test("a climb holds jump only while ascending; descending lets the ladder lower 
     climbing: false,
   });
   assert.equal(running(nearCentre).controls.forward, true);
-  // In the column and drifting west on the momentum of stepping in: hold the
-  // centre against the air coast, so the body cannot leave a vine's open side.
   const drifting = running(
     fromTop.advance({
       ...onLadder(64.3),
@@ -517,16 +473,12 @@ test("a climb holds jump only while ascending; descending lets the ladder lower 
   assert.equal(drifting.steeringTarget, undefined);
   assert.equal(fromTop.advance(onLadder(63.95)).kind, "arrived");
 
-  // Landed three blocks below the next cell: the body fell out of the column.
   const fell = control(climb(64, 63), onLadder(64), CONTINUOUS);
   assert.equal(fell.advance({ ...onLadder(60), onGround: true, climbing: false }).kind, "failed");
 });
 
 test("an upward vine climb cancels inherited sprint drift before the body leaves the column", () => {
   const step = movementStep("climb", { x: 32, y: 91, z: 110 }, { x: 32, y: 92, z: 110 }, { expectedTicks: 6 });
-  // Retained run 6e8aea78..., 2026-09-13: the sprint approach handed the
-  // climb -0.150 blocks/tick along x. Jump raised the body normally, but the
-  // neutral horizontal controls let it cross x=32.30, leave the vine and fall.
   const entering = snap({
     position: { x: 32.812055530524155, y: 91, z: 110.45672282026987 },
     velocity: { x: -0.15015703786897125, y: -0.0784000015258789, z: 0.0161359790683359 },
@@ -584,7 +536,6 @@ test("an overshot step-up strafes back over its tread without turning its head",
     yaw: heading,
   };
   const controller = control(step, start, CONTINUOUS);
-  // Airborne 0.4 past the tread centre at -1.5 and still drifting away from it.
   const overshot: MovementSnapshot = {
     ...start,
     position: { x: -1.9, y: 64, z: 0.5 },
@@ -595,7 +546,6 @@ test("an overshot step-up strafes back over its tread without turning its head",
   assert.equal(correction.controls.back, true, "push against the held heading instead of turning to face the centre");
   assert.equal(correction.controls.forward, false);
   assert.equal(correction.steeringTarget, undefined, "a centre behind the body is not a heading");
-  // On the ground the cell is the arrival; there is nothing to walk back to.
   assert.equal(controller.advance({ ...overshot, velocity: { x: -0.04, y: 0, z: 0 }, onGround: true }).kind, "arrived");
 });
 
@@ -609,21 +559,7 @@ test("a grounded step-up rearms jump once before declaring a stall", () => {
   assert.equal(running(controller.advance(stalled)).controls.jump, true);
 });
 
-/**
- * A climbable caught in mid air ends the movement that was crossing it.
- *
- * Prismarine clamps the descent to 0.15 a tick on a ladder or vine and leaves
- * the horizontal speed untouched, so forward and sprint held through the
- * contact carry the body across the column's one block of width and out the
- * far side, where the fall resumes. Two live incidents on 2026-09-13:
- * bd95619b, a four-block parkour that caught a vine at x=72.97, held both
- * controls for seven ticks, left at x=74.34 and fell nineteen blocks; and
- * 97c795ac, a sprint off a ledge that drifted a block sideways out of its
- * column and fell five. Both controllers answer a hanging body the same way:
- * stop pushing, and strafe back over the column.
- */
 test("a body that catches a vine in flight stops pushing and holds the column", () => {
-  // The parkour of incident bd95619b, mid-arc and drifting past the column.
   const gap = control(gapStep("parkour", 4), gapSnapshot(0, 0.3), CONTINUOUS);
   for (let tick = 0; tick < 4; tick += 1) gap.advance(gapSnapshot(tick * 0.3, 0.3));
   const inFlight = running(gap.advance(flight(4.0, 63.2, 0.3, -0.2)));
@@ -637,7 +573,6 @@ test("a body that catches a vine in flight stops pushing and holds the column", 
   assert.equal(caught.controls.sprint, false);
   assert.equal(caught.controls.back, true, "strafe back over the column against the coast");
 
-  // The sprint of incident 97c795ac, off the lip and into the column.
   const step = movementStep("sprint", { x: 0, y: 63, z: 0 }, { x: 1, y: 63, z: 0 });
   const walking = control(step, snap({ position: { x: 0.5, y: 63, z: 0.5 } }), CONTINUOUS);
   const hanging = running(

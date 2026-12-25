@@ -18,6 +18,7 @@ import { HOSTILE_OBSERVATION_RANGE, observeHostileContact } from "../../survival
 import { readNavigationPolicy } from "../../navigation/mineflayer/navigation-policy.js";
 import type { Position3 } from "../../utils/index.js";
 import { airSupplyTicks } from "../../world/air-supply.js";
+import { carriedAutoEdibleFood, hardcoreEndSupplies } from "../dragon-loadout.js";
 import { readDragonClouds } from "../../world/dragon-hazards.js";
 import {
   dragonPhase,
@@ -45,7 +46,6 @@ import {
 type LiveNearby = LiveSituation["nearby"];
 export type ObserveStatusActivity = () => LiveSituation["activity"];
 
-/** Refresh the queryable status rows, then report the same facts plus what is loaded nearby. */
 export function observeLiveSituation(
   bot: Bot,
   data: SqlBotData,
@@ -66,6 +66,9 @@ export function observeLiveSituation(
     observedAt: snapshot.updatedAt ?? new Date().toISOString(),
     dimension: snapshot.dimension,
     gameMode: snapshot.gameMode,
+    ...(bot.game.hardcore && { hardcoreReadiness: {
+      autoEdibleFood: carriedAutoEdibleFood(bot), entryKit: hardcoreEndSupplies(bot),
+    } }),
     lastDeath: lastDeath ? {
       dimension: lastDeath.dimension,
       position: roundedPosition(lastDeath.position),
@@ -133,17 +136,6 @@ export function observeLiveSituation(
   };
 }
 
-/**
- * What the inventory and the survival policy currently unlock, and why not.
- *
- * The three answers are the ones a model cannot infer from a stack list. A
- * route refuses to fall more than `DEFAULT_MAXIMUM_DROP` blocks unless a water
- * bucket makes the longer drop plannable, and the same bucket is what the
- * footing reflex spends on a fall nobody planned; a scaffold block is what
- * lets a route climb to a cell it cannot walk to. Each is read from the same
- * sources the policy reads, so a blocked movement names the thing to fix
- * rather than leaving the model to guess from an empty slot.
- */
 function observeMobility(bot: Bot): LiveSituation["mobility"] {
   const navigation = readNavigationPolicy(bot);
   const { waterBuckets, dimensionHoldsWater } = waterLandingSupply(bot);
@@ -181,7 +173,6 @@ function dragonPhaseName(phase: number | null): (typeof DRAGON_PHASE_NAMES)[numb
   return phase === null ? null : DRAGON_PHASE_NAMES[phase] ?? null;
 }
 
-/** Any remaining bar still means caged; absence is known only when the whole native cage probe is loaded. */
 function crystalCage(bot: Bot, crystal: { x: number; y: number; z: number }): "present" | "none_observed" | "unknown" {
   const center = new Vec3(Math.floor(crystal.x), Math.floor(crystal.y), Math.floor(crystal.z));
   let unloaded = false;
@@ -195,14 +186,12 @@ function crystalCage(bot: Bot, crystal: { x: number; y: number; z: number }): "p
   return unloaded ? "unknown" : "none_observed";
 }
 
-/** Read the bot's own metadata, never oxygenLevel (which older Mineflayer versions update from other entities). */
 function ownMetadataNumber(bot: Bot, key: "shared_flags"): number | null {
   const index = bot.registry.entitiesByName.player?.metadataKeys?.indexOf(key) ?? -1;
   const value: unknown = index < 0 ? undefined : bot.entity?.metadata?.[index];
   return typeof value === "number" && Number.isInteger(value) ? value : null;
 }
 
-/** Mineflayer yaw 0 faces south and grows towards the east; a compass heading has north at 0° and east at 90°. */
 function headingDegrees(yaw: number): number {
   return round((((-yaw * 180) / Math.PI) % 360) + 360, 1) % 360;
 }
@@ -222,19 +211,6 @@ function observeNearby(bot: Bot): LiveNearby {
   };
 }
 
-/**
- * Every loaded mob, grouped by species and observed age, nearest first, at any distance.
- *
- * The hostile list beside it answers which threats the combat policy counts and
- * how close they are, within its own range. This answers what is loaded, so a
- * model can pick a species to hunt without listing `bot.entities` by hand. A
- * cow sixty blocks away belongs in exactly one of those two.
- *
- * Membership is the registry's own entity type, which `MOB_KINDS` lists: those
- * types occur only inside minecraft-data's two mob categories, so a player, a
- * dropped item, a projectile, a boat, and the bot's own entity carry none of
- * them and never reach the grouping.
- */
 function observeMobs(bot: Bot, origin: Position3): LiveNearby["mobs"] {
   const groups = new Map<string, LiveNearby["mobs"][number]>();
   for (const entity of Object.values(bot.entities ?? {})) {
@@ -265,14 +241,8 @@ function isMobKind(type: string | undefined): type is MobKind {
   return MOB_KINDS.includes(type as MobKind);
 }
 
-/** How many loaded drops the report lists, nearest first; a mined-out quarry can hold far more. */
 const DROPPED_ITEM_LIMIT = 16;
 
-/**
- * Every loaded item entity, like the mob census and unlike the contact lists:
- * a pearl lying where an enderman died thirty blocks back is exactly what a
- * model asks this report for, and a sixteen-block bound hid it.
- */
 function observeDroppedItems(bot: Bot, origin: Position3): LiveNearby["droppedItems"] {
   return Object.values(bot.entities ?? {})
     .filter((entity) => entity.name === "item" && entity.position)
@@ -415,16 +385,6 @@ export function formatViewStatusResult(result: ViewStatusResult): string {
   return lines.join("\n");
 }
 
-/**
- * The water bucket in one line, and the consequence only when there is one.
- *
- * This section renders on every status read, so an available movement says
- * nothing beyond its count: a stocked bot pays no standing text for a capability
- * it already has. What a model cannot infer is the empty case, where a missing
- * bucket quietly caps every route at `maximumDrop` and disarms the fall reflex,
- * so that one names both losses and why. The structured `mobility` field carries
- * the full detail either way.
- */
 function waterLine(mobility: LiveSituation["mobility"]): string {
   const carried = `- Water buckets carried: ${mobility.waterBuckets}`;
   const lost: (readonly [string, readonly MobilityBlocker[]])[] = [
@@ -432,8 +392,6 @@ function waterLine(mobility: LiveSituation["mobility"]): string {
     ...(mobility.fallSave.available ? [] : [["emergency fall saves", mobility.fallSave.blockedBy] as const]),
   ];
   if (lost.length === 0) return carried;
-  // Both lost to the same cause is the ordinary empty-inventory case; only a
-  // one-sided policy switch splits them, and then each names its own reason.
   const [first, second] = lost;
   const merged =
     second && blockedBecause(first![1]) === blockedBecause(second[1])
@@ -442,7 +400,6 @@ function waterLine(mobility: LiveSituation["mobility"]): string {
   return `${carried}; ${merged.map(([what, why]) => `no ${what} (${blockedBecause(why)})`).join("; ")}`;
 }
 
-/** One phrase per blocker, each naming the thing to change rather than the check that failed. */
 const MOBILITY_BLOCKER_TEXT: Readonly<Record<MobilityBlocker, string>> = {
   no_water_bucket: "no water bucket carried",
   water_evaporates_here: "water evaporates in this dimension",

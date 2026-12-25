@@ -9,17 +9,10 @@ import { ensureOffHandShield, holdsShield } from "./equipment.js";
 import { CombatItemUse } from "./item-use.js";
 import { projectileShieldFacing } from "./shield-facing.js";
 
-/**
- * Five ready ticks permit about 1.4 blocks of sprint travel; settling on the
- * current cell can add another half block. Warn two blocks before the body
- * crosses a shot, rather than starting readiness at its collision boundary.
- * This is a conservative movement warning, not a larger physical hitbox.
- */
 export const RETREAT_PROJECTILE_ALLOWANCE = 2;
 
 type RetreatGuardResult = { kind: "finished" } | { kind: "stopped"; reason: string };
 
-/** Share guard admission with its release boundary so an unfit guard cannot stop another escape. */
 export function retreatGuardLimit(bot: Bot, policy: Readonly<CombatPolicy>): string | null {
   const health = guardHealthRefusal(bot.health, policy);
   if (health) return health;
@@ -27,7 +20,6 @@ export function retreatGuardLimit(bot: Bot, policy: Readonly<CombatPolicy>): str
   return null;
 }
 
-/** A settled retreat can turn its shield toward incoming fire before resuming its route. */
 export async function guardRetreatProjectiles(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -71,8 +63,6 @@ export async function guardRetreatProjectiles(
     await face();
     return await itemUse.guardUntil<RetreatGuardResult>(() => {
       if (signal.aborted || escapeRequired() || bot.health <= 0 || Date.now() >= deadline) return { kind: "finished" };
-      // Unlike an accelerating escape, this guard is stationary. Give the
-      // existing reflex policy its body back when holding can no longer work.
       const reason = retreatGuardLimit(bot, policy);
       if (reason && !holdsShield(bot) && !guardHealthRefusal(bot.health, policy) && policy.shield &&
         replacementFailures < 3 && bot.inventory.items().some(item => item.name === "shield")) return null;

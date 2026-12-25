@@ -17,11 +17,6 @@ import { startRuntimeHost } from "./runtime-host.js";
 
 const source = { kind: "unavailable", reason: "Host lifecycle test" } as const;
 
-/**
- * Host options over a data root removed when the test ends, and notices that
- * record, per stream, the readiness, connection and bot-data lifecycle lines
- * the host would have written for its operator.
- */
 async function configuration(t: TestContext) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "host-lifetime-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -33,10 +28,6 @@ async function configuration(t: TestContext) {
   return { options: { ...parseHostOptions(["--data-root", directory]), listenPort: 0 }, notices, output };
 }
 
-/**
- * `startup` is what the fake server does once the bot exists; by default it
- * logs the bot in and spawns it.
- */
 function connectedBot(
   t: TestContext,
   fixture: BotFixtureOptions = {},
@@ -56,7 +47,6 @@ function connectedBot(
     },
   );
   Object.assign(bot.world, { getColumn: () => undefined });
-  // Mineflayer indexes equipment by window slot; the fixture takes a record.
   const slots = new Array(46).fill(null);
   for (const [slot, item] of Object.entries(fixture.slots ?? {})) slots[Number(slot)] = item;
   bot.inventory.slots = slots;
@@ -85,9 +75,6 @@ for (const inline of [false, true]) {
     const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp`));
     try {
       await client.connect(transport);
-      // Compare actual host discovery without paying the legacy catalogue's
-      // whole-client compilation cost. Validator integration lives in the
-      // catalogue and async-tools tests.
       const catalogue = await client.request({ method: "tools/list" }, ListToolsResultSchema);
       const wait = catalogue.tools.find((tool) => tool.name === "wait_for_action")!.outputSchema!;
       const bytes = Buffer.byteLength(JSON.stringify(wait));
@@ -102,13 +89,26 @@ for (const inline of [false, true]) {
 
 test("a startup failure after the bot observers are installed still quits the bot and releases them", async (t) => {
   const { options, notices } = await configuration(t);
-  // Spawning without the login packet is a startup failure the host detects
-  // only after `loadBotPlugins` has attached its registry observer.
   const bot = connectedBot(t, {}, (bot) => bot.emit("spawn"));
   const quit = t.mock.method(bot, "quit");
   await assert.rejects(startRuntimeHost(source, options, notices), /spawned before supplying its login packet/);
   assert.equal(quit.mock.callCount(), 1);
   assert.equal(bot._client.listenerCount("registry_data"), 0);
+});
+
+test("the top-level modern login Hardcore flag survives entering the End", async (t) => {
+  const { options, notices } = await configuration(t);
+  const bot = connectedBot(t, {}, (bot, client) => {
+    client.emit("login", { isHardcore: true, worldState: { hashedSeed: 1n } });
+    bot.emit("spawn");
+  });
+  await using host = await startRuntimeHost(source, options, notices);
+  assert.ok(host.server.listening);
+  assert.equal(bot.game.hardcore, true);
+  bot.game.hardcore = false;
+  bot.game.dimension = "the_end";
+  bot.emit("game");
+  assert.equal(bot.game.hardcore, true);
 });
 
 test("failed HTTP binding releases the runtime and bot and retains combined cleanup failures", async (t) => {
@@ -224,11 +224,36 @@ test("health publishes the bot's own slots and the calls an observer cannot othe
   const url = `http://127.0.0.1:${address.port}`;
 
   const health = await (await fetch(`${url}/health`)).json();
-  // A Minecraft client is sent only another player's six equipment slots, so
-  // the worn helmet and the carried stack can come only from this endpoint.
   assert.deepEqual(health.minecraft.inventory, [
     { slot: 5, location: "head", name: "iron_helmet", count: 1, held: false, durability: null },
     { slot: 36, location: "hotbar", name: "cobblestone", count: 12, held: true, durability: null },
   ]);
   assert.deepEqual(health.minecraft.recentCalls, []);
+});
+
+test("a server kick keeps the raw reason in operator logs and returns only the fixed action failure", async (t) => {
+  const { options, notices, output } = await configuration(t);
+  const bot = connectedBot(t);
+  bot.deactivateItem = () => {};
+  await using host = await startRuntimeHost(source, options, notices);
+  const address = host.server.address();
+  assert.ok(address && typeof address === "object");
+  const client = new Client({ name: "disconnect-privacy", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp`));
+  try {
+    await client.connect(transport);
+    const submission = await client.callTool({ name: "collect_mob_drop", arguments: { mob_name: "zombie", drop_name: "rotten_flesh",
+      observe_for_ms: 60_000, submission_id: "kick-privacy", rationale: "Wait for loaded quarry", response_format: "json" } });
+    const accepted = (submission.structuredContent as { response: { data: { state: string; actionId: string } } }).response.data;
+    assert.equal(accepted.state, "accepted");
+    const privateReason = "ExampleSpectator sent a private server kick reason";
+    bot.emit("kicked", privateReason, true);
+    const settled = await client.callTool({ name: "wait_for_action", arguments: { action_id: accepted.actionId, timeout_ms: 1_000,
+      rationale: "Retrieve the interrupted action", response_format: "json" } });
+    const result = (settled.structuredContent as { response: { data: { output: { result: { error: string } } } } }).response.data.output.result;
+    assert.equal(result.error, "[MINECRAFT_DISCONNECTED] Minecraft connection ended.");
+    assert.doesNotMatch(JSON.stringify(settled), /ExampleSpectator/);
+    assert.equal(output.stderr.filter(line => line.includes(privateReason)).length, 1);
+    await transport.terminateSession();
+  } finally { await client.close(); }
 });

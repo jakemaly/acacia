@@ -5,11 +5,32 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openai, play } from '../src/pi.mjs';
-import { gameTools, gameArguments, statusContent } from '../src/game-tools.mjs';
+import { claude, play, gameplaySystemPrompt } from '../src/pi.mjs';
+import { gameTools, gameArguments, hostileWithdrawalHint, statusContent } from '../src/game-tools.mjs';
+import { openObjectiveLedger } from '../src/objective-ledger.mjs';
 
 const overflow = 'Your input exceeds the context window of this model. Please adjust your input and try again.';
 const checkpoint = 'Defeat the dragon. Acacia is at a Nether fortress. Retrieve the pending action before moving.';
+
+test('only an independent hostile takeover exposes the optional defensive withdrawal control', () => {
+  const response = error => ({ data: { state: 'refused', code: 'ACTION_BUSY', error } });
+  const error = 'No new action started; body owner: hostile_reflex. Wait for physical ownership to become available.';
+  const hint = hostileWithdrawalHint(response(error), { hasPolicy: true, objectiveHarness: true });
+  assert.match(hint, /discover_skill.*set_survival_policy.*use_skill/s);
+  assert.match(hint, /defend_only.*retreat/s);
+  assert.match(hint, /shield.*melee.*bow/s);
+  assert.match(hint, /revision/);
+  assert.match(hint, /check status for separation and available movement/i);
+  assert.equal(hostileWithdrawalHint(response(error), { hasPolicy: false, objectiveHarness: true }), undefined);
+  assert.equal(hostileWithdrawalHint(response(error.replace('hostile_reflex', 'fire_reflex')),
+    { hasPolicy: true, objectiveHarness: true }), undefined);
+  assert.equal(hostileWithdrawalHint({ data: { state: 'refused', code: 'ACTION_BUSY', activeActionId: '123',
+    error: 'No new action started; body owner: hostile_reflex. Call wait_for_action with activeActionId to retrieve its result.' } },
+  { hasPolicy: true, objectiveHarness: true }), undefined);
+  assert.equal(hostileWithdrawalHint({ data: { state: 'refused', code: 'INVALID_ARGUMENTS', error } },
+    { hasPolicy: true, objectiveHarness: true }), undefined);
+  assert.match(hostileWithdrawalHint(response(error), { hasPolicy: true, objectiveHarness: false }), /set_survival_policy/);
+});
 
 test('construction, storage and furnace modes expose separate argument sets', () => {
   const definition = (name, fields, required) => ({
@@ -30,6 +51,11 @@ test('construction, storage and furnace modes expose separate argument sets', ()
   assert.deepEqual(find('build_portal_frame').inputSchema.required, ['rationale', 'portal_frame']);
   assert.equal(find('build_portal_frame').target, 'build_structure');
   assert.equal(find('use_container').inputSchema.properties.item_order, undefined);
+  assert.deepEqual(find('use_container').inputSchema.properties.operation.enum, ['deposit', 'withdraw']);
+  assert.equal(find('use_container').inputSchema.properties.operation.default, undefined);
+  assert.ok(find('use_container').inputSchema.required.includes('items'));
+  assert.equal(find('inspect_container').inputSchema.properties.items, undefined);
+  assert.deepEqual(gameArguments(find('inspect_container'), { x: 2 }), { x: 2, operation: 'inspect' });
   assert.equal(find('organize_container').inputSchema.properties.items, undefined);
   assert.deepEqual(gameArguments(find('organize_container'), { x: 2, item_order: ['stone'] }),
     { x: 2, item_order: ['stone'], operation: 'organize' });
@@ -53,6 +79,33 @@ test('construction, storage and furnace modes expose separate argument sets', ()
   assert.deepEqual(gameArguments(carriedFurnace, smelt), { ...smelt, temporary_workstation: true });
   assert.deepEqual(gameArguments(existingFurnace, { ...smelt, x: -3, y: 70, z: 9 }),
     { ...smelt, temporary_workstation: false, x: -3, y: 70, z: 9 });
+});
+
+test('raw emergency actions expose only fields accepted by the chosen operation', () => {
+  const fields = ['operation', 'x', 'y', 'z', 'yaw', 'pitch', 'block_name', 'face', 'entity_id', 'hand', 'state', 'ticks', 'rationale'];
+  const tools = gameTools([{ name: 'raw_action', inputSchema: { type: 'object', additionalProperties: false,
+    properties: Object.fromEntries(fields.map(field => [field, {}])), required: ['operation', 'rationale'] } }]);
+  const find = name => tools.find(tool => tool.name === name);
+  const expected = {
+    raw_look_at: ['x', 'y', 'z'], raw_look_angles: ['yaw', 'pitch'], raw_dig: ['x', 'y', 'z'],
+    raw_place: ['block_name', 'x', 'y', 'z', 'face'], raw_swing: ['entity_id'],
+    raw_use_item: ['hand'], raw_control: ['state', 'ticks'],
+  };
+  for (const [name, keys] of Object.entries(expected)) {
+    const tool = find(name);
+    assert.ok(tool, name);
+    assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [...keys, 'rationale'].sort());
+    assert.equal(gameArguments(tool, {}).operation, name === 'raw_look_at' || name === 'raw_look_angles'
+      ? 'look' : name.slice(4));
+  }
+  assert.deepEqual(find('raw_dig').inputSchema.required.sort(), ['rationale', 'x', 'y', 'z']);
+});
+
+test('gameplay instructions describe the adapted foreground protocol', () => {
+  const prompt = gameplaySystemPrompt();
+  assert.match(prompt, /automatically/i);
+  assert.match(prompt, /wait_for_action/i);
+  assert.doesNotMatch(prompt, /submission_id|wait_timeout_ms/);
 });
 
 test('compact status keeps actionable facts and foreground IDs', () => {
@@ -80,13 +133,24 @@ test('compact status keeps actionable facts and foreground IDs', () => {
   assert.doesNotMatch(block.text, /remote_example/);
 });
 
-for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground contract', 'dropped admission', 'dropped SSE admission']) {
+for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground contract', 'dropped admission', 'dropped SSE admission', 'objective contract', 'objective recovery', 'objective compaction', 'busy objective']) {
   const batch = reason === 'productive wait';
   const dropped = reason.includes('dropped');
   const foreground = reason === 'foreground contract';
-  const monitored = batch || dropped || foreground;
-  const action = foreground ? 'smelt_item' : batch ? 'collect_block' : 'navigate';
-  test(batch ? 'Pi waits through a productive collection and hands back the final receipt'
+  const resumedObjective = reason === 'objective recovery';
+  const compactedObjective = reason === 'objective compaction';
+  const busyObjective = reason === 'busy objective';
+  const objective = reason === 'objective contract' || resumedObjective || compactedObjective || busyObjective;
+  const monitored = batch || dropped || foreground || objective;
+  const action = objective ? 'run_objective' : foreground ? 'smelt_item' : batch ? 'collect_block' : 'navigate';
+  const actionId = objective ? '12345678-1234-1234-1234-123456789abc' : '1234-abcd';
+  const busyError = 'No new action started; body owner: hostile_reflex. Wait for physical ownership to become available.';
+  const busyResponse = { format: 'json', data: { state: 'refused', code: 'ACTION_BUSY', error: busyError } };
+  test(resumedObjective ? 'Pi restores the native objective from fresh state without replaying the previous model session'
+    : compactedObjective ? 'Pi retains verified native objective evidence and appends live observations after compaction'
+    : busyObjective ? 'Pi directs a refused objective to the exposed owner status check'
+    : objective ? 'Pi records a native objective through the existing foreground protocol'
+    : batch ? 'Pi waits through a productive collection and hands back the final receipt'
     : foreground ? 'Pi finishes a foreground tool from its catalogue contract without model wait arguments'
     : dropped ? `Pi replays an identical submission after ${reason}`
     : `Pi continues a pending Minecraft action after ${reason} compaction`, { timeout: 10_000 }, async t => {
@@ -103,9 +167,10 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
       let result;
       if (method === 'initialize') result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
       if (method === 'tools/list') result = { tools: [action, 'wait_for_action', 'cancel_foreground_action',
-        'view_status', 'fixture_0'].map(name => ({
+        'view_status', 'fixture_0', ...(busyObjective ? ['read_recent_events', 'set_survival_policy'] : [])].map(name => ({
           name, inputSchema: monitored && name === action ? { type: 'object', properties: {
             submission_id: { type: 'string' }, wait_timeout_ms: { type: 'integer' }, response_format: { type: 'string' },
+            ...(objective && { objective: { type: 'object', additionalProperties: true } }),
           }, required: ['submission_id'] } : { type: 'object' },
         })) };
       if (method === 'tools/call') {
@@ -116,7 +181,25 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
           wait_for_action: 'Navigation completed.',
         };
         result = { content: [{ type: 'text', text: reports[params.name] }] };
-        if (monitored) {
+        if (monitored && params.name === 'view_status') {
+          result = { content: [], structuredContent: {
+            ...(resumedObjective && { foreground: { active: { actionId, action: 'run_objective' }, awaitingResult: null } }),
+            response: { format: 'json', data: { result: {
+            status: 'succeeded', situation: {
+              dimension: 'overworld', gameMode: 'survival', observedAt: '2026-12-03T00:00:00Z',
+              position: { x: 1, y: 64, z: 3, onGround: true }, vitals: { health: 16, food: 18, saturation: 4 },
+              inventory: { stacks: [], freeSlots: 36 }, mobility: { scaffold: { blocks: 0 } },
+              nearby: { hostiles: [], players: [{ username: 'PrivateSpectator' }], rangeBlocks: 16 },
+              activity: { owner: busyObjective ? 'hostile_reflex' : 'idle' }, clock: { phase: null },
+            },
+          } } } } };
+        } else if (busyObjective && params.name === action) {
+          result = { content: [{ type: 'text', text: busyError }], isError: true, structuredContent: {
+            response: busyResponse,
+            notifications: { unreadCount: 64, recentPreview: ['PrivateSpectator'],
+              hint: 'Use read_recent_events to read and advance through recent events.' },
+          } };
+        } else if (monitored && params.name !== 'fixture_0') {
           const args = params.arguments;
           const format = args.response_format;
           if (params.name === action) {
@@ -131,13 +214,17 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
               }).end();
               if (dropped) return response.destroy();
             }
-          } else assert.equal(args.action_id, '1234-abcd');
-          const accepted = { state: 'accepted', actionId: '1234-abcd' };
-          const pending = { state: 'pending', actionId: '1234-abcd', progress: { progress: { state: 'running' } },
+          } else assert.equal(args.action_id, actionId);
+          const accepted = { state: 'accepted', actionId };
+          const pending = { state: 'pending', actionId, progress: { progress: { state: 'running' },
+            ...(objective && { request: { evidence: { checkpoint: { completed: 1, step: 2, childAction: 'equip' } } } }) },
             vitalsDuringWait: { healthBefore: 20, healthAfter: 20 }, duringWait: { checkpointDelta: { gained: 4 } } };
-          const settled = { state: 'settled', actionId: '1234-abcd', output: { action } };
-          const markdown = `Action ID: 1234-abcd\n\n## \`${action}\`\n${foreground ? 'Smelted 16 iron.' : batch ? 'Inventory gained: 8' : 'Navigation completed.'}`;
-          const data = params.name === action ? accepted : calls.length === 2 && (batch || foreground) ? pending : settled;
+          const settled = { state: 'settled', actionId, output: { action, ...(objective && { result: {
+            status: 'succeeded', objective: { steps: [{ status: 'succeeded' }, { status: 'succeeded' }] },
+          } }) } };
+          const markdown = `Action ID: ${actionId}\n\n## \`${action}\`\n${foreground ? 'Smelted 16 iron.' : batch ? 'Inventory gained: 8' : 'Navigation completed.'}`;
+          const firstWait = calls.filter(name => name === 'wait_for_action').length === 1;
+          const data = params.name === action ? accepted : firstWait && !resumedObjective && (batch || foreground || objective) ? pending : settled;
           result = format === 'json' ? { content: [], structuredContent: { response: { format, data } } } :
             { content: [{ type: 'text', text: markdown }], structuredContent: { response: { format, markdown } } };
         }
@@ -151,13 +238,18 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
       await rm(directory, { recursive: true, force: true });
     });
     await once(server, 'listening');
-    await writeFile(join(directory, 'auth.json'), JSON.stringify({ openai: {
-      type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 3_600_000,
-    } }));
+    const resumeSession = resumedObjective ? join(directory, 'previous.jsonl') : undefined;
+    if (resumeSession) {
+      await writeFile(resumeSession, '{"message":{"role":"user","content":"PrivateSpectator"}}\n');
+      const ledger = await openObjectiveLedger(directory);
+      await ledger.admitted(actionId, { kind: 'prepare' });
+      await ledger.progressed({ actionId, state: 'running', completed: 1, total: 2 });
+    }
     const signal = new AbortController();
     let gameTurns = 0;
     const inference = async agentDir => {
-      const { model, runtime } = await openai(agentDir);
+      const configured = await claude(agentDir);
+      const { model, runtime } = configured;
       const stream = runtime.streamSimple.bind(runtime);
       const prepareRequest = runtime.prepareRequest.bind(runtime);
       runtime.prepareRequest = async (target, options) => {
@@ -186,9 +278,38 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
           };
         };
         const transcript = JSON.stringify(context.messages);
+        if (compactedObjective) {
+          if (/<conversation>|# Conversation/.test(transcript)) return reply([{ type: 'text', text: checkpoint }]);
+          if (++gameTurns === 1) return reply([tool('use_skill', { skill: 'fixture_0', arguments: {}, rationale: 'Read prior evidence.' })], 'toolUse', { input: 100 });
+          if (gameTurns === 2) return reply([tool(action, { objective: { kind: 'prepare' } })], 'toolUse', { input: 100, cacheRead: 630_000 });
+          assert.match(transcript, /Acacia context recovery.*prepare.*succeeded.*2\/2 verified steps/s);
+          assert.match(transcript, /Current observation.*Health 16\/20/s);
+          assert.doesNotMatch(transcript, /PrivateSpectator/);
+          return reply([tool('inspect_objectives')], 'toolUse');
+        }
+        if (resumedObjective) {
+          assert.equal(++gameTurns, 1);
+          assert.match(transcript, /Acacia context recovery.*prepare.*12345678.*running.*1\/2 verified steps/s);
+          assert.match(transcript, /Current observation.*Health 16\/20/s);
+          assert.doesNotMatch(transcript, /PrivateSpectator/);
+          return reply([tool('wait_for_action', { action_id: actionId, response_format: 'json' })], 'toolUse');
+        }
+        if (busyObjective) {
+          if (++gameTurns === 1) return reply([tool(action, { objective: { kind: 'prepare' } })], 'toolUse');
+          const receipt = context.messages.findLast(message => message.role === 'toolResult');
+          assert.equal(receipt.isError, true);
+          assert.deepEqual(receipt.content, [
+            { type: 'text', text: busyError },
+            { type: 'text', text: JSON.stringify({ response: busyResponse,
+              notifications: { unreadCount: 64, hint: 'Use view_status to recheck body ownership and survival state before retrying.' },
+            }) },
+            { type: 'text', text: hostileWithdrawalHint(busyResponse, { hasPolicy: true, objectiveHarness: true }) },
+          ]);
+          return reply([tool('view_status')], 'toolUse');
+        }
         if (monitored) {
           assert.equal(++gameTurns, 1);
-          return reply([tool(action, foreground ? {} : { ...(batch ? { count: 8 } : {}),
+          return reply([tool(action, objective ? { objective: { kind: 'prepare' } } : foreground ? {} : { ...(batch ? { count: 8 } : {}),
             wait_timeout_ms: dropped ? 20_000 : 2000, submission_id: 'fixture-submission' })], 'toolUse');
         }
         if (transcript.includes('<conversation>') || transcript.includes('# Conversation\\n')) {
@@ -200,35 +321,59 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
         assert.match(context.messages.findLast(message => message.role === 'toolResult').content[0].text, /1234-abcd/);
         return reply([tool('wait_for_action', { action_id: '1234-abcd' })], 'toolUse');
       }
-      return { model, runtime };
+      return configured;
     };
     const events = [];
     await assert.rejects(play({ directory, socket, agentDir: directory, signal: signal.signal, inference,
-      collectContext: foreground,
+      resume: resumedObjective,
       promptText: 'Defeat the dragon.',
       record(type, payload) {
         events.push({ type, ...payload });
-        if (type === 'tool_execution_end' && payload.tool.endsWith(monitored ? `__${action}` : '__wait_for_action')) {
+        const doneTool = compactedObjective ? '__inspect_objectives' : busyObjective ? '__view_status'
+          : monitored && !resumedObjective ? `__${action}` : '__wait_for_action';
+        if (type === 'tool_execution_end' && payload.tool.endsWith(doneTool)) {
           signal.abort(new Error('fixture complete'));
         }
       },
     }), /fixture complete/);
-    const transcript = (await readdir(directory)).find(name => name.endsWith('.jsonl'));
+    const transcript = (await readdir(directory)).find(name => name.endsWith('.jsonl') && name !== 'previous.jsonl');
     const entries = (await readFile(join(directory, transcript), 'utf8')).trimEnd().split('\n').map(JSON.parse);
+    if (busyObjective) {
+      assert.deepEqual(calls, [action, 'view_status']);
+      assert.equal(events.find(event => event.type === 'tool_execution_end')?.outcome, 'refused');
+      const status = entries.findLast(entry => entry.message?.toolName === 'mcp__minecraft__view_status');
+      assert.match(status.message.content[0].text, /Action: hostile_reflex/);
+      assert.doesNotMatch(JSON.stringify(entries), /PrivateSpectator/);
+      return;
+    }
+    if (resumedObjective) {
+      assert.deepEqual(calls, ['view_status', 'wait_for_action', 'view_status']);
+      const { entries: recorded } = JSON.parse(await readFile(join(directory, 'objective-ledger.json'), 'utf8'));
+      assert.deepEqual(recorded.map(({ id, state, completed }) => [id, state, completed]), [[actionId, 'succeeded', 2]]);
+      assert.doesNotMatch(JSON.stringify(entries), /PrivateSpectator/);
+      return;
+    }
+    if (compactedObjective) {
+      assert.equal(events.find(event => event.type === 'compaction_end')?.reason, 'threshold');
+      assert.deepEqual(calls, ['fixture_0', action, 'wait_for_action', 'wait_for_action', 'wait_for_action', 'view_status', 'view_status']);
+      assert.ok(entries.some(entry => entry.type === 'compaction'));
+      return;
+    }
     if (monitored) {
-      if (foreground) {
-        const { tools } = JSON.parse(await readFile(join(directory, 'checkpoint-context.json'), 'utf8'));
-        const schema = tools.find(item => item.name === 'mcp__minecraft__smelt_item').parameters;
-        for (const key of ['submission_id', 'wait_timeout_ms', 'execution_timeout_ms', 'response_format']) {
-          assert.equal(schema.properties[key], undefined);
-        }
-      }
-      assert.deepEqual(calls, dropped ? ['navigate', 'navigate', 'wait_for_action', 'wait_for_action'] :
-        [action, 'wait_for_action', 'wait_for_action', 'wait_for_action']);
+      assert.deepEqual(calls, dropped ? ['navigate', 'navigate', 'wait_for_action', 'wait_for_action', 'view_status'] :
+        [action, 'wait_for_action', 'wait_for_action', 'wait_for_action', 'view_status']);
       assert.equal(events.some(event => event.type === 'mcp_reconnected'), dropped);
       assert.equal(events.find(event => event.type === 'tool_execution_end')?.outcome, 'settled');
       assert.ok(entries.some(entry => entry.message?.content?.[0]?.text?.includes(
         foreground ? 'Smelted 16 iron.' : batch ? 'Inventory gained: 8' : 'Navigation completed.')));
+      assert.match(JSON.stringify(entries.find(entry => entry.message?.role === 'toolResult')), /Now.*Health 16\/20/);
+      assert.doesNotMatch(JSON.stringify(entries), /PrivateSpectator/);
+      if (objective) {
+        const { entries: recorded } = JSON.parse(await readFile(join(directory, 'objective-ledger.json'), 'utf8'));
+        assert.deepEqual(recorded.map(({ id, kind, state, completed }) => [id, kind, state, completed]),
+          [[actionId, 'prepare', 'succeeded', 2]]);
+        assert.ok(events.some(event => event.type === 'action_progress' && event.childAction === 'equip' && event.actionId === actionId));
+      }
       return;
     }
     assert.deepEqual(calls, ['fixture_0', 'navigate', 'wait_for_action']);

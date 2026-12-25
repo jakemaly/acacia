@@ -22,6 +22,17 @@ test("new threats and held collisions close the window; accelerating fireballs s
   assert.equal(assessBowWindow(defence, 5).safe, false);
   assert.equal(assessBowWindow({ ...forecast(50), holdRemainingTicks: 1 }, 0).safe, false);
   assert.equal(assessBowWindow(forecast(50, "small_fireball"), 0).safe, false);
-  assert.equal(assessBowWindow(null, 20, true).safe, false);
+  assert.equal(assessBowWindow(null, 20, { uncertainVolley: true }).safe, false);
   assert.equal(assessBowWindow(null, 20).safe, true);
+});
+
+test("a watched first Blaze shot admits only a draw that can finish and re-raise the shield", () => {
+  const defence = forecast(50);
+  defence.windupForecasts.push({ entity: { id: 8, name: "blaze" }, impactInTicks: 3, releaseInTicks: null } as typeof defence.windupForecasts[number]);
+  assert.equal(assessBowWindow(defence, 12).safe, false, "first shot time is unknown for an already charged Blaze");
+  const early = { firstBlazeShot: new Map([[8, 26]]) };
+  assert.equal(assessBowWindow(defence, 20, early).safe, false);
+  assert.equal(assessBowWindow(defence, 12, early).safe, true);
+  defence.projectiles[0]!.entity.name = "small_fireball";
+  assert.equal(assessBowWindow(defence, 12, early).safe, false, "a live accelerating shot still owns the guard");
 });

@@ -32,11 +32,6 @@ test("armSignal: resolves on event emission and cleans up listeners", async () =
   assert.equal(emitter.listenerCount("update"), 0);
 });
 
-/**
- * A signal that gave up and a signal that observed its event are different
- * facts. Reporting both as one value let a lapsed pickup budget be read as a
- * completed pickup, so the distinction is pinned here.
- */
 test("armSignal: neither a timeout nor a cancellation is a sighting, and both release the listener", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const emitter = new EventEmitter();

@@ -40,7 +40,6 @@ export interface EquipRequest {
   readonly items: readonly EquipRequestItem[];
 }
 
-/** The slot an item is for when the caller did not say: armor by its suffix, a shield off-hand, everything else in hand. */
 export function inferEquipmentDestination(itemName: string): EquipmentDestination {
   if (itemName.endsWith("_helmet") || itemName === "carved_pumpkin") return "head";
   if (itemName.endsWith("_chestplate") || itemName === "elytra") return "torso";
@@ -81,7 +80,6 @@ export const equipEvidenceSchema = z.strictObject({
       error: z.string().optional(),
     }),
   ),
-  /** What every slot holds after the action. */
   equipment: equipmentSlotsSchema,
 });
 

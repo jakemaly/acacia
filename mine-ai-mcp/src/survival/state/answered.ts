@@ -7,7 +7,6 @@ export interface AnsweredScope {
   readonly scope: string;
   readonly facts: () => Facts;
   readonly permissions: () => Facts;
-  /** Release observation subscriptions when this conclusion expires. */
   readonly dispose?: () => void;
 }
 
@@ -27,14 +26,12 @@ interface RetainedAnswer {
   readonly read: AnsweredScope;
 }
 
-/** One runtime's failed scopes. Cancellation and policy refusals are not failures. */
 export class Answered {
   readonly #entries = new Map<number, RetainedAnswer>();
   #nextId = 1;
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** Capture after settlement, so the attempt's own construction cannot rearm itself. */
   remember(scope: AnsweredScope, failure: AnsweredEntry["failure"]): AnsweredEntry {
     this.forget(scope.capability, scope.scope);
     const entry: AnsweredEntry = {
@@ -51,7 +48,6 @@ export class Answered {
     return entry;
   }
 
-  /** Each capability declares the facts that can reopen its conclusion. */
   find(capability: string, scope: string): AnsweredEntry | null {
     for (const [id, answer] of this.#entries) {
       if (answer.entry.capability !== capability || answer.entry.scope !== scope) continue;

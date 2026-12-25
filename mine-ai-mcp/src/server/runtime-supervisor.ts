@@ -12,11 +12,13 @@ import {
 } from "../diagnostics/incident-recorder.js";
 import {
   RUNTIME_HEARTBEAT_MS,
+  RUNTIME_HEARTBEAT_WARNING_MS,
   RUNTIME_UNRESPONSIVE_MS,
   runtimeMessageSchema,
   type RuntimeActivity,
 } from "./runtime-liveness.js";
 import type { OperatorNotices } from "./operator-notices.js";
+import { probeRuntimeProcess } from "./runtime-process-probe.js";
 
 const envelopeSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),
@@ -33,6 +35,16 @@ const synchronousDiagnosticSchema = z.object({
   stack: z.string().optional(),
 });
 type SynchronousDiagnostic = z.infer<typeof synchronousDiagnosticSchema>;
+type RuntimeProbe = NonNullable<Awaited<ReturnType<typeof probeRuntimeProcess>>>;
+interface HeartbeatGap {
+  readonly warnedAt: number;
+  readonly warnedAtMs: number;
+  readonly ageAtWarningMs: number;
+  readonly supervisorDelayAtWarningMs: number;
+  firstProbe?: RuntimeProbe;
+  lastProbe?: RuntimeProbe;
+  probeAgainAt: number;
+}
 interface PendingRequest {
   readonly response: ServerResponse;
   readonly upstream: ClientRequest;
@@ -64,34 +76,24 @@ export interface McpSupervisorOptions {
   readonly instanceId: string;
   readonly source: SourceIdentity;
   readonly incidents: { directory: string; retention: IncidentRetention };
-  /**
-   * How long a silent event loop is tolerated, and how far back an incident
-   * looks. Production omits it and gets RUNTIME_UNRESPONSIVE_MS and
-   * INCIDENT_HISTORY_MS. Tests shorten both so that declaring a wedged runtime,
-   * or letting its history age out, costs a fraction of a second instead of
-   * the operator's real allowance; the watchdog logic itself is unchanged.
-   */
   readonly liveness?: { readonly unresponsiveMs?: number; readonly incidentHistoryMs?: number };
-  /**
-   * Where a runtime failure is reported to the operator. Production omits it
-   * and the report goes to stderr; a test passes its own to assert the report
-   * names the incident health does, without printing it.
-   */
   readonly notices?: Pick<OperatorNotices, "stderr">;
 }
 
-/** Public HTTP stays outside the bot's event loop, including pending MCP SSE replies. */
 export async function startMcpSupervisor(options: McpSupervisorOptions) {
-  // Docker binds all container interfaces; Compose restricts the published port to host loopback.
   if (!["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(options.host)) throw new Error("MCP must bind to loopback or 0.0.0.0 for container port forwarding.");
   const unresponsiveMs = options.liveness?.unresponsiveMs ?? RUNTIME_UNRESPONSIVE_MS;
+  const warningMs = Math.min(RUNTIME_HEARTBEAT_WARNING_MS, unresponsiveMs / 2);
   const incidentHistoryMs = options.liveness?.incidentHistoryMs ?? INCIDENT_HISTORY_MS;
+  const probeIntervalMs = Math.min(1_000, Math.max(RUNTIME_HEARTBEAT_MS, unresponsiveMs / 4));
   const notices = options.notices ?? { stderr: (line: string) => console.error(line) };
   let state: RuntimeState = { kind: "starting" };
   let lastHeartbeat = performance.now();
   let observationResumedAt = lastHeartbeat;
   let lastWatchdogTick = lastHeartbeat;
   let watchdogDelayMs = 0;
+  let heartbeatGap: HeartbeatGap | undefined;
+  let samplingProcess = false;
   let stopping = false;
   let closing: Promise<void> | null = null;
   let child: ChildProcess | null = null;
@@ -114,8 +116,19 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
         options.incidents.retention,
       ),
     () => {},
-    { durationMs: incidentHistoryMs, bytes: INCIDENT_HISTORY_BYTES },
+    { durationMs: incidentHistoryMs + unresponsiveMs, bytes: INCIDENT_HISTORY_BYTES },
   );
+
+  function sampleThread(gap: HeartbeatGap, now: number): void {
+    if (process.platform !== "linux" || samplingProcess || now < gap.probeAgainAt) return;
+    gap.probeAgainAt = now + probeIntervalMs;
+    samplingProcess = true;
+    void probeRuntimeProcess(child?.pid).then((sample) => {
+      if (heartbeatGap !== gap || !sample) return;
+      gap.firstProbe ??= sample;
+      gap.lastProbe = sample;
+    }).catch(() => {}).finally(() => { samplingProcess = false; });
+  }
 
   const answerFailure = (response: ServerResponse, id: string | number | null, failure: RuntimeFailure) => {
     if (response.writableEnded || response.destroyed) return;
@@ -128,9 +141,6 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
       if (String(response.getHeader("content-type")).includes("text/event-stream"))
         response.end(`\n\nevent: message\ndata: ${body}\n\n`);
       else response.destroy(new Error(failure.message));
-      // A completed JSON-RPC exchange uses HTTP 200 even when its result is an
-      // error. HTTP 503 makes the SDK discard the structured MCP error as a
-      // transport failure. Observational HTTP requests still receive 503.
     } else response.writeHead(id === null ? 503 : 200, { "content-type": "application/json" }).end(body);
   };
   const fail = async (code: RuntimeFailure["code"], message: string) => {
@@ -149,14 +159,23 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
       activityAgeMs: activity === null ? null : Date.now() - activity.observedAt,
       pending: [...pending].map(({ id, method, tool, path, httpMethod }) => ({ id, method, tool, path, httpMethod })),
     });
-    if (code === "RUNTIME_UNRESPONSIVE") recorder.record("synchronous_diagnostic", {
-      available: synchronousDiagnosticsAvailable,
-      latest: latestSynchronousDiagnostic,
-      active: activeSynchronousDiagnostics,
-      incomplete: synchronousDiagnosticsIncomplete,
-    });
-    // Stop only the child we spawned. SIGKILL also covers an event loop that
-    // cannot process SIGTERM; it never asks that loop to perform its own rescue.
+    if (code === "RUNTIME_UNRESPONSIVE") {
+      recorder.record("synchronous_diagnostic", {
+        available: synchronousDiagnosticsAvailable,
+        latest: latestSynchronousDiagnostic,
+        active: activeSynchronousDiagnostics,
+        incomplete: synchronousDiagnosticsIncomplete,
+      });
+      const gap = heartbeatGap;
+      recorder.record("heartbeat_gap", {
+        warnedAtMs: gap?.warnedAtMs,
+        ageAtWarningMs: gap?.ageAtWarningMs,
+        supervisorDelayAtWarningMs: gap?.supervisorDelayAtWarningMs,
+        lastHeartbeat: heartbeat,
+        firstProbe: gap?.firstProbe,
+        lastProbe: gap?.lastProbe,
+      });
+    }
     child?.kill("SIGKILL");
     const captured = await recorder.capture(
       code === "RUNTIME_UNRESPONSIVE" ? "runtime_unresponsive" : "runtime_exited",
@@ -193,7 +212,8 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
   const app = createMcpExpressApp({ host: options.host, allowedHosts: ["127.0.0.1", "localhost", "[::1]"] });
   app.use((request, response) => {
     if (request.method === "GET" && request.path === "/diagnostics/runtime") {
-      response.json({ state: state.kind, heartbeatAgeMs: performance.now() - lastHeartbeat, activity, heartbeat });
+      response.json({ state: state.kind, heartbeatAgeMs: performance.now() - lastHeartbeat,
+        heartbeatDelayed: heartbeatGap !== undefined, activity, heartbeat });
       return;
     }
     const parsed = envelopeSchema.safeParse(request.body);
@@ -241,10 +261,14 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
       reply.pipe(response);
     });
     upstream.on("error", (error) => {
-      if (!pending.has(entry)) return; // A cancelled HTTP request does not mean the runtime failed.
-      if (state.kind === "failed") answerFailure(response, entry.id, state.failure);
-      else if (state.kind !== "failing" && !stopping)
-        void fail("RUNTIME_EXITED", `Runtime transport failed: ${error.message}`);
+      if (!pending.has(entry) || stopping) return;
+      recorder.record("http_transport_error", { path: entry.path, message: error.message });
+      setTimeout(() => {
+        if (!pending.has(entry) || stopping || state.kind === "failing") return;
+        if (state.kind === "failed") answerFailure(response, entry.id, state.failure);
+        else if (response.headersSent) response.destroy();
+        else response.status(502).json({ ok: false, error: "Minecraft runtime request interrupted." });
+      }, RUNTIME_HEARTBEAT_MS).unref();
     });
     response.once("close", () => {
       pending.delete(entry);
@@ -253,7 +277,6 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
     upstream.end(body);
   });
   const server = createServer(app);
-  // Actions and SSE have natural lifetimes; only lost event-loop liveness is timed.
   server.requestTimeout = 0;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -290,7 +313,6 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
           latestSynchronousDiagnostic = entry;
           if (entry.state === "entered") activeSynchronousDiagnostics.push(entry);
           else activeSynchronousDiagnostics = activeSynchronousDiagnostics.filter((active) => active.id !== entry.id);
-          // The channel is observational: malformed or missing returns must not grow it without bound.
           if (activeSynchronousDiagnostics.length > 64) {
             synchronousDiagnosticsIncomplete = true;
             activeSynchronousDiagnostics = activeSynchronousDiagnostics.slice(-64);
@@ -306,7 +328,12 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
     if (event.kind !== "ready") activity = event.activity;
     recorder.record(event.kind, event);
     if (event.kind === "heartbeat") {
-      lastHeartbeat = performance.now();
+      const now = performance.now();
+      if (heartbeatGap !== undefined) {
+        recorder.record("heartbeat_recovered", { heartbeatAgeMs: now - lastHeartbeat });
+        heartbeatGap = undefined;
+      }
+      lastHeartbeat = now;
       heartbeat = event;
     }
     if (event.kind === "ready") state = { kind: "ready", port: event.port };
@@ -321,22 +348,29 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
     const now = performance.now();
     watchdogDelayMs = Math.max(0, now - lastWatchdogTick - RUNTIME_HEARTBEAT_MS);
     lastWatchdogTick = now;
-    // A watchdog that missed its own liveness window cannot attribute that
-    // gap to the child. Resume observation before judging it; queued IPC and
-    // a child recovering from the same scheduling pause get a full window.
-    if (watchdogDelayMs >= unresponsiveMs) {
+    if (watchdogDelayMs >= warningMs) {
       observationResumedAt = now;
+      heartbeatGap = undefined;
       recorder.record("supervisor_observation_resumed", {
         supervisorTickDelayMs: watchdogDelayMs,
         heartbeatAgeMs: now - lastHeartbeat,
       });
     }
     const age = now - Math.max(lastHeartbeat, observationResumedAt);
-    if (age >= unresponsiveMs)
+    if (state.kind !== "starting" && state.kind !== "ready") return;
+    if (age >= warningMs && heartbeatGap === undefined) {
+      heartbeatGap = { warnedAt: now, warnedAtMs: Date.now(), ageAtWarningMs: now - lastHeartbeat,
+        supervisorDelayAtWarningMs: watchdogDelayMs, probeAgainAt: now };
+      recorder.record("heartbeat_delayed", { heartbeatAgeMs: now - lastHeartbeat, supervisorTickDelayMs: watchdogDelayMs });
+      sampleThread(heartbeatGap, now);
+      return;
+    }
+    if (age >= unresponsiveMs && heartbeatGap !== undefined && now - heartbeatGap.warnedAt >= unresponsiveMs - warningMs)
       void fail(
         "RUNTIME_UNRESPONSIVE",
         `Runtime event-loop heartbeat absent for ${Math.round(now - lastHeartbeat)} ms.`,
       );
+    else if (heartbeatGap) sampleThread(heartbeatGap, now);
   }, RUNTIME_HEARTBEAT_MS);
   const stop = async () => {
     stopping = true;
@@ -344,8 +378,6 @@ export async function startMcpSupervisor(options: McpSupervisorOptions) {
     if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
       const stopped = new Promise<void>((resolve) => child!.once("exit", () => resolve()));
       child.kill("SIGTERM");
-      // Normal disposal gets the same liveness allowance as execution. A
-      // cleanup loop must not keep the owned child alive after service stop.
       const force = setTimeout(() => child?.kill("SIGKILL"), unresponsiveMs);
       try {
         await stopped;

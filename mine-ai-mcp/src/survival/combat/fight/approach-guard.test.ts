@@ -14,13 +14,6 @@ type Entity = Bot["entity"];
 const GUARD_YAW = -2.2698;
 const ROUTE_YAW = 1.597;
 
-/**
- * skeleton-arena-crossfire, xfire-base 2026-10-22T02-15-15-576Z (t00002), the
- * last 150 ms before an unblocked arrow. The bot fights skeleton #5, 3.4
- * blocks to the south, behind a raised shield turned toward its draw. An
- * approach starts with the draw two ticks from release, and its route turns
- * the body 140 degrees, toward the west, before the next tick.
- */
 function arenaScene() {
   const skeleton = {
     id: 5, name: "skeleton", kind: "Hostile mobs", type: "hostile", isValid: true, width: 0.6, height: 1.99,
@@ -32,8 +25,6 @@ function arenaScene() {
   bot.entity.yaw = GUARD_YAW;
   bot.entity.velocity.set(-0.0291, -0.0784, 0.0027);
   bot.activateItem = () => { bot.usingHeldItem = true; };
-  // Mineflayer applies a forced look synchronously and sends it with the
-  // movement packet that follows the physicsTick listeners.
   bot.lookAt = (async (point: Vec3) => {
     bot.entity.yaw = Math.atan2(-(point.x - bot.entity.position.x), -(point.z - bot.entity.position.z));
   }) as Bot["lookAt"];
@@ -42,7 +33,6 @@ function arenaScene() {
     world: flatWorld(),
     onEvent: () => () => {},
     navigate: async (options: { stopSignal: AbortSignal }) => {
-      // The route's first step faces along it before the next tick.
       bot.entity.yaw = ROUTE_YAW;
       return await new Promise((resolve) => {
         const settle = () => resolve({ status: "stopped", reason: String(options.stopSignal.reason), elapsedMs: 0 });
@@ -81,8 +71,6 @@ test("an approach stopped for an arrow sends the guard's facing on that tick, no
   while (!route()) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(bot.entity.yaw, ROUTE_YAW, "the route has turned the body");
 
-  // The draw is released: arrow #25 lands in two ticks, on the body's south
-  // face, 96 degrees off the route's facing.
   bot.entities[25] = {
     id: 25, name: "arrow", isValid: true, width: 0.5, height: 0.5, metadata: [],
     position: new Vec3(-2.2883, -58.36, 7.7), velocity: new Vec3(0.627, -0.2148, -1.4466),
@@ -90,8 +78,6 @@ test("an approach stopped for an arrow sends the guard's facing on that tick, no
   bot.entity.position.set(-1.2314, -60, 4.4654);
   bot.entity.velocity.set(-0.0694, -0.0784, 0.0014);
   bot.emit("physicsTick");
-  // Mineflayer sends this tick's movement packet now. The server blocks with
-  // the head yaw it held on the tick before the hit, two ticks away.
   const facing = new Vec3(-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw));
   const toward = new Vec3(-2.2883, 0, 7.7).minus(new Vec3(-1.2314, 0, 4.4654)).normalize();
   assert.ok(facing.dot(toward) >= Math.cos((70 * Math.PI) / 180),
@@ -101,13 +87,6 @@ test("an approach stopped for an arrow sends the guard's facing on that tick, no
 });
 
 test("an approach keeps its shield up while an arrow in flight passes within its stride", async () => {
-  // skeleton-arena-crossfire, xfire-base 2026-10-22T02-16-05-470Z (t00006),
-  // 183 ms before the second hit. The bot stands still beside its quarry,
-  // skeleton #52, shield raised for 33 ticks. Arrow #59 from skeleton #53,
-  // eight blocks east, passes 0.8 blocks south of the standing body, so no
-  // projectile was incoming and the approach went unguarded: it lowered the
-  // shield and sprinted south-east, into the arrow's line. Raised again
-  // three ticks before contact, the shield was not ready.
   const skeleton = (id: number, position: Vec3) => ({
     id, name: "skeleton", kind: "Hostile mobs", type: "hostile", isValid: true, width: 0.6, height: 1.99,
     position, velocity: new Vec3(0, 0, 0), heldItem: { name: "bow" }, metadata: { 8: 0 }, headYaw: 0, pitch: 0,

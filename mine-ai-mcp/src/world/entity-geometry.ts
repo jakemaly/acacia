@@ -1,7 +1,6 @@
 import { Vec3 } from "vec3";
 import type { BlockRaycaster } from "./block-visibility.js";
 
-/** A snapshot, independent of controls and of which participant is the attacker. */
 export interface EntityBody {
   readonly position: Vec3;
   readonly width: number;
@@ -23,7 +22,6 @@ export function clearCombatRay(world: BlockRaycaster, from: Vec3, to: Vec3): boo
   return distance === 0 || world.raycast(from, delta.scaled(1 / distance), distance) === null;
 }
 
-/** Sample the near face and both sides: a wall hiding the centre can still expose the shoulder. */
 export function exposedBodyFrom(world: BlockRaycaster, from: Vec3, body: EntityBody): boolean {
   const p = body.position;
   const half = body.width / 2;

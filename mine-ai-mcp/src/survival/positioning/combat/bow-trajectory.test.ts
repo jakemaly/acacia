@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Vec3 } from "vec3";
-import { bowTrajectory, clearBowTrajectory } from "./bow-trajectory.js";
+import { bowLaunchSpeed, bowTrajectory, clearBowTrajectory } from "./bow-trajectory.js";
 
 for (const target of [new Vec3(24, 0.9, 0), new Vec3(8, 0.9, 0), new Vec3(3, 4.9, 0), new Vec3(24, -10, 6)]) {
   test(`bow launch physically reaches ${target}`, () => {
@@ -9,7 +9,6 @@ for (const target of [new Vec3(24, 0.9, 0), new Vec3(8, 0.9, 0), new Vec3(3, 4.9
     const trajectory = bowTrajectory(origin, target);
     assert.ok(trajectory);
     assert.ok(Math.abs(trajectory.velocity.norm() - 3) < 1e-9);
-    // Independent forward simulation, stopping at the target's horizontal plane.
     let position = origin;
     let velocity = trajectory.velocity;
     while (position.x + velocity.x < target.x) {
@@ -25,6 +24,18 @@ for (const target of [new Vec3(24, 0.9, 0), new Vec3(8, 0.9, 0), new Vec3(3, 4.9
 test("bow rejects heights and ranges outside the projectile's physical reach", () => {
   assert.equal(bowTrajectory(new Vec3(0, 0, 0), new Vec3(3, 200, 0)), null);
   assert.equal(bowTrajectory(new Vec3(0, 0, 0), new Vec3(400, 0, 0)), null);
+});
+
+test("a short draw uses the faster-dropping partial-charge trajectory", () => {
+  const origin = new Vec3(0, 1.52, 0);
+  const target = new Vec3(8, 0.9, 0);
+  const speed = bowLaunchSpeed(12);
+  assert.ok(Math.abs(speed - 1.56) < 1e-9);
+  const partial = bowTrajectory(origin, target, undefined, speed)!;
+  const full = bowTrajectory(origin, target)!;
+  assert.ok(partial.flightTicks > full.flightTicks);
+  assert.ok(Math.abs(partial.velocity.norm() - speed) < 1e-9);
+  assert.ok(partial.points.at(-1)!.distanceTo(target) < 1e-8);
 });
 
 test("moving intercept meets a crossing target in independent arrow simulation", () => {

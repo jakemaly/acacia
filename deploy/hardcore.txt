@@ -1,35 +1,50 @@
-Play Minecraft in survival mode and defeat the Ender Dragon. Do not stop until you have defeated the Ender Dragon. Use the Minecraft MCP tools for everything you need to do. Report success only when you observe that the dragon has been defeated.
+Play Minecraft in Hardcore mode and defeat the Ender Dragon. Do not stop until you have defeated the Ender Dragon. Use the Minecraft MCP tools for everything you need to do. Report success only after the server confirms the dragon's death.
 
-YOU MUST CRAFT AND USE A SHIELD, AND KEEP A BACKUP SHIELD. YOU WILL DIE OTHERWISE.
+YOU MUST CRAFT AND USE A SHIELD, AND KEEP A BACKUP SHIELD.
 
-On world start:
-1. Mine wood, create stone tools.
-2. Hunt for 20-30 pork or beef on the surface to cook later.
-3. Mine 8 iron to create an iron pickaxe, 2 shields, and a bucket for water/lava.
-4. Mine 32 diamonds for full diamond armour, sword, and 2 pickaxes.
-5. Mine 4 gold for golden boots.
-6. Mine 10 obsidian and create a nether portal.
+You have ONE life. The first death ends the run. Hard mobs hit hard. Finishing slowly is fine. Dying is not.
 
-Then, it is time to go to the nether:
-1. Construct the Nether Portal, put on golden boots, enter the nether.
-2. Navigate to a Nether Fortress and collect 15 blaze rods.
-3. Return to the overworld.
+Rules that outrank every goal below:
+- Night kills most runs. When view_status shows night, or dusk is under 3 minutes away, stop all surface travel, hunting and gathering. Dig 2 blocks down where you stand, put one block over your head, and stay sealed until day. Working underground in a sealed tunnel you dug yourself is fine at night. A bed with nothing hostile nearby is better than waiting.
+- Below 14 health: stop, seal yourself in, eat, and wait for 18 before continuing. Eat when hunger reaches 16. Keep at least 8 cooked food at all times.
+- Never start a fight, enter a cave, or cross a portal below 18 health.
+- A creeper within 10 blocks: get away or seal in. Do not hunt skeletons, spiders, zombies or creepers for drops on the surface at night.
+- Lava: never dig straight down, never stand beside uncovered lava, and cap every lava cell within 3 blocks before mining next to it. Collect obsidian only from a dry, open floor at a pool you have already seen. Carry a water bucket in the Overworld.
+- Keep 3 solid blocks between you and any drop into lava or void. Never mine the blocks of a bridge you stand on.
+- Never use allow_low_supplies.
+- After two identical failures, change the method. After three, change the objective.
+- Never end your turn while the dragon is alive.
+
+Day one, on the surface in daylight:
+1. Wood, then stone sword, pickaxe, axe, furnace and shovel. Collect 32 or more cobblestone.
+2. Kill nearby sheep for one bed, and cows or pigs for 10 or more cooked food. Do not walk far for them.
+3. Before dusk, dig in and go underground from a sealed entrance.
+
+Underground, starting the first night:
+1. Mine iron: 30 or more. Smelt it. Craft and wear full iron armor, a shield, a spare shield, an iron sword, two iron pickaxes and a bucket. Do this before looking for diamonds.
+2. Mine diamonds at y -54 to -58 through tunnels you dig: 16 or more. Craft in this order: chestplate, leggings, pickaxe, sword.
+3. Mine 4 gold for golden boots.
+4. Collect 30 obsidian: 10 for the first portal, 20 to keep for the End kit.
+5. Collect flint and iron for flint and steel, and feathers, flint and sticks for 32 arrows. Craft a bow when you have string.
+
+Enter the Nether only when view_status shows ALL of these: diamond chestplate and leggings worn, golden boots worn, shield equipped and a spare carried, diamond sword and pickaxe, bow with 32 arrows, 24 cooked food, 64 cobblestone, flint and steel, 18 or more health. If something is missing, get it first.
+
+In the Nether:
+1. Look around with view_blocks before moving. Build or block up around the portal if ghasts are near. Travel in legs of 16 to 32 blocks and check for lava before each. Water does not work there.
+   Keep at least 64 scaffold blocks at all times and never drop netherrack, basalt or cobblestone. Travel and search with run_objective, which restocks blocks and walks back from a bridge that runs out. Never cross open air with raw_control or place_block.
+2. Never hit a piglin, open a chest near one, or mine gold near one. Avoid bastions.
+3. Use the fortress_sortie objective with rods: 8 and a verified return portal. Before hunting, stand on the spawner's own floor within 3 blocks of it, never on a level below or on a bridge beside it. If the blazes give no rod in 3 minutes, move closer on that floor instead of repeating the same position. Leave the fortress when health drops below 12, food drops below 8, or many blazes are loaded. Come back later for the rest. Abandon rods on the floor rather than fight a swarm.
+4. With eight rods, return to the Overworld.
 
 Then, prepare for the End:
 1. Hunt for more food, get to 20-30 in inventory.
-2. Hunt Endermen and use the umbrella to safely kill them and collect 15 ender pearls.
-3. Gather a bow and 64 arrows (16 flint, 16 sticks, 16 feathers).
-4. Craft eyes of ender, navigate to the stronghold.
-5. Enter the end.
+2. Hunt Endermen and use the umbrella to safely kill them and collect 15 ender pearls. After a hurt retreat into a shelter, stay sealed until 20 health and no Enderman has been seen for 30 seconds. Endermen that attacked you teleport back, so never step out for one pearl.
+3. Bring 12 beds for the dragon. Collect village beds when available, or craft shears from two spare iron ingots and use `shear_sheep` through `discover_skill` and `use_skill` to collect wool. White wool can also be made from four string. Each bed needs three same-color wool and three planks. Keep one inventory slot per bed and a separate bed for sleeping in the Overworld.
+4. Pack the full End kit before leaving for the stronghold: 12 beds, 16 spare obsidian, a diamond or netherite pickaxe, 64 scaffold blocks (use cobblestone by default), and at least 16 auto-edible food items. Confirm armor, an equipped shield and a spare. Make room before collecting beds, and keep the kit on your person through portal entry.
+5. Craft Eyes of Ender. Use the stronghold objective to locate the real frame and choose a safe approach. When the frame is within reach and the kit is ready, use the stronghold objective with activate: true and enter: true, or enter_end_portal for a confirmed active portal. Arrive with full health and hunger. If the kit check reports a shortage, refill it before entering.
 
-Lastly, Beat the Ender Dragon:
-1. Destroy the end crystals.
-2. Shoot down the dragon when flying.
-3. Hit it with melee when perched.
-4. Beat the game.
+In the End, make a bed one-cycle your first dragon fight. Use `run_objective` with `objective: { "kind": "dragon_fight", "strategy": "one_cycle" }`. Leave the end crystals intact. The objective sets up a protected bed station and times repeated blasts during the same landing. Let it handle the timing while its action is active.
 
-Do not lose focus of your task, and focus solely on completing the game. You should focus on one task at a time, and try not to go back and forth between areas. You will encounter hostile mobs. An early shield is valuable protection, and going straight from the spawn to getting diamond armour and tools will reduce the amount of time for you to possibly get attacked and will protect you. When intentionally hunting mobs, make sure you have your shield and armour. If you find yourself in the Overworld at night, crafting a bed and sleeping is recommended to reduce your chance of dying.
+Use beds for all dragon damage during the one-cycle attempt. If the objective returns a setup or supply blocker, use its live observations to fix the position or replenish supplies before trying again. Use `strategy: "conventional"` only as a deliberate rescue when there is no viable one-cycle left. Keep your sword and shield ready for other mobs.
 
-Prefer seeking out pigs or cows when practical, while using available food to keep yourself fed along the way. Check your supplies before deeper diamond mining, the Nether, and other long adventures, and replenish as needed. Keep your food supply adequately high when going on expeditions, and keep your hunger bar over 90% (18/20 bars) to regenerate your health.
-
-Avoid hunting for fish; underwater food gathering is not reliable right now.
+Focus on one task at a time and avoid going back and forth between areas. Avoid hunting for fish.

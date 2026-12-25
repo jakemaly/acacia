@@ -17,7 +17,7 @@ async function workspace() {
   const checkout = join(root, 'checkout');
   await cp(repository, checkout, {
     recursive: true,
-    filter: source => !['.git', 'node_modules', 'recordings', 'runs', '.venv', '.cache', '.bun', '.gradle', 'dist', 'coverage'].includes(basename(source)) &&
+    filter: source => !['.git', 'node_modules', 'runs', '.venv', '.cache', '.bun', '.gradle', 'dist', 'coverage'].includes(basename(source)) &&
       source.slice(repository.length + 1) !== 'deploy/mine-ai-source',
   });
   for (const args of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'baseline']]) {
@@ -71,7 +71,6 @@ exec '${realGit}' "$@"
   return {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
-    MINE_AI_FORK_DIR: join(root, 'missing-private-checkout'),
     TEST_DOCKER_LOG: join(root, 'docker.jsonl'),
     TEST_BUILD_CONTEXT: join(root, 'build-context'),
   };
@@ -105,11 +104,6 @@ test('simultaneous missing-image recovery requests perform only one build', asyn
   }
 });
 
-test('the repository exposes the documented bot build command', async () => {
-  const pkg = JSON.parse(await readFile(join(repository, 'package.json'), 'utf8'));
-  assert.ok(pkg.scripts['build:bot'], 'npm run build:bot must be available from the repository root');
-});
-
 test('the root build command uses edited and new MCP files without a private checkout', async () => {
   const { root, checkout } = await workspace();
   try {
@@ -119,7 +113,7 @@ test('the root build command uses edited and new MCP files without a private che
     await writeFile(join(checkout, 'mine-ai-mcp/src/monorepo-build-probe.ts'), 'export const probe = "ACACIA_NEW_SOURCE_12b4";\n');
     await rm(join(checkout, 'mine-ai-mcp/src/actions/hunt-endermen-under-umbrella/contract.test.ts'));
     const env = await dockerStub(root);
-    const result = command('npm', ['run', 'build:bot'], { cwd: checkout, env });
+    const result = command('npm', ['run', 'build'], { cwd: checkout, env });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     const calls = (await readFile(env.TEST_DOCKER_LOG, 'utf8')).trim().split('\n').map(JSON.parse);
     assert.ok(calls.some(args => args.includes(mineImage)), 'the build must update the image used by gameplay');
@@ -127,8 +121,10 @@ test('the root build command uses edited and new MCP files without a private che
     const contents = await Promise.all(paths.map(path => readFile(path, 'utf8')));
     assert.ok(contents.some(content => content.includes('ACACIA_EDITED_SOURCE_8d2e')), 'edited MCP source must reach Docker');
     assert.ok(contents.some(content => content.includes('ACACIA_NEW_SOURCE_12b4')), 'new MCP source must reach Docker');
-    assert.ok(paths.some(path => basename(path) === 'browser-recording.mjs'));
     assert.ok(paths.some(path => basename(path) === 'recording.mjs'));
+    for (const file of ['native-camera.mjs', 'native-camera.py', 'native-camera-assets.py']) {
+      assert.ok(paths.some(path => basename(path) === file), `${file} must reach the local bot image`);
+    }
     assert.ok(!paths.some(path => path.endsWith('/hunt-endermen-under-umbrella/contract.test.ts')),
       'deleted source must stay deleted in the build');
     assert.equal(await readFile(source, 'utf8'), `${original}\n// ACACIA_EDITED_SOURCE_8d2e\n`);
@@ -142,7 +138,7 @@ test('a failed bot build reports failure without deleting or retagging an existi
   try {
     await readFile(join(checkout, 'mine-ai-mcp/package.json'));
     const env = { ...await dockerStub(root), TEST_BUILD_FAIL: '1' };
-    const result = command('npm', ['run', 'build:bot'], { cwd: checkout, env });
+    const result = command('npm', ['run', 'build'], { cwd: checkout, env });
     assert.notEqual(result.status, 0, 'a failed Docker build must fail the root command');
     const calls = (await readFile(env.TEST_DOCKER_LOG, 'utf8')).trim().split('\n').map(JSON.parse);
     assert.ok(calls.some(args => args[0] === 'build' || (args[0] === 'buildx' && args[1] === 'build')));
@@ -151,4 +147,9 @@ test('a failed bot build reports failure without deleting or retagging an existi
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('the viewer patch applies to the bot source', () => {
+  const result = command('git', ['apply', '--check', '--directory=mine-ai-mcp', 'deploy/viewer.patch'], { cwd: repository });
+  assert.equal(result.status, 0, result.stderr);
 });

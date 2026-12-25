@@ -3,14 +3,12 @@ import { Vec3 } from "vec3";
 import { isAir, type WorldBlock } from "../../world/index.js";
 import type { NetherPortalFrame } from "./contract.js";
 
-/** Vanilla limits on the rectangular interior. */
 const MINIMUM_WIDTH = 2;
 const MINIMUM_HEIGHT = 3;
 const MAXIMUM_SPAN = 21;
 const PORTAL = "nether_portal";
 const FRAME = "obsidian";
 
-/** Whether a cell can be part of a portal's interior: air, or a portal already lit. */
 function isInterior(block: WorldBlock | null): boolean {
   return block !== null && (isAir(block) || block.name === PORTAL);
 }
@@ -19,7 +17,6 @@ function isFrame(block: WorldBlock | null): boolean {
   return block?.name === FRAME;
 }
 
-/** Every interior cell of a frame, bottom row first. */
 export function interiorCells(frame: NetherPortalFrame): Vec3[] {
   const cells: Vec3[] = [];
   for (let up = 0; up < frame.height; up += 1) {
@@ -36,11 +33,6 @@ export function interiorCells(frame: NetherPortalFrame): Vec3[] {
 
 type FrameSearch = { readonly frame: NetherPortalFrame } | { readonly reason: string };
 
-/**
- * Walk from the cell to the interior's lowest, leftmost corner along one
- * axis, measure the interior, and check the obsidian around it. Corners are
- * not required, as the game does not require them.
- */
 function findFrameAlong(bot: Bot, cell: Vec3, axis: "x" | "z"): FrameSearch {
   const at = (along: number, y: number) =>
     bot.blockAt(axis === "x" ? new Vec3(along, y, cell.z) : new Vec3(cell.x, y, along));
@@ -73,7 +65,6 @@ function findFrameAlong(bot: Bot, cell: Vec3, axis: "x" | "z"): FrameSearch {
   return { frame: { axis, origin, width, height } };
 }
 
-/** The frame around the cell, along whichever axis holds one. */
 export function findNetherPortalFrame(bot: Bot, cell: Vec3): FrameSearch {
   const alongX = findFrameAlong(bot, cell, "x");
   if ("frame" in alongX) return alongX;
@@ -82,7 +73,6 @@ export function findNetherPortalFrame(bot: Bot, cell: Vec3): FrameSearch {
   return { reason: `${alongX.reason}; ${alongZ.reason}` };
 }
 
-/** A named obsidian block can border the opening at an edge or a corner. */
 export function findNetherFrame(bot: Bot, target: Vec3): FrameSearch {
   if (bot.blockAt(target)?.name !== FRAME) return findNetherPortalFrame(bot, target);
   for (const axis of ["x", "z"] as const) {

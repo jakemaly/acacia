@@ -42,7 +42,6 @@ export function endCombatActionResult(combat: EndCombatResult): EndCombatActionR
     : { status: "succeeded", combat };
 }
 
-/** Cancellation retires authority while retaining already observed attacks and events. */
 export function interruptedEndCombatResult(combat: EndCombatResult, cause: unknown): EndCombatActionResult {
   return {
     status: "cancelled",

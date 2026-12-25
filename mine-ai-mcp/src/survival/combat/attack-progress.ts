@@ -1,7 +1,5 @@
 import type { Budgets, ProgressBudget } from "../state/budgets.js";
 
-/** One engagement remembers time spent at each refuge across temporary loss of
- * cover, retargeting and recovery. Recreating a plan cannot buy another wait. */
 export class ProtectedAttackProgress implements Disposable {
   readonly #spent = new Map<string, { ticks: number }>();
   #current: { cell: string; clock: { ticks: number }; budget: ProgressBudget } | null = null;

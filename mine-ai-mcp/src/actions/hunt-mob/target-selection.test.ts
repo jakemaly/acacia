@@ -15,7 +15,6 @@ const blaze = (id: number, x: number, y: number) =>
     width: 0.6,
   }) as Bot["entities"][number];
 
-/** Ground below y 64 whose name depends on x; `null` is an unloaded column. */
 function terrain(ground: (x: number) => string | null): Bot {
   return botFixture({
     position: { x: 0, y: 64, z: 0 },

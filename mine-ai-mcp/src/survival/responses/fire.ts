@@ -10,13 +10,13 @@ import { extinguishFireAt } from "../positioning/fire-clearance.js";
 import {
   clearFireEscape,
   fireEscapeDeparture,
+  lavaShore,
   nearbyFireEscape,
 } from "../positioning/fire-escape.js";
 import type { FireEscapeReason } from "../policy/environment.js";
 
 export type FireEscapeOutcome = "escaped" | "blocked" | "died";
 
-/** Replace adjacent lava with a solid step when there is no natural bank to climb. */
 export async function buildLavaEscapeStep(bot: Bot, signal: AbortSignal): Promise<Vec3 | null> {
   const item = preferredScaffoldItem(bot);
   if (!item) return null;
@@ -40,12 +40,12 @@ export async function buildLavaEscapeStep(bot: Bot, signal: AbortSignal): Promis
   return null;
 }
 
-/** Leave the active source; residual burning must not monopolise the body without reachable water. */
 export async function escapeFire(
   bot: Bot,
   world: WorldView,
   signal: AbortSignal,
   reason: FireEscapeReason = "contact",
+  crossingPortal = false,
 ): Promise<FireEscapeOutcome> {
   bot.stopDigging();
   bot.deactivateItem();
@@ -54,6 +54,13 @@ export async function escapeFire(
   let departure = fireEscapeDeparture(bot);
   let best = Infinity;
   let stalled = 0;
+  let stepAttemptedFrom = "";
+  const steer = (toward: Vec3 | null, jump: boolean) => {
+    const controls = toward && horizontalControlsToward(bot.entity, toward, 0.1);
+    for (const control of ["forward", "back", "left", "right"] as const)
+      bot.setControlState(control, controls?.[control] ?? false);
+    bot.setControlState("jump", jump);
+  };
   try {
     while (bot.health > 0) {
       signal.throwIfAborted();
@@ -67,29 +74,33 @@ export async function escapeFire(
         (reason === "contact" || !advancingLavaAt(bot))
       )
         return "escaped";
-      // Keep the admitted departure through the jump. Being momentarily above
-      // lava is not a landing, and must not invalidate the bank we are climbing.
       if (target && !clearFireEscape(bot, world, target, departure)) {
         target = nearbyFireEscape(bot, world, reason);
         departure = fireEscapeDeparture(bot);
         best = Infinity;
       }
-      // There is no water in the Nether. Solid terrain can still replace a
-      // lava cell and provide the bank the local swimming controller needs.
       if (!target && inLava) {
+        steer(lavaShore(bot, world), true);
         departure = fireEscapeDeparture(bot);
-        target = await buildLavaEscapeStep(bot, signal);
+        const cell = bot.entity.position.floored().toString();
+        if (cell !== stepAttemptedFrom) {
+          stepAttemptedFrom = cell;
+          target = await buildLavaEscapeStep(bot, signal);
+        }
+        if (!target && crossingPortal) return "blocked";
+        if (!target) {
+          await waitForPhysicsTicks(bot, 1, signal);
+          target = nearbyFireEscape(bot, world, reason);
+          departure = fireEscapeDeparture(bot);
+          best = Infinity;
+          stalled = 0;
+          continue;
+        }
       }
       if (!target && inFire) {
-        // Environmental escape has its own authority, like the lava step.
-        // A sealed refuge may offer no walk out, but its occupied fire can
-        // still be extinguished without excavating any of the refuge's walls.
         for (const cell of fireContactCells(bot)) await extinguishFireAt(bot, cell, signal, true);
         if (!isInFire(bot)) continue;
       }
-      // A burning body released on the lip of its bank still overhangs the
-      // cell it left, and from there that cell lies under any straight way to
-      // water. Release from the bank itself, where water beside it is in reach.
       if (
         !inLava &&
         !inFire &&
@@ -104,13 +115,15 @@ export async function escapeFire(
         best = distance;
         stalled = 0;
       } else stalled++;
-      // Two seconds without closing distance detects an obstructed jump out
-      // of liquid. Release with evidence rather than retain a dead steering loop.
-      if (stalled >= 40) return "blocked";
-      const controls = horizontalControlsToward(bot.entity, target, 0.1);
-      for (const control of ["forward", "back", "left", "right"] as const)
-        bot.setControlState(control, controls[control]);
-      bot.setControlState("jump", isInLava(bot) || target.y > bot.entity.position.y + 0.1);
+      if (stalled >= 40) {
+        if (!inLava) return "blocked";
+        target = null;
+        best = Infinity;
+        stalled = 0;
+        stepAttemptedFrom = "";
+        continue;
+      }
+      steer(target, isInLava(bot) || target.y > bot.entity.position.y + 0.1);
       await waitForPhysicsTicks(bot, 1, signal);
       if (distance < 0.4 && bot.entity.onGround && !Reflect.get(bot.entity, "isInWater")) {
         target = nearbyFireEscape(bot, world, reason);

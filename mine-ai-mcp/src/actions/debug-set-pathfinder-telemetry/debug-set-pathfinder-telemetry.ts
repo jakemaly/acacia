@@ -14,7 +14,6 @@ export function formatDebugSetPathfinderTelemetryResult(result: DebugSetPathfind
   return `Pathfinder telemetry is ${result.telemetry.enabled ? "enabled" : "disabled"}; events are written to MCP host stdout.`;
 }
 
-/** Define the opt-in switch whose subscription lives for this attached Pathfinder. */
 export function createDebugSetPathfinderTelemetryAction(
   pathfinder: Pick<NavigationRuntime, "onEvent">,
   writeLine: WriteTelemetryLine = (line) => process.stdout.write(`${line}\n`),

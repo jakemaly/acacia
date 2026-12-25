@@ -28,8 +28,6 @@ interface CapturedConsole {
 type DebugProgram = (bot: Bot, Vec3Constructor: typeof Vec3, console: CapturedConsole) => Promise<unknown>;
 type AsyncFunctionConstructor = new (...argumentsAndBody: string[]) => DebugProgram;
 
-// JavaScript does not publish AsyncFunction as a global constructor. This is
-// the platform seam that obtains it while keeping the compiled program typed.
 const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as AsyncFunctionConstructor;
 
 const INSPECT_OPTIONS = Object.freeze({
@@ -88,7 +86,6 @@ function captureConsole(): { readonly console: CapturedConsole; readonly lines: 
   };
 }
 
-/** Compile and execute one unrestricted debug program against the live host bot. */
 export async function executeDebugJavaScript(
   bot: Bot,
   request: DebugExecuteJavaScriptRequest,
@@ -126,7 +123,6 @@ export function formatDebugExecuteJavaScriptResult(result: DebugExecuteJavaScrip
   return result.status === "succeeded" ? evidence : `**Observed stop:** ${result.error}\n\n${evidence}`;
 }
 
-/** Define the opt-in host-debug action. */
 export function createDebugExecuteJavaScriptAction(bot: Bot) {
   return defineAction({
     checkpointSchema: executionCheckpointSchema,

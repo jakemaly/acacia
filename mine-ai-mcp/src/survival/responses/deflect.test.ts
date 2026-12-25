@@ -72,3 +72,29 @@ test("cancellation while aiming prevents a late swing", async () => {
   await assert.rejects(deflectFireball(port, 2, stop.signal), /cancelled/);
   assert.equal(swings(), 0);
 });
+
+test("overlapping ghast volleys prioritize first contact, independent of entity order", () => {
+  const { port, ball } = fixture();
+  ball.position.x = 6;
+  ball.velocity.x = -0.1;
+  port.entities[7] = { ...ball, id: 7, position: new Vec3(8.3, 1, 0), velocity: new Vec3(-1.25, 0, 0) } as typeof port.entity;
+  assert.equal(incomingFireball(port, 16)?.id, 7);
+});
+
+test("a position packet that straddles the interaction window still gets a response", async () => {
+  const { port, ball, swings } = fixture();
+  ball.position.x = 7.2;
+  ball.velocity.x = -1.25;
+  const result = await deflectFireball(port, 2, new AbortController().signal);
+  assert.equal(swings(), 1);
+  assert.equal(result.kind, "reflected");
+});
+
+test("an unchanged incoming packet cannot pin the body indefinitely", async () => {
+  const { bot, port } = fixture();
+  let ticks = 0;
+  bot.waitForTicks = async () => { assert.ok(++ticks < 32); };
+  const result = await deflectFireball(port, 2, new AbortController().signal);
+  assert.equal(result.kind, "unobserved");
+  assert.ok(ticks > 1);
+});

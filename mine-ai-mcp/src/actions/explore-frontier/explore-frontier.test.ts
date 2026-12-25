@@ -7,7 +7,7 @@ import type { Navigate, NavigationResult, NavigationRuntime } from "../../naviga
 import type { FrontierChunk, SessionFrontier } from "../../bot-data/frontier.js";
 import { ActionRunner } from "../../runner/action-runner.js";
 import { botFixture, registry } from "../../test-support/bot.js";
-import { headingForVector, parseExploreFrontierRequest, unitVectorForHeading } from "./contract.js";
+import { exploreFrontierResultSchema, headingForVector, parseExploreFrontierRequest, unitVectorForHeading } from "./contract.js";
 import {
   beginExploreFrontier,
   createExploreFrontierAction,
@@ -52,7 +52,6 @@ function frontierFixture(initialBoundary = 0): TestFrontier {
   };
 }
 
-/** A bot standing at the origin, with what body preparation before a foreground action touches. */
 function explorer() {
   const bot = botFixture(
     { position: { x: 0, y: 64, z: 0 } },
@@ -69,12 +68,10 @@ function stoppedNavigation(reason = "No path to the goal"): NavigationResult {
   return { status: "stopped", reason, elapsedMs: 1 };
 }
 
-/** The navigation runtime as exploration sees it: the leg it is handed, and a cancel for body preparation. */
 function navigationWith(navigate: Navigate): NavigationRuntime {
   return { navigate, cancel: () => undefined } as unknown as NavigationRuntime;
 }
 
-/** A grounded bot whose loaded column reports `biomeAt(feet)` by the connection's registry id. */
 function biomeBotFixture(biomeAt: (feet: Vec3) => string) {
   const { bot } = explorer();
   bot.world = {
@@ -84,6 +81,87 @@ function biomeBotFixture(biomeAt: (feet: Vec3) => string) {
   } as unknown as Bot["world"];
   return bot;
 }
+
+test("fortress exploration stops immediately on a loaded blaze", async () => {
+  const { bot } = explorer();
+  bot.game.dimension = "the_nether";
+  bot.entities[7] = { id: 7, name: "blaze", isValid: true, position: new Vec3(12.5, 67, -4.5) } as Bot["entities"][number];
+  const frontier = frontierFixture();
+  const request = parseExploreFrontierRequest({ heading: 90, chunks: 4, stop_at_fortress: true });
+  const result = await exploreFrontier(bot, request, {}, frontier,
+    navigationWith(async () => { throw new Error("must not move after sighting"); }));
+  assert.equal(result.status, "succeeded");
+  assert.equal(exploreFrontierResultSchema.safeParse(result).success, true);
+  assert.deepEqual(result.explored.fortress, { kind: "blaze", position: { x: 12, y: 67, z: -5 } });
+  assert.equal(result.explored.expandedChunks, 0);
+  assert.equal(bot.listenerCount("physicsTick"), 0);
+  assert.equal(frontier.listenerCount(), 0);
+});
+
+test("fortress exploration interrupts a leg only when a live fortress block is observed", async () => {
+  const { bot } = explorer();
+  bot.game.dimension = "the_nether";
+  const frontier = frontierFixture();
+  let found = false;
+  const cell = new Vec3(5, 64, 0);
+  bot.findBlocks = (() => found ? [cell] : []) as Bot["findBlocks"];
+  bot.blockAt = (() => found ? { name: "nether_bricks", position: cell } : null) as Bot["blockAt"];
+  const navigation = navigationWith(async ({ stopSignal }) => {
+    assert.equal(stopSignal?.aborted, false);
+    found = true;
+    for (let i = 0; i < 20; i++) bot.emit("physicsTick");
+    assert.equal(stopSignal?.aborted, true);
+    return stoppedNavigation(String(stopSignal?.reason));
+  });
+  const result = await exploreFrontier(bot, { heading: 90, chunks: 4, stopAtFortress: true }, {}, frontier, navigation);
+  assert.equal(result.status, "succeeded");
+  assert.deepEqual(result.explored.fortress, { kind: "nether_bricks", position: { x: 5, y: 64, z: 0 } });
+  assert.equal(result.explored.expandedChunks, 0);
+  assert.equal(bot.listenerCount("physicsTick"), 0);
+  assert.equal(frontier.listenerCount(), 0);
+});
+
+test("fortress detection ignores generic spawners and stays disabled outside the Nether", async () => {
+  const { bot } = explorer();
+  bot.game.dimension = "the_nether";
+  const frontier = frontierFixture();
+  const cell = new Vec3(5, 64, 0);
+  bot.findBlocks = (() => [cell]) as Bot["findBlocks"];
+  bot.blockAt = (() => ({ name: "spawner", position: cell })) as unknown as Bot["blockAt"];
+  const navigation = navigationWith(async () => {
+    bot.entity.position.x = 16;
+    frontier.record({ dimension: bot.game.dimension, chunkX: 1, chunkZ: 0 });
+    return completedNavigation();
+  });
+  const normal = await exploreFrontier(bot, { heading: 90, chunks: 1, stopAtFortress: true }, {}, frontier, navigation);
+  assert.equal(normal.status, "succeeded");
+  assert.equal(normal.explored.fortress, undefined);
+  bot.game.dimension = "overworld";
+  bot.entities[7] = { id: 7, name: "blaze", isValid: true, position: cell } as Bot["entities"][number];
+  bot.findBlocks = (() => { throw new Error("must not scan other dimensions"); }) as Bot["findBlocks"];
+  bot.entity.position.x = 0;
+  const elsewhere = await exploreFrontier(bot, { heading: 90, chunks: 1, stopAtFortress: true }, {}, frontier, navigation);
+  assert.equal(elsewhere.status, "succeeded");
+  assert.equal(elsewhere.explored.fortress, undefined);
+  assert.equal(bot.listenerCount("physicsTick"), 0);
+});
+
+test("fortress detection preserves caller cancellation and releases its listener", async () => {
+  const { bot } = explorer();
+  bot.game.dimension = "the_nether";
+  bot.findBlocks = (() => []) as Bot["findBlocks"];
+  const frontier = frontierFixture();
+  const controller = new AbortController();
+  const navigation = navigationWith(async () => {
+    controller.abort("cancel search");
+    controller.signal.throwIfAborted();
+    return completedNavigation();
+  });
+  await assert.rejects(exploreFrontier(bot, { heading: 90, chunks: 1, stopAtFortress: true },
+    { signal: controller.signal }, frontier, navigation));
+  assert.equal(bot.listenerCount("physicsTick"), 0);
+  assert.equal(frontier.listenerCount(), 0);
+});
 
 test("biome entry stops an active leg at the observed three-dimensional feet position", async () => {
   const bot = biomeBotFixture((feet) => (feet.x >= 5 && feet.y === 64 ? "warped_forest" : "plains"));
@@ -147,7 +225,6 @@ test("an already entered target needs no expansion and unknown names fail withou
 });
 
 test("exhausting the existing boundary expansion without biome entry is partial", async () => {
-  // A biome above the bot does not establish entry at its feet.
   const bot = biomeBotFixture((feet) => (feet.y > 64 ? "warped_forest" : "plains"));
   const frontier = frontierFixture();
   const navigation = navigationWith(async () => {
@@ -213,8 +290,6 @@ test("extends the requested boundary through short legs while pricing exploratio
   let calls = 0;
   const runRoute: Navigate = async (options) => {
     assert.equal(options.timeoutMs, undefined, "terrain work must not be cut off by a per-leg clock");
-    // Exploration prices scaffolding high so a leg walks round a gap it could
-    // bridge, keeping carried blocks for the terrain that needs them.
     assert.equal(options.movements.placementPenalty, 80);
     calls += 1;
     assert.ok("goal" in options);

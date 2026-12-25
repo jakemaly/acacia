@@ -15,18 +15,8 @@ import {
 } from "./storage-diagnostics.js";
 
 export { BOT_DATA_SCHEMA };
-/**
- * The store's shape, recorded in each file's metadata. A file at an older
- * version is migrated forward when it opens, so a bot keeps its notes, its
- * event history and its learned queries across a runtime upgrade; a file at
- * a version this runtime does not know is refused with the file named, which
- * beats failing deep inside a later query. Version 2 retired the pre-survival
- * event types, the `notification_state` cursor table, the `bot_status` row
- * without `time_of_day`, and the synchronous-only call statuses.
- */
 export const SQL_BOT_DATA_SCHEMA_VERSION = 2;
 
-/** Event types version 1 could hold that nothing writes or reads any more. */
 const RETIRED_EVENT_TYPES = [
   "hostile_encounter", "hunger_reflex", "breath_reflex", "fire_reflex", "dragon_reflex",
   "combat_engagement", "survival_policy", "combat_policy",
@@ -46,20 +36,14 @@ export type BotDataStorage =
 export type SqlBotDataLocation =
   { readonly kind: "persistent"; readonly file: string } | { readonly kind: "temporary" };
 
-/**
- * An operator record about the storage itself, which the database cannot hold:
- * a persistent connection opening or closing, or a lock failure on any connection.
- */
 export type BotDataLogRecord =
   | ({ readonly event: "opened" | "closed" } & StorageConnection & { readonly observedAt: string })
   | StorageLockFailure;
 
-/** The line an operator reads for one record: a tag, then the record as JSON. */
 export function botDataLogLine(record: BotDataLogRecord): string {
   return `[minecraft-bot-data] ${JSON.stringify(record)}`;
 }
 
-/** Production's sink: one line per record on stderr, alongside the host's own notices. */
 export function writeBotDataLog(record: BotDataLogRecord): void {
   process.stderr.write(`${botDataLogLine(record)}\n`);
 }
@@ -67,11 +51,9 @@ export function writeBotDataLog(record: BotDataLogRecord): void {
 export interface SqlBotDataOptions {
   readonly storage: BotDataStorage;
   readonly identity: BotDataIdentity;
-  /** Where lifecycle and lock records go. Defaults to {@link writeBotDataLog}. */
   readonly log?: (record: BotDataLogRecord) => void;
 }
 
-/** Owns the SQLite representation and connection for one bot-data identity. */
 export class SqlBotData {
   readonly location: SqlBotDataLocation;
 
@@ -105,9 +87,6 @@ export class SqlBotData {
         validateExistingMetadata(database, metadata, location);
         database.exec(BOT_DATA_SCHEMA);
         installAndValidateMetadata(database, metadata);
-        // Startup may wait for a transient migration/journal lock. Once attached
-        // to the bot, a synchronous five-second wait would starve physics and
-        // trip the runtime watchdog. Report contention to the caller immediately.
         database.exec("PRAGMA busy_timeout = 0");
         database.exec("PRAGMA query_only = ON");
       });
@@ -115,13 +94,10 @@ export class SqlBotData {
       closeSqlDatabase(database);
       throw error;
     }
-    // Cross-process contention cannot be attributed from the victim's SQLite error alone.
-    // Lifecycle records let operators correlate other runtime connections to this exact file.
     if (location.kind === "persistent")
       this.log({ event: "opened", ...this.connection, observedAt: new Date().toISOString() });
   }
 
-  /** Creates the selected durable or session-only representation of one bot-data identity. */
   static create(options: SqlBotDataOptions): SqlBotData {
     const identity = resolveBotDataIdentity(options.identity);
     const metadata = metadataFor(identity.worldId, identity.scope);
@@ -129,13 +105,11 @@ export class SqlBotData {
     return new SqlBotData(location, metadata, options.log ?? writeBotDataLog);
   }
 
-  /** Runs a trusted, synchronous read on the host thread. */
   read(sql: string, ...parameters: SQLInputValue[]): SqlBotDataRow[] {
     this.assertOpen();
     return this.readOnly(() => rows(this.database, sql, parameters), { name: "read-bot-data" });
   }
 
-  /** Give trusted setup code synchronous writable access without imposing a transaction. */
   withWritableDatabase<T>(
     operation: (database: DatabaseSync) => T,
     context: StorageOperation = { name: "writable-setup" },
@@ -157,7 +131,6 @@ export class SqlBotData {
     return result;
   }
 
-  /** Gives trusted package code temporary read-only access to the underlying connection. */
   withReadOnlyDatabase<T>(
     operation: (database: DatabaseSync) => T,
     context: StorageOperation = { name: "read-bot-data" },
@@ -166,7 +139,6 @@ export class SqlBotData {
     return this.readOnly(() => operation(this.database), context);
   }
 
-  /** Runs one trusted host write atomically. Nested and asynchronous work is rejected. */
   transaction<T>(operation: (database: DatabaseSync) => T, context: StorageOperation = { name: "transaction" }): T {
     this.assertOpen();
     if (this.database.isTransaction) {
@@ -202,7 +174,6 @@ export class SqlBotData {
     }
   }
 
-  /** No SQLite reads: health stays available during contention, and retains evidence after recovery. */
   diagnostics() {
     return { ...this.connection, lockFailures: this.lockFailures, lastLockFailure: this.lastLockFailure };
   }
@@ -225,13 +196,11 @@ export class SqlBotData {
       });
       this.lockFailures += 1;
       this.lastLockFailure = details;
-      // The database itself is unavailable. Do not try to persist this through events or receipts.
       this.log(details);
       throw new BotDataLockError(details, cause);
     }
   }
 
-  /** Dispose in reverse order; SuppressedError preserves both the original and any cleanup failure. */
   private writeCleanup(context: StorageOperation): DisposableStack {
     const cleanup = new DisposableStack();
     cleanup.defer(() => this.at(context, "restore-read-only", () => this.database.exec("PRAGMA query_only = ON")));
@@ -255,14 +224,6 @@ export class SqlBotData {
   }
 }
 
-/**
- * Closes a connection and releases the underlying file before returning.
- *
- * Bun's `node:sqlite` leaves a closed database's outstanding statements unfinalised, so the
- * native connection — and, on Windows, the lock on the database file — survives until the
- * orphaned statement wrappers are collected. Node finalises them during `close`, so the
- * collection below only runs under Bun.
- */
 export function closeSqlDatabase(database: DatabaseSync): void {
   database.close();
   collectOrphanedStatements?.(true);
@@ -295,22 +256,12 @@ function identitySegment(fallback: string, identity: string): string {
 }
 
 function configureDatabase(database: DatabaseSync, location: SqlBotDataLocation["kind"]): void {
-  // Journal initialization can also meet a reader's transient lock during restart.
   database.exec("PRAGMA busy_timeout = 5000");
   if (location === "persistent") database.exec("PRAGMA journal_mode = WAL");
   database.exec("PRAGMA synchronous = NORMAL");
   database.exec("PRAGMA foreign_keys = ON");
 }
 
-/**
- * Bring an existing file up to this runtime's schema before anything reads it.
- *
- * Runs before the schema script, whose CREATE IF NOT EXISTS would otherwise
- * install fresh tables beside the renamed old ones. A fresh file has no
- * metadata yet and needs nothing; a file already at this version needs
- * nothing; a version this runtime has never written is refused, since it is
- * newer than the code or not a bot-data file at all.
- */
 function migrateStore(database: DatabaseSync, location: SqlBotDataLocation): void {
   const found = recordedSchemaVersion(database);
   if (found === undefined || found === String(SQL_BOT_DATA_SCHEMA_VERSION)) return;
@@ -332,22 +283,11 @@ function recordedSchemaVersion(database: DatabaseSync): string | undefined {
   return row?.value;
 }
 
-/**
- * Version 1 to 2, in one transaction so a crash midway leaves a version 1 file.
- *
- * Each step handles a shape version 1 files were seen with during development,
- * so each first checks whether the file still has it. The retired event rows
- * have no current shape to become and are deleted; the read cursor and every
- * other row stay.
- */
 function migrateV1ToV2(database: DatabaseSync): void {
   const tableExists = (name: string): boolean =>
     database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
   database.exec("BEGIN IMMEDIATE");
   try {
-    // The schema script recreates every view. An old view left in place can
-    // name a table dropped below, and the next rename then re-checks it and
-    // fails: a store with the old status and response tables never opened.
     const views = database.prepare("SELECT name FROM sqlite_schema WHERE type = 'view'").all() as { name: string }[];
     for (const { name } of views) database.exec(`DROP VIEW "${name.replaceAll('"', '""')}"`);
     if (tableExists("notification_state") && !tableExists("event_read_state")) {
@@ -355,7 +295,6 @@ function migrateV1ToV2(database: DatabaseSync): void {
     }
     const statusColumns = database.prepare("SELECT name FROM pragma_table_info('bot_status')").all() as { name: string }[];
     if (statusColumns.length > 0 && !statusColumns.some((column) => column.name === "time_of_day")) {
-      // The live status is rewritten within a second of connecting; nothing is lost.
       database.exec("DROP TABLE bot_status");
     }
     const responses = database.prepare("SELECT sql FROM sqlite_master WHERE name = 'action_responses'").get() as
@@ -388,7 +327,6 @@ function migrateV1ToV2(database: DatabaseSync): void {
   }
 }
 
-/** Reject incompatible files before schema installation can modify them. */
 function validateExistingMetadata(
   database: DatabaseSync,
   expected: ReadonlyMap<string, string>,

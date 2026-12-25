@@ -12,7 +12,6 @@ function count(bot: Bot, name: string): number {
   return bot.inventory.items().filter((item) => item.name === name).reduce((sum, item) => sum + item.count, 0);
 }
 
-/** One connection observer correlates owned effects with native receipts. */
 export function observeCombatResourceEvents(bot: Bot, runner: ActionRunner): () => void {
   let pendingShot: PendingShot | null = null;
   let lastWeapon = bot.heldItem?.name ?? null;
@@ -33,9 +32,9 @@ export function observeCombatResourceEvents(bot: Bot, runner: ActionRunner): () 
   };
   const receipt = onCombatResourceReceipt(bot, (event) => {
     const scope = runner.combatResourceScope();
-    if (!scope || !combatActive()) return;
+    if (!scope) return;
     if (event.kind === "arrow_release_command") pendingShot = { scope, arrows: count(bot, "arrow"), at: Date.now() };
-    else runner.recordScopedCombatResource(scope, { kind: event.kind });
+    else if (combatActive()) runner.recordScopedCombatResource(scope, { kind: event.kind });
   });
   const updateSlot = (slot: number, oldItem: Bot["heldItem"], newItem: Bot["heldItem"]) => {
     const nextArrows = count(bot, "arrow");
@@ -46,7 +45,7 @@ export function observeCombatResourceEvents(bot: Bot, runner: ActionRunner): () 
       pendingShot = null;
       armDurability();
     }
-    if (!combatActive() || damageScope !== currentScope || Date.now() - damageReceiptAt > 500 || !oldItem || !newItem ||
+    if (!currentScope || damageScope !== currentScope || Date.now() - damageReceiptAt > 500 || !oldItem || !newItem ||
       oldItem.name !== newItem.name || !Number.isInteger(oldItem.durabilityUsed) || !Number.isInteger(newItem.durabilityUsed) ||
       newItem.durabilityUsed <= oldItem.durabilityUsed) return;
     const receiptKey = `${damageReceipt}:${slot}:${newItem.name}`;
@@ -71,7 +70,7 @@ export function observeCombatResourceEvents(bot: Bot, runner: ActionRunner): () 
         : stack?.name === "arrow" ? stack.count : 0;
       for (let amount = 0; amount < amountCollected; amount++)
         runner.recordCombatResource({ kind: "arrow_recovered" });
-    } catch { /* A despawned entity is not recovery evidence. */ }
+    } catch { }
   };
   const heldChanged = () => {
     const next = bot.heldItem?.name ?? null;

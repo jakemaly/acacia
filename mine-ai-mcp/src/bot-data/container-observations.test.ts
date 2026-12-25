@@ -3,7 +3,6 @@ import test from "node:test";
 import { forgetContainerObservation, recordContainerObservation } from "./container-observations.js";
 import { temporaryBotData } from "../test-support/bot-data.js";
 
-/** One complete look inside a container, as the observing bot reports it. */
 const seen = (
   contents: readonly { slot: number; item: string; count: number }[],
   observedAt: string,

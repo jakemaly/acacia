@@ -1,42 +1,3 @@
-/**
- * One navigation run: the loop that turns a goal into a settled outcome.
- *
- *   observe -> resolve the goal -> plan -> execute -> observe again
- *
- * Each pass takes one fresh look at the bot and the world, resolves the goal
- * against it, gets a route (or reuses the one searched while walking the
- * last segment), walks it, and then decides from what the executor reports
- * whether to go round again, hand the arrival to the process, or settle.
- *
- * Three nouns carry the loop:
- * - An *observation* is one reading of the bot and the world: position,
- *   stance, scaffold count, entities, and the world and resource revisions.
- *   It comes from the bot port, `NavigationBot`, the one place the engine looks.
- * - A *resolved goal* is the request's goal frozen against one observation.
- *   A goal is a question that can move (an entity goal follows its entity),
- *   so it is never judged directly; `Goal.resolve(observation)` yields a
- *   revision, a heuristic, and a satisfaction test that hold for that
- *   observation only.
- * - A *node* is where the bot stands in planning terms: feet, scaffold count,
- *   and the identity of the overlay of predicted edits, empty for the live
- *   world. Goals and plans are judged against nodes, never raw positions.
- *
- * Two kinds of value flow through the loop:
- * - `PlanningResult`: a plan to walk, a reason to search again, or a final
- *   outcome. `ExecutionResult` is the same without the plan.
- * - Identities. A search is identified by goal revision, feet, world and
- *   resource revisions, and the movement-failure count; a movement failure by
- *   the step and the cell it failed from. Meeting the same identity twice is
- *   how the run knows it is going in circles and reports `no_progress`
- *   instead of trying forever.
- *
- * The run owns the world subscription. Every change is classified by the
- * mutation ledger against the dependencies of the route being walked, and an
- * invalidating change stops the executor so the next pass replans. The run
- * also owns cleanup: a scoped resource stack releases controls, the world
- * listener, and the continuation search before `execute` measures what was
- * left behind rather than asserting zero.
- */
 import { synchronousDiagnostic } from "../../execution/synchronous-diagnostic.js";
 import type { NavigationCalculationFailure, NavigationEvidence, NavigationFailure, NavigationOutcome, NavigationSettlement, SearchReason } from "../outcome.js";
 import { executeWorldEffect } from "../execution/world-effect.js";
@@ -77,47 +38,23 @@ type ActiveGoal = Extract<ResolvedGoal, { kind: "active" }>;
 type PlanningResult =
   | {
       readonly kind: "plan";
-      /** The immutable goal this plan actually answers. */
       readonly plannedGoal: ActiveGoal;
-      /** The newest goal observed when the plan was ready, used by plan-ahead. */
       readonly latestGoal: ActiveGoal;
       readonly plan: RoutePlan;
     }
   | { readonly kind: "retry"; readonly reason: SearchReason }
   | { readonly kind: "outcome"; readonly outcome: NavigationSettlement };
-/**
- * A search run while the current route is walked. It starts where that route
- * ends, in the world the route leaves behind: the segment's own digs and
- * placements are applied before the search reads a cell, or a segment that
- * ends inside rock it is about to dig would be searched from inside that rock
- * and find nothing, leaving the next segment to be searched standing still.
- */
 interface PlanAhead {
   readonly effects: readonly PredictedWorldEffect[];
 }
-/**
- * How many executed routes may begin, one after another, from a cell no nearer
- * the goal than an earlier one before the run reports no progress.
- *
- * A committed segment always ends nearer the goal than it began, so a run whose
- * routes keep starting no nearer is being moved back between them: water flow,
- * knockback, a slope. Three in a row is the same evidence Baritone's stuck
- * detection reads, and it ends a loop that otherwise swam the same two cells
- * beside an unreachable drop until the caller's deadline.
- */
 const STALLED_ROUTES = 3;
-/** The plan-ahead search: started from the end of a partial segment while that segment is walked. */
 interface PendingContinuation {
   readonly from: PlanningNode;
-  /** The block the continuation places; `from.remainingScaffolds` counts this one. */
   readonly scaffold: ScaffoldSelection | null;
   readonly result: Promise<PlanningResult>;
-  /** Stop the search now; `result` then settles within one slice. */
   readonly abandon: () => void;
 }
-/** What walking a plan reports: the same as planning, minus a plan. */
 type ExecutionResult = Exclude<PlanningResult, { readonly kind: "plan" }>;
-/** What one search said when it stopped, before the run decides what that means. */
 type SearchAnswer =
   | { readonly kind: "plan"; readonly plan: RoutePlan; readonly latestGoal: ActiveGoal }
   | {
@@ -132,12 +69,6 @@ type SearchAnswer =
   | { readonly kind: "planning_stalled"; readonly failure: NavigationFailure }
   | { readonly kind: "stopped" };
 
-/**
- * What an abort reason says, in words.
- *
- * Callers abort with a string; `AbortSignal.timeout` aborts with a
- * `TimeoutError`; a bare `abort()` aborts with an `AbortError`.
- */
 function describeAbort(reason: unknown): string {
   if (typeof reason === "string") return reason;
   if (reason instanceof Error) {
@@ -148,14 +79,10 @@ function describeAbort(reason: unknown): string {
   return "cancelled";
 }
 
-/** How long a break to free a held body may take: a hand on a leaf is instant, a hand on stone is not. */
 const PIN_RELEASE_DEADLINE_MS = 15_000;
-/** Ticks to wait for the world to show the ceiling gone once the break has completed. */
 const PIN_RELEASE_TICKS = 40;
-/** Releases one run will attempt before a ceiling that keeps coming back is reported instead. */
 const PIN_RELEASE_LIMIT = 3;
 
-/** Preserve both failures when a resource throws while unwinding another error. */
 function describeError(cause: unknown): string {
   if (cause instanceof SuppressedError) {
     return `${describeError(cause.suppressed)}; cleanup failed: ${describeError(cause.error)}`;
@@ -163,38 +90,16 @@ function describeError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/**
- * What is true for the whole of one run: the facts every layer below shares.
- *
- * Built once by the navigator and never changed. Facts only; the callbacks
- * between layers stay explicit arguments, because who talks to whom is what a
- * reader needs to see.
- */
 export interface RunContext extends RouteContext {
   readonly catalogue: MovementCatalogue;
   readonly telemetry: TelemetrySink;
-  /**
-   * Where each search gets its step field, or null when this run wants none.
-   *
-   * Asked once per search rather than once per run: a run keeps two searches
-   * alive while it walks - the segment being executed and the plan-ahead
-   * search for the next one - and each is priced against the world it was
-   * started in. Resolved by the navigator, so the run never learns who
-   * supplies the field or whether the caller opted out.
-   */
   readonly stepField: StepFieldProvider | null;
-  /**
-   * The clock each search measures its compute slices by, in milliseconds;
-   * `performance.now` when absent. A test whose subject is not planning time
-   * passes one that stands still, so a search is never split by load.
-   */
   readonly now?: () => number;
 }
 
 export interface NavigationRunDependencies {
   readonly context: RunContext;
   readonly request: NavigationRequest;
-  /** Called once, after the run has settled and cleaned up after itself. */
   readonly release: () => void;
 }
 
@@ -204,35 +109,21 @@ export class NavigationRun {
   readonly release: () => void;
   readonly #events: RunTelemetry;
   readonly #passages: OpenedPassages;
-  /** Numbers this run's search ids. */
   #searches = 0;
-  /** Whether the world subscription is still installed; the one thing execute itself can leak. */
   #subscribed = false;
   readonly #searchIdentities = new Set<string>();
   readonly #planningStall = new PlanningStall();
   readonly #movementFailures = new Set<string>();
   #pinReleases = 0;
-  /** The movement failure being replanned around, until a new route commits. */
   #lastMovementFailure: MovementFailure | null = null;
-  /** The nearest the goal has looked from any cell this run planned from, and how many executed routes since began no nearer. */
   #progress: { readonly revision: string; readonly best: number; stalls: number } | null = null;
-  /** Whether a route was executed since progress was last judged. */
   #executed = false;
   readonly #visitedFeet = new Set<number>();
-  /** What the committed route being walked depends on. */
   #routeDependencies: ReadonlySet<number> = new Set<number>();
-  /** The committed route's steps not yet completed. */
   #remainingSteps: readonly PlannedStep[] = [];
   #routeExecutor: RouteExecutor | undefined;
-  /** The search running alongside the route being walked, held so settlement can stop and drain it. */
   #pending: PendingContinuation | null = null;
   #goalRevision = "unresolved";
-  /**
-   * The request's policy with its scaffold choice frozen at the last
-   * observation. The production policy chooses its scaffold from the live
-   * inventory, and one search must plan with one block, so the choice is
-   * taken here, where the scaffold count is read, and held for the search.
-   */
   #policy: MovementPolicy;
   constructor(dependencies: NavigationRunDependencies) {
     this.context = dependencies.context;
@@ -247,8 +138,6 @@ export class NavigationRun {
   async execute(): Promise<NavigationOutcome> {
     const settled = await this.#navigateWithResources().catch((cause) => this.#internalError(cause));
     this.#events.emit({ kind: "cleanup_completed" });
-    // Measured once cleanup has actually run, so a non-zero count is a leak
-    // and not a snapshot of what was still held while the run was deciding.
     const pending = this.#passages.pending(this.context.bot.observe());
     const result =
       settled.kind === "completed" && pending.length > 0
@@ -261,18 +150,8 @@ export class NavigationRun {
     this.#events.emit({ kind: "run_settled", outcome: outcome.kind });
     return outcome;
   }
-  /** Classify one live change against the route being walked. */
   #onWorldChange(change: WorldChange): void {
-    // A speculative search may read thousands of blocks it never selects.
-    // Only a committed route owns an execution dependency worth stopping.
-    // Every selected step checks its concrete preconditions again before it
-    // moves, so an old search result cannot execute stale world assumptions.
     let classification = this.context.ledger.classify(change, this.#routeDependencies, Date.now());
-    // Lava arriving beside the route reads none of its cells, but can make
-    // a step one the policy refuses, as one the lava flows into on its next
-    // update. A route committed before the lava came is planned again rather
-    // than walked past it: a cup's lava landed beside 332,-1 as the bot ran for
-    // it. Spent lava refuses nothing, so a dig beside it carries on.
     if (
       classification === "irrelevant" &&
       change.after.kind === "loaded" &&
@@ -281,9 +160,6 @@ export class NavigationRun {
     )
       classification = "invalidating";
     this.#events.emit({ kind: "world_change", classification, change });
-    // A conflicting change settles its own expectation in the ledger, and the
-    // executor waiting on that expectation sees it there. Only an unrelated
-    // change to a block the route depends on needs the executor told directly.
     if (classification === "invalidating") this.#routeExecutor?.invalidate();
   }
   #internalError(cause: unknown): NavigationSettlement {
@@ -291,17 +167,12 @@ export class NavigationRun {
     this.#events.error(cause);
     return this.#failed({ kind: "internal_error", message: describeError(cause) });
   }
-  /** The world ended or another owner will steer; release the route without waiting for its landing. */
   terminate(): void {
     this.#routeExecutor?.invalidate();
   }
 
-  /** Own setup through settlement, including partial setup and failed cleanup. */
   async #navigateWithResources(): Promise<NavigationSettlement> {
     await using resources = new AsyncDisposableStack();
-    // Disposed in reverse order: stop controls, detach the world, drain the
-    // speculative search, then release admission. One failed release must not
-    // skip the others, and admission must stay held while a search can still run.
     resources.defer(this.release);
     resources.defer(async () => {
       if (this.#pending) {
@@ -318,10 +189,8 @@ export class NavigationRun {
       this.#subscribed = false;
     });
     resources.defer(() => this.context.bot.clearOwnedControls());
-    // Await inside the scope so disposal cannot race the navigation it owns.
     return await this.#navigate();
   }
-  /** What the run still holds. Counted, not asserted: a record that reports zero by construction catches nothing. */
   #cleanupEvidence(): NavigationEvidence["cleanup"] {
     return {
       listeners: this.#subscribed ? 1 : 0,
@@ -329,7 +198,6 @@ export class NavigationRun {
       expectations: this.context.ledger.activeCount,
     };
   }
-  /** Where the bot actually stands, with no predicted edits applied. */
   #observedNode(
     observation: NavigationObservation,
     feet = navigationFeet(observation.position, observation.stance === "supported"),
@@ -337,20 +205,10 @@ export class NavigationRun {
     const scaffold = this.#policy.scaffold;
     return {
       feet,
-      // The observation counts every stack; which of them are scaffold blocks
-      // depends on the item this route's policy places.
       remainingScaffolds: scaffold ? (observation.inventory.get(scaffold.itemType) ?? 0) : 0,
       overlayId: EMPTY_OVERLAY_IDENTITY,
     };
   }
-  /**
-   * The goal, resolved against one observation.
-   *
-   * A `Goal` is a question that can move — an entity goal follows its entity —
-   * so before anything is judged it is frozen against the observation in hand.
-   * The result is either invalid, which ends the run, or the active goal with
-   * its revision recorded and the node the bot occupies for judging it.
-   */
   #resolveGoal(
     observation: NavigationObservation,
     feet?: BlockPosition,
@@ -364,17 +222,6 @@ export class NavigationRun {
     this.#goalRevision = goal.revision;
     return { kind: "active", goal, node: this.#observedNode(observation, feet) };
   }
-  /**
-   * The plan for where the bot actually is, reusing one already computed if it
-   * was started from here.
-   *
-   * A route that ended anywhere other than where the continuation assumed —
-   * because a movement failed, the world moved, or the goal did — leaves that
-   * work useless. It is stopped rather than waited for: a speculative search
-   * runs under the larger plan-ahead budget, and standing still until it
-   * finishes an answer nobody wants could cost seconds. Awaiting the stopped
-   * search still matters, so that one search runs at a time.
-   */
   async #planFromHere(
     goal: ActiveGoal,
     node: PlanningNode,
@@ -385,7 +232,6 @@ export class NavigationRun {
     if (pending) {
       const endedWhereAssumed =
         samePosition(pending.from.feet, node.feet) &&
-        // At least as many: a stack picked up on the way does not invalidate a plan.
         node.remainingScaffolds >= pending.from.remainingScaffolds &&
         pending.scaffold?.itemType === this.#policy.scaffold?.itemType;
       if (!endedWhereAssumed) {
@@ -417,7 +263,6 @@ export class NavigationRun {
     }
     return this.#plan(goal, node, observation, reason);
   }
-  /** Start the plan-ahead search from where a partial segment will end, stoppable on its own. */
   #startContinuation(goal: ActiveGoal, plan: RoutePlan, observation: NavigationObservation): PendingContinuation {
     const control = new AbortController();
     const result = this.#plan(
@@ -428,10 +273,6 @@ export class NavigationRun {
       AbortSignal.any([this.context.signal, control.signal]),
       { effects: plan.steps.flatMap((step) => step.effects) },
     );
-    // Nothing awaits this search until the segment it follows has been walked.
-    // A failure before then is still met there, by `#planFromHere` or cleanup;
-    // until then it must not reach the process as an unhandled rejection,
-    // which Bun treats as fatal.
     result.catch(() => undefined);
     return {
       from: plan.endNode,
@@ -440,24 +281,10 @@ export class NavigationRun {
       abandon: () => control.abort("continuation abandoned"),
     };
   }
-  /**
-   * The loop, in four phases.
-   *
-   * Observe and resolve the goal. If it is already satisfied where the bot
-   * stands, the process decides whether that ends the run. If the bot is in the
-   * air, land before planning. Plan, reusing the continuation searched while
-   * the last segment was walked when the bot ended exactly where that search
-   * assumed. Execute, and let the executor's report choose why the next search
-   * happens, or settle.
-   *
-   * `#pending` owns the plan-ahead search for both this loop and cleanup.
-   * `searchReason` says why the next search is being asked for.
-   */
   async #navigate(): Promise<NavigationSettlement> {
     let searchReason: SearchReason = "initial";
     for (;;) {
       if (this.context.signal.aborted) return this.#stopped();
-      // Observe: one fresh look at the world, and the goal frozen against it.
       const observation = this.context.bot.observe();
       this.#policy = Object.freeze({ ...this.request.policy });
       const resolved = this.#resolveGoal(observation);
@@ -469,7 +296,6 @@ export class NavigationRun {
         searchReason = arrival.reason;
         continue;
       }
-      // A route needs a stance to start from; let a fall land before planning.
       const planningStall = this.#planningStall.check(observation);
       if (planningStall) return this.#failed(planningStall);
       if (observation.stance === "airborne") {
@@ -483,38 +309,20 @@ export class NavigationRun {
       }
       const stalled = this.#judgeProgress(goal, node);
       if (stalled) return stalled;
-      // Plan: reuse the segment searched while walking, if the bot ended where
-      // that search assumed; otherwise search from here.
       const planning = await this.#planFromHere(goal, node, observation, searchReason);
       if (planning.kind === "outcome") return planning.outcome;
       if (planning.kind === "retry") {
         searchReason = planning.reason;
         continue;
       }
-      // Baritone plans its next segment while walking the current one, under a
-      // budget several times the in-line one, precisely because a search that is
-      // not holding up movement can afford to take longer. A partial segment is
-      // the case that always has a next search coming and a known state to start
-      // it from, so that is the one worth running early.
       this.#pending = planning.plan.complete
         ? null
         : this.#startContinuation(planning.latestGoal, planning.plan, observation);
-      // Execute: walk one immutable plan. What the executor reports decides
-      // whether the loop goes round again, hands arrival to the process, or
-      // settles.
       const execution = await this.#executePlan(planning.plannedGoal, planning.plan);
       if (execution.kind === "outcome") return execution.outcome;
       searchReason = execution.reason;
     }
   }
-  /**
-   * Whether the run is being moved back between routes; see `STALLED_ROUTES`.
-   *
-   * Judged where a route is about to be planned, against the goal's own
-   * estimate, and only after a route was executed since the last judgement:
-   * a search cancelled because the bot drifted, or replanned for a changed
-   * world, has not moved the bot and is not counted.
-   */
   #judgeProgress(goal: ActiveGoal, node: PlanningNode): NavigationSettlement | null {
     const executed = this.#executed;
     this.#executed = false;
@@ -534,21 +342,6 @@ export class NavigationRun {
         `ticks away; the last from ${node.feet.x},${node.feet.y},${node.feet.z}`,
     });
   }
-  /**
-   * One search from `node`, guarded against asking the same question twice.
-   *
-   * A search is identified by everything its answer depends on: the goal
-   * revision, the feet, the world and resource revisions, and how many movement
-   * failures have been recorded. Meeting an identity again means nothing has
-   * changed since the last identical search, so asking again would be the run
-   * going in circles.
-   *
-   * The identity is kept only when the search answered its own question: a
-   * plan, or a terminal calculation failure handed to the process. A search
-   * overtaken by the world, by a revised goal, or run speculatively as a
-   * continuation, releases it, so the next honest attempt from here is not
-   * mistaken for a repeat.
-   */
   async #plan(
     goal: ActiveGoal,
     node: PlanningNode,
@@ -557,10 +350,6 @@ export class NavigationRun {
     signal: AbortSignal = this.context.signal,
     ahead: PlanAhead | null = null,
   ): Promise<PlanningResult> {
-    // Frozen here, before the identity is formed, and held for this search
-    // alone. Entities move every tick while the overlay and the world revision
-    // model blocks only, so without the fingerprint a hostile that has walked
-    // two blocks would be answered as a repeat of the question it changed.
     const field = this.context.stepField?.() ?? null;
     const identity =
       `${goal.revision}|${blockKey(node.feet)}|${observation.worldRevision}|${observation.resourceRevision}` +
@@ -582,12 +371,6 @@ export class NavigationRun {
       case "planning_stalled":
         return { kind: "outcome", outcome: this.#failed(answer.failure) };
       case "arrived":
-        // The arrival belongs to whoever owns the body. A plan-ahead search
-        // runs beside the route being walked, so the goal it saw met is left
-        // to that route, or to the next pass, which looks again before it
-        // plans. Running the process's arrival from here steered a pickup
-        // approach beside the step still walking, and its rejection on the
-        // run's stop went unobserved until the step came back.
         if (ahead) {
           release();
           return { kind: "retry", reason: "goal_revised" };
@@ -600,17 +383,12 @@ export class NavigationRun {
         release();
         return { kind: "retry", reason: "world_changed" };
       case "calculation_failed":
-        // Baritone's failed plan-ahead calculation is `NEXT_CALC_FAILED`, not
-        // the process-facing `CALC_FAILED`. The current route keeps moving and,
-        // once it ends, pathing calculates inline from the actual endpoint.
         if (ahead) {
           release();
           return { kind: "retry", reason: "calculation_failure" };
         }
         return this.#resolveCalculationFailure(answer.failure, answer.observation);
       case "plan":
-        // Speculative calculation is not physical admission. Its endpoint may
-        // no longer be occupied when the foreground comes to use this result.
         if (ahead) release();
         if (this.#goalRevisesRoute(goal, answer.latestGoal, answer.plan, node)) {
           release();
@@ -627,17 +405,12 @@ export class NavigationRun {
     field: StepField | null,
     ahead: PlanAhead | null,
   ): Promise<SearchAnswer> {
-    // Plan-ahead shares time with movement, which already owns the controls.
-    // A stationary search must resist currents and knockback from its starting cell.
     if (ahead) return this.#search(goal, node, reason, signal, field, ahead);
     const release = this.context.bot.holdPosition(this.context.world);
     try {
       return await this.#search(goal, node, reason, signal, field, null);
     } finally {
       try {
-        // An impulse can invalidate the search's start mid-flight. Keep its
-        // supported hold through the existing bounded landing observation,
-        // including cancellation, before another search or owner takes over.
         if (this.context.bot.observe().stance === "airborne")
           await this.context.bot.stabilize(new AbortController().signal);
       } finally {
@@ -645,15 +418,6 @@ export class NavigationRun {
       }
     }
   }
-  /**
-   * Run one incremental search to its end, in slices.
-   *
-   * Between slices the run yields to the event loop so physics keeps moving,
-   * then looks at the bot again: the goal may have been reached, or become
-   * invalid, while the search was thinking, and either ends it early. Changes
-   * to the world are the search's own business; it answers `stale` when what
-   * it read no longer holds.
-   */
   async #search(
     goal: ActiveGoal,
     node: PlanningNode,
@@ -676,24 +440,14 @@ export class NavigationRun {
         world: this.context.world,
         catalogue: this.context.catalogue,
         policy: this.#policy,
-        // Read fresh: food drains over a long run, and a route planned while
-        // sprinting is not executable once it stops being available.
         player: this.context.bot.observe().player,
         protectedFeet: this.#visitedFeet,
         stepField: field,
       },
-      // The larger budget belongs to a search that shares its time with
-      // movement. The same segment searched standing still, after a plan-ahead
-      // result was abandoned, is a pause the bot's operator can see.
       limits: ahead ? (this.request.continuationSearchLimits ?? this.request.searchLimits) : this.request.searchLimits,
       ...(this.context.now && { now: this.context.now }),
     });
     for (;;) {
-      // Every slice, the first included, starts on a fresh turn of the event
-      // loop. Physics keeps ticking between slices, and whoever started this
-      // run gets a turn before any work is done, so a stop issued straight
-      // after asking is honoured rather than raced by a search small enough
-      // to finish in one slice.
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (signal.aborted) {
         search.cancel();
@@ -737,10 +491,7 @@ export class NavigationRun {
         ...("checkpoint" in update && update.checkpoint && { checkpoint: update.checkpoint }),
       });
       if (update.kind === "cancelled") return { kind: "stopped" };
-      // The goal may have moved, or been reached, while the search was thinking.
       const observation = this.context.bot.observe();
-      // Holding controls cannot prevent an external impulse from moving the
-      // starting body. Plan-ahead deliberately searches from a future endpoint.
       if (
         !ahead &&
         (observation.stance === "airborne" ||
@@ -837,13 +588,6 @@ export class NavigationRun {
         return { kind: "retry", reason: result.reason };
     }
   }
-  /**
-   * After each step, whether the rest of the route is still worth walking.
-   *
-   * The goal is re-resolved where the bot actually landed. Satisfied there means
-   * the route is done early. A goal that no longer accepts the route's end means
-   * the remaining steps answer a stale question.
-   */
   #onStepCompleted(goal: ActiveGoal, plan: RoutePlan, step: PlannedStep, arrival: BlockPosition): StepDecision {
     this.#events.emit({ kind: "step_completed", stepId: step.id, movement: step.kind });
     const completed = plan.steps.indexOf(step);
@@ -855,20 +599,11 @@ export class NavigationRun {
     if (this.#goalRevisesRoute(goal, revised.goal, plan, revised.node)) return "goal_revised";
     return "continue";
   }
-  /** A complete route promises arrival; a partial route promises useful progress. */
   #goalRevisesRoute(planned: ActiveGoal, latest: ActiveGoal, plan: RoutePlan, from: PlanningNode): boolean {
     if (planned.isSatisfied(plan.endNode, this.context.world))
       return !latest.isSatisfied(plan.endNode, this.context.world);
-    // A changed target can lie behind an exploration route. Keep partial
-    // movement only while its endpoint is no farther from the new goal.
     return planned.revision !== latest.revision && latest.heuristic(plan.endNode) > latest.heuristic(from);
   }
-  /**
-   * Record one movement failure by what was attempted and from where.
-   *
-   * True when this exact failure has happened before, which is the run going in
-   * circles rather than making a fresh attempt.
-   */
   #movementFailureRepeated(goal: ActiveGoal, step: PlannedStep): boolean {
     const failureCell = blockKey(blockPosition(this.context.bot.observe().position));
     const identity = `${goal.revision}|${step.kind}|${blockKey(step.from)}>${blockKey(step.to)}|${failureCell}`;
@@ -876,14 +611,6 @@ export class NavigationRun {
     this.#movementFailures.add(identity);
     return false;
   }
-  /**
-   * A step that failed with the body held under a ceiling it does not fit
-   * beneath is not a step to replan: no route moves a body the server puts
-   * back every tick, and the live run retried one step from one cell until
-   * it was closed. Break the ceiling when the policy allows and walk the same
-   * goal again; otherwise say what holds the body, so the caller stops asking.
-   * See `overhead-pin.ts` for the condition.
-   */
   async #releaseOverheadPin(plan: RoutePlan): Promise<ExecutionResult | null> {
     const { bot, world, signal } = this.context;
     const cell = overheadPinningCell(world, bot.observe().position);
@@ -910,8 +637,6 @@ export class NavigationRun {
       },
     });
     if (excavation.kind === "unavailable") return held(excavation.reason);
-    // A collapsing column needs its own reachable excavation. Do not release
-    // a ceiling into falling blocks while the body has nowhere to move.
     if (excavation.digs.length !== 1) return held("which supports a falling column");
     const dig = excavation.digs[0]!;
     this.#pinReleases += 1;
@@ -931,11 +656,9 @@ export class NavigationRun {
     if (signal.aborted) return { kind: "outcome", outcome: this.#stopped() };
     if (!released) return held("which did not release the body");
     this.#events.emit({ kind: "pinned_body", cell, released: true, observation: `Broke ${label} to stand up.` });
-    // The failed step was the hold's, not the route's; it may be tried afresh.
     this.#movementFailures.clear();
     return { kind: "retry", reason: "movement_failed" };
   }
-  /** Whether the body is clear within a couple of seconds of the break completing. */
   #awaitRelease(): Promise<boolean> {
     const { bot, world, signal } = this.context;
     const clear = () => overheadPinningCell(world, bot.observe().position) === null;
@@ -968,6 +691,9 @@ export class NavigationRun {
         })
       : ({ kind: "completed" } as const);
     this.#events.emit({ kind: "goal_arrived", result: result.kind });
+    if (result.kind === "continue" && !this.context.signal.aborted) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     if (this.context.signal.aborted) return { kind: "outcome", outcome: this.#stopped() };
     return result.kind === "continue"
       ? { kind: "retry", reason: "arrival_continuation" }
@@ -997,7 +723,6 @@ export class NavigationRun {
   #failed(failure: NavigationFailure): NavigationSettlement {
     return { kind: "failed", failure };
   }
-  /** Whether lava that arrived at `at` lies beside a step still to walk that the policy now refuses. */
   #lavaRefusesRoute(at: BlockPosition): boolean {
     return this.#remainingSteps.some(
       ({ to }) =>

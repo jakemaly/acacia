@@ -141,7 +141,6 @@ function testBot(
       },
     },
   );
-  // Carried counts by name, read through the window's own count as the transfer checks do.
   bot.inventory.count = (itemType: number) => carried[registry.items[itemType]!.name] ?? 0;
   return bot;
 }
@@ -151,7 +150,6 @@ const testDependencies = {
   now: () => new Date("2026-08-24T00:00:00.000Z"),
 } as unknown as UseContainerDependencies;
 
-/** One container, one bot and one disposable store, with the call the subject is asked to make. */
 function scene(
   t: TestContext,
   {
@@ -455,7 +453,6 @@ const organizeRows = [
     organized: [{ slot: 0, item: "cobblestone", count: 64 }],
   },
   {
-    // Two stacks share one item name but the server will never merge them.
     name: "incompatible variants of one item stay in separate stacks",
     contents: [
       { slot: 3, name: "cobblestone", count: 5, nbt: { value: { custom: "first" } } },
@@ -490,7 +487,6 @@ test("organize lays the container out as planned, preserving every stack it move
     assert.equal(result.status, "succeeded", row.name);
     if (result.container.operation !== "organize") assert.fail(`${row.name}: expected organize evidence`);
     assert.deepEqual(result.container.contents, row.organized, row.name);
-    // Planned stacks observed in place afterwards, not slots the plan touched.
     assert.equal(result.container.matchedSlots, row.matchedSlots, row.name);
     assert.deepEqual(result.container.plannedContents, result.container.contents, row.name);
     assert.equal(result.container.contentsPreserved, true, row.name);

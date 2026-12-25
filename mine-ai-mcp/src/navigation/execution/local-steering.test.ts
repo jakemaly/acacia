@@ -7,11 +7,6 @@ import {
   type HorizontalSteeringPort,
 } from "./local-steering.js";
 
-/**
- * A body that only moves when a tick says so. `held` is what the steering owns
- * at that moment, `asserted` every control it ever pressed, which is how a
- * release is told from a control that was never taken.
- */
 function steeringPort(
   position: { x: number; y: number; z: number },
   onTick: (held: ReadonlySet<HorizontalSteeringControl>) => void,
@@ -87,5 +82,20 @@ test("local steering settles from the caller's arrival fact", async () => {
   });
 
   assert.deepEqual(outcome, { kind: "arrived" });
+  assert.equal(held.size, 0);
+});
+
+test("cancelling a direction releases controls even when the next physics tick never arrives", async () => {
+  const abort = new AbortController();
+  const { port, held } = steeringPort({ x: 0, y: 64, z: 0 }, () => {});
+  const pending = driveHorizontalSteering({ ...port, waitForTick: () => new Promise<void>(() => {}) }, {
+    target: () => ({ x: 1, y: 64, z: 0 }),
+    arrived: () => false,
+    maximumTicks: 5,
+    signal: abort.signal,
+  });
+  assert.ok(held.has("forward"));
+  abort.abort(new Error("new body owner"));
+  await assert.rejects(pending, /new body owner/);
   assert.equal(held.size, 0);
 });
