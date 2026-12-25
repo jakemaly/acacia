@@ -18,7 +18,6 @@ export function canMeleeTarget(bot: Bot, entity: Entity): boolean {
   return meleeDistance(bot, entity) <= MELEE_RANGE && hasExposedBody(bot, entity);
 }
 
-
 export function meleeApproachGoal(bot: Bot, targetId: number, world: WorldView): Goal {
   const rays = worldViewRaycaster((x, y, z) => obstaclesOf(world.blockAt(x, y, z)));
   return {

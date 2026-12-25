@@ -14,7 +14,6 @@ export interface CrystalStaircase {
   readonly pillarBlocks: number;
 }
 
-
 export type CrystalWeapon = "auto" | "bow" | "melee";
 export type CrystalApproach = "staircase" | "pillar";
 export type CrystalPhase = "selecting" | "approaching" | "aiming" | "observing_blast" | "returning" | "settled";

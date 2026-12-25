@@ -30,8 +30,6 @@ function rotated(heading: Vec3, degrees: number): Vec3 {
   return new Vec3(heading.x * cos - heading.z * sin, 0, heading.x * sin + heading.z * cos);
 }
 
-
-
 function clearsCrowd(bot: Bot, heading: Vec3, crowd: readonly Entity[]): boolean {
   return crowd.every((entity) => {
     if (Math.abs(entity.position.y - bot.entity.position.y) > 2) return true;
@@ -42,8 +40,6 @@ function clearsCrowd(bot: Bot, heading: Vec3, crowd: readonly Entity[]): boolean
     return closest.norm() >= ((bot.entity.width ?? 0.6) + (entity.width ?? 0.6)) / 2 + 0.6;
   });
 }
-
-
 
 export function creeperRetreatHeading(bot: Bot, nearby: readonly CreeperObservation[], committed: Vec3 | null, dead: ReadonlySet<number>): Vec3 | null {
   const away = new Vec3(0, 0, 0);

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openai, play, gameplaySystemPrompt } from '../src/pi.mjs';
+import { claude, play, gameplaySystemPrompt } from '../src/pi.mjs';
 import { gameTools, gameArguments, hostileWithdrawalHint, statusContent } from '../src/game-tools.mjs';
 import { openObjectiveLedger } from '../src/objective-ledger.mjs';
 
@@ -30,20 +30,6 @@ test('only an independent hostile takeover exposes the optional defensive withdr
   assert.equal(hostileWithdrawalHint({ data: { state: 'refused', code: 'INVALID_ARGUMENTS', error } },
     { hasPolicy: true, objectiveHarness: true }), undefined);
   assert.match(hostileWithdrawalHint(response(error), { hasPolicy: true, objectiveHarness: false }), /set_survival_policy/);
-});
-
-test('Acacia resolves Terra explicitly and keeps Luna as the default OAuth model', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'acacia-model-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(join(directory, 'auth.json'), JSON.stringify({ openai: {
-    type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 3_600_000,
-  } }));
-  const { model } = await openai(directory, { modelId: 'gpt-6.1-terra' });
-  assert.equal(model.id, 'gpt-6.1-terra');
-  assert.equal(model.api, 'openai-responses');
-  assert.equal((await openai(directory)).model.id, 'gpt-6-luna');
-  await assert.rejects(play({ agentDir: directory, modelId: 'gpt-6.1-terra', inference: () => openai(directory) }),
-    /Inference did not select gpt-6\.1-terra/);
 });
 
 test('construction, storage and furnace modes expose separate argument sets', () => {
@@ -252,9 +238,6 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
       await rm(directory, { recursive: true, force: true });
     });
     await once(server, 'listening');
-    await writeFile(join(directory, 'auth.json'), JSON.stringify({ openai: {
-      type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 3_600_000,
-    } }));
     const resumeSession = resumedObjective ? join(directory, 'previous.jsonl') : undefined;
     if (resumeSession) {
       await writeFile(resumeSession, '{"message":{"role":"user","content":"PrivateSpectator"}}\n');
@@ -265,7 +248,8 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
     const signal = new AbortController();
     let gameTurns = 0;
     const inference = async agentDir => {
-      const { model, runtime } = await openai(agentDir);
+      const configured = await claude(agentDir);
+      const { model, runtime } = configured;
       const stream = runtime.streamSimple.bind(runtime);
       const prepareRequest = runtime.prepareRequest.bind(runtime);
       runtime.prepareRequest = async (target, options) => {
@@ -337,11 +321,11 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
         assert.match(context.messages.findLast(message => message.role === 'toolResult').content[0].text, /1234-abcd/);
         return reply([tool('wait_for_action', { action_id: '1234-abcd' })], 'toolUse');
       }
-      return { model, runtime };
+      return configured;
     };
     const events = [];
     await assert.rejects(play({ directory, socket, agentDir: directory, signal: signal.signal, inference,
-      collectContext: foreground, resumeSession,
+      resume: resumedObjective,
       promptText: 'Defeat the dragon.',
       record(type, payload) {
         events.push({ type, ...payload });
@@ -376,13 +360,6 @@ for (const reason of ['threshold', 'overflow', 'productive wait', 'foreground co
       return;
     }
     if (monitored) {
-      if (foreground) {
-        const { tools } = JSON.parse(await readFile(join(directory, 'checkpoint-context.json'), 'utf8'));
-        const schema = tools.find(item => item.name === 'mcp__minecraft__smelt_item').parameters;
-        for (const key of ['submission_id', 'wait_timeout_ms', 'execution_timeout_ms', 'response_format']) {
-          assert.equal(schema.properties[key], undefined);
-        }
-      }
       assert.deepEqual(calls, dropped ? ['navigate', 'navigate', 'wait_for_action', 'wait_for_action', 'view_status'] :
         [action, 'wait_for_action', 'wait_for_action', 'wait_for_action', 'view_status']);
       assert.equal(events.some(event => event.type === 'mcp_reconnected'), dropped);

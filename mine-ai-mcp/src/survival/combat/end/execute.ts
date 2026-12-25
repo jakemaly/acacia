@@ -15,7 +15,6 @@ import { CrystalAttack } from "./crystal.js";
 import { DragonShot } from "./dragon-shot.js";
 import { PerchAttack } from "./perch.js";
 
-
 export class EndCombat {
   readonly #end: EndCore;
   readonly #shot: DragonShot;

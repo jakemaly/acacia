@@ -29,12 +29,13 @@ W, H = 1920, 1080
 
 
 def find_chromium() -> str:
+    playwright = sorted(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome"), reverse=True)
     candidates = [
-        os.path.expanduser("~/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome"),
-        os.path.expanduser("~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome"),
+        os.environ.get("CHROME_PATH"),
         shutil.which("google-chrome"),
         shutil.which("chromium"),
         shutil.which("chromium-browser"),
+        *playwright,
     ]
     for c in candidates:
         if c and Path(c).is_file():
@@ -298,13 +299,10 @@ class ReplayTimeline:
             "id": self.run_meta.get("id", self.run_dir.name),
             "seed": self.run_meta.get("seed"),
             "hardcore": self.run_meta.get("hardcore", True),
-            "defaultMode": "hardcore" if self.run_meta.get("hardcore", True) else "survival",
             "model": self.run_meta.get("model", "claude-sonnet-5-6"),
             "thinkingLevel": self.run_meta.get("thinkingLevel", "low"),
             "state": state,
             "detail": detail,
-            "viewer": "",
-            "spectator": None,
             "decision": last_decision,
             "activity": recent_act,
             "player": {
@@ -321,33 +319,6 @@ def start_replay_server(timeline: ReplayTimeline):
     state = {"wall_ts": timeline.capture_start_ts}
     lock = threading.Lock()
 
-    dashboard_js = (WEB_ROOT / "dashboard.mjs").read_text(encoding="utf-8")
-    dashboard_js = dashboard_js.replace(
-        "setTimeout(refresh, 1500);",
-        "/* replay mode: driven externally */",
-    )
-    dashboard_js += "\nwindow.__replayRefresh = async () => { await refresh(); };\n"
-
-    index_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
-    index_html = index_html.replace(
-        "const theme = savedTheme || 'dark';",
-        "const theme = 'light';",
-    ).replace(
-        "document.documentElement.dataset.theme = 'dark';\n      document.documentElement.dataset.webtuiTheme = 'dark';",
-        "document.documentElement.dataset.theme = 'light';\n      document.documentElement.dataset.webtuiTheme = 'light';",
-    )
-    replay_css = (
-        "<style>"
-        "#worlds, #auth, .context-tabs, #run-mode, #start, #stop, "
-        "#checkpoint-control, #theme-toggle, #trace-bottom { display: none !important; }"
-        "</style></head>"
-    )
-    index_html = index_html.replace("</head>", replay_css, 1)
-    index_html = index_html.replace(
-        "<div class=\"viewer\" id=\"viewer\"><div class=\"viewer-empty\">Start a run to open the live first-person world view.</div></div>",
-        "<div class=\"viewer\" id=\"viewer\" style=\"background:#000\"></div>",
-    )
-
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             return
@@ -363,17 +334,10 @@ def start_replay_server(timeline: ReplayTimeline):
         def do_GET(self):
             parsed = urlparse(self.path)
             p = parsed.path
-            if p == "/" or p == "/index.html":
-                self.send_bytes(index_html.encode("utf-8"), "text/html; charset=utf-8")
+            if p == "/":
+                self.send_bytes((WEB_ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif p == "/dashboard.mjs":
-                self.send_bytes(dashboard_js.encode("utf-8"), "application/javascript; charset=utf-8")
-            elif p.startswith("/assets/"):
-                asset = (WEB_ROOT / p.lstrip("/")).resolve()
-                if asset.is_file() and str(asset).startswith(str(WEB_ROOT.resolve())):
-                    ctype = "image/svg+xml" if asset.suffix == ".svg" else "application/octet-stream"
-                    self.send_bytes(asset.read_bytes(), ctype)
-                else:
-                    self.send_bytes(b"Not found", "text/plain", 404)
+                self.send_bytes((WEB_ROOT / "dashboard.mjs").read_bytes(), "application/javascript; charset=utf-8")
             elif p == "/api/worlds":
                 with lock:
                     ts = state["wall_ts"]
@@ -384,10 +348,6 @@ def start_replay_server(timeline: ReplayTimeline):
                     ts = state["wall_ts"]
                 _, conv = timeline.build_payloads(ts)
                 self.send_bytes(json.dumps(conv).encode("utf-8"), "application/json")
-            elif p == "/api/runs":
-                self.send_bytes(b"[]", "application/json")
-            elif p == "/api/lab":
-                self.send_bytes(json.dumps({"fixtures": [], "checkpoints": [], "candidateAvailable": False}).encode("utf-8"), "application/json")
             else:
                 self.send_bytes(b"Not found", "text/plain", 404)
 
@@ -480,7 +440,7 @@ async def render_video_async(args):
                 rect_res = await cdp.call("Runtime.evaluate", {
                     "expression": """(async () => {
                         await document.fonts.ready;
-                        if (window.__replayRefresh) await window.__replayRefresh();
+                        if (window.refresh) await window.refresh();
                         const v = document.getElementById('viewer');
                         if (v) v.innerHTML = '';
                         const imgs = [...document.querySelectorAll('img')].filter(i => !i.hidden && i.src);
@@ -539,7 +499,7 @@ async def render_video_async(args):
                                 state["wall_ts"] = wall_ts
                             await cdp.call("Runtime.evaluate", {
                                 "expression": """(async () => {
-                                    if (window.__replayRefresh) await window.__replayRefresh();
+                                    if (window.refresh) await window.refresh();
                                     const v = document.getElementById('viewer');
                                     if (v && v.innerHTML) v.innerHTML = '';
                                     const tl = document.getElementById('timeline');

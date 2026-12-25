@@ -84,7 +84,6 @@ export function facing(dx: number, dz: number): number {
   return Math.atan2(-dx, -dz);
 }
 
-
 export const WELL_FED = { food: 20, effects: {}, aquaAffinity: false };
 
 export async function executeBotMovement(actuator: MineflayerBot, step: PlannedStep, execution: MovementExecution) {

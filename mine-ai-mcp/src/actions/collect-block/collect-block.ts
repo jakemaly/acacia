@@ -42,7 +42,6 @@ import { droppedItemName } from "../../world/dropped-items.js";
 
 const sumValues = (record: Record<string, number>): number => Object.values(record).reduce((total, n) => total + n, 0);
 
-
 interface CollectionTarget {
   readonly itemNames: ReadonlySet<string>;
   readonly blockStateIds: ReadonlySet<number>;
@@ -127,7 +126,6 @@ function exactTargetStop(
   const decision = canMine(block);
   return decision.kind === "mineable" ? null : outcomes.unmineable(block.name, block.position, decision.reason);
 }
-
 
 export async function collectBlock(
   bot: Bot,
@@ -280,7 +278,6 @@ function targetHighlights(targets: readonly MineTarget[]): HighlightFrame {
   return frame;
 }
 
-
 function stopReason(request: CollectBlockRequest, result: MineResult, gained: number): string | null {
   switch (result.status) {
     case "satisfied":
@@ -334,7 +331,6 @@ export function settle(
     collected,
   };
 }
-
 
 export function formatCollectBlockResult(result: CollectBlockResult): string {
   const { collected } = result;

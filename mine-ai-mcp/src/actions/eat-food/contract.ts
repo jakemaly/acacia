@@ -37,4 +37,3 @@ export const eatFoodResultSchema = actionResultSchema({
 
 export type EatFoodEvidence = z.output<typeof eatFoodEvidenceSchema>;
 export type EatFoodResult = z.output<typeof eatFoodResultSchema>;
-

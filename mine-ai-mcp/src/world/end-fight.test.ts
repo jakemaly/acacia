@@ -259,7 +259,6 @@ test("native fireball growth keeps one planned radius while perched clouds keep 
   assert.equal(readDragonCloudHazards(bot)[0]!.radius, 5);
 });
 
-
 test("perched body adapters preserve native IDs and orthogonal wing geometry", () => {
   const dragon = dragonEntity({ phase: 6 });
   dragon.yaw = Math.PI / 4;

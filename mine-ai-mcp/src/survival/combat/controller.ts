@@ -22,7 +22,6 @@ function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-
 export function createCombatController(
   bot: Bot,
   navigation: NavigationRuntime,
@@ -203,7 +202,6 @@ export function createCombatController(
       if (active === engagement) active = null;
     }
   }
-
 
   async function stop(reason: string | BodyAbort): Promise<void> {
     const engagement = active;

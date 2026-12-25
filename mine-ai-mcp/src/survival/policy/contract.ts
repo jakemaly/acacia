@@ -32,7 +32,6 @@ export const DEFAULT_FOOD_POLICY: Readonly<FoodPolicy> = Object.freeze({
   raw: Object.freeze({ allow: "emergency_only", hunger_at_most: 6, health_below: 10 }),
 });
 
-
 export const survivalPolicySchema = z.strictObject({
   navigation: navigationPolicySchema.describe("Threat avoidance when choosing routes."),
   combat: combatPolicySchema.describe(

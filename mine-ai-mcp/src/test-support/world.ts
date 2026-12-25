@@ -7,7 +7,6 @@ import { cellKey } from "../utils/index.js";
 const registry = minecraftData("1.21.4");
 const PrismarineBlock = blockLoader("1.21.4");
 
-
 export const FULL_CUBE = [[0, 0, 0, 1, 1, 1]];
 export const SLAB = [[0, 0, 0, 1, 0.5, 1]];
 export const NO_SHAPE: number[][] = [];

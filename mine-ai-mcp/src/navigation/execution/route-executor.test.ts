@@ -130,7 +130,6 @@ class TickDrivenBot extends FakeNavigationBot {
   }
 }
 
-
 const CONFIRMATIONS = [
   { name: "a supported walk", kind: "walk", stance: "supported", airborneAfterBreak: false, stabilizes: false },
   { name: "an airborne walk", kind: "walk", stance: "airborne", airborneAfterBreak: false, stabilizes: true },
@@ -280,7 +279,6 @@ test("route cancellation waits for an active physical effect to settle", async (
   assert.equal((await execution).kind, "cancelled");
 });
 
-
 test("one physics-tick subscription advances a complete movement-only route", async () => {
   const bot = new TickDrivenBot();
   const steps = [walkStep("first", 0, 1), walkStep("second", 1, 2)];
@@ -367,7 +365,6 @@ test("the route applies a gap controller's per-tick landing steering", async () 
   bot.tickAt(0.3);
   assert.equal((await result).kind, "cancelled");
 });
-
 
 test("route cancellation clears controls and detaches its physics-tick subscription", async () => {
   const bot = new TickDrivenBot();

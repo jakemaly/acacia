@@ -32,7 +32,6 @@ export interface GeneratedMovements extends Iterable<GeneratedMovement> {
   toArray(): GeneratedMovement[];
 }
 
-
 const OPENED = {
   description: "open block",
   matches: (candidate: BlockObservation) =>
@@ -91,7 +90,6 @@ export class MovementCandidates implements GeneratedMovements {
     this.length = 0;
     this.expansion += 1;
   }
-
 
   open(kind: MovementKind, x: number, y: number, z: number): this {
     const row = this.length;
@@ -347,7 +345,6 @@ export class MovementCandidates implements GeneratedMovements {
     this.#overshootDz = grown(this.#overshootDz, this.#capacity);
     this.#settled = grown(this.#settled, this.#capacity);
   }
-
 
   movement(index: number): GeneratedMovement {
     if (!this.settle(index)) throw new Error("A movement whose digs cannot be seen from the stance was read.");

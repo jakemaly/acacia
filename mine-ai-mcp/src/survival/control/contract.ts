@@ -10,10 +10,6 @@ export type DangerObservation<Danger> =
   | { readonly kind: "unknown"; readonly missing: string }
   | null;
 
-
-
-
-
 export interface ReflexDefinition<Danger, Response, Outcome> {
   readonly name: ReflexName;
   readonly intervalTicks?: number;

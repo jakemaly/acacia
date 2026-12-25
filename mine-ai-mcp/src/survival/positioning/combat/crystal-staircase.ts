@@ -9,7 +9,6 @@ import { DIG_REACH } from "../../../navigation/movements/excavation.js";
 import { placeBlock } from "../../../world/index.js";
 import type { SurvivalPolicy } from "../../policy/contract.js";
 
-
 import type { CrystalStaircase } from "../../perception/combat/crystal.js";
 export function planCrystalStaircase(bot: Bot, crystal: Vec3): CrystalStaircase {
   const center = crystal.floored(), top = center.y - 2;

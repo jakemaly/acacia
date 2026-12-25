@@ -6,7 +6,6 @@ import { wholeCell } from "../cell.js";
 import { registryNameSchema } from "../registry-name.js";
 import { asVec3, type Position3 } from "../../utils/index.js";
 
-
 export const COLLECT_BLOCK = "collect_block" as const;
 export const COLLECT_BLOCK_DESCRIPTION =
   "Collect matching blocks by searching loaded columns, reaching, digging, and settling one target at a time. " +
@@ -40,7 +39,6 @@ export const HIGHLIGHT_COLOURS = {
   dig: "#ff381a",
   drop: "#38ff59",
 } as const satisfies Record<string, BlockColour>;
-
 
 export function cellLabel(position: Position3): string {
   return `${position.x},${position.y},${position.z}`;
@@ -78,7 +76,6 @@ export const outcomes = {
   progress: (reason: string, gained: number, requested: number, blocksBroken: number) =>
     `${reason} Broke ${blocksBroken} matching block${blocksBroken === 1 ? "" : "s"}; inventory gained ${gained}/${requested} requested items.`,
 } as const;
-
 
 const collectBlockSelectorSchema = z
   .string()

@@ -74,7 +74,6 @@ export interface WorldView {
   readonly revision: number;
 }
 
-
 const HORIZONTAL_OFFSET = 2 ** 20;
 const HORIZONTAL_SPAN = 2 ** 21;
 const VERTICAL_OFFSET = 512;
@@ -111,7 +110,6 @@ export function samePosition(left: BlockPosition, right: BlockPosition): boolean
 export function offset(position: BlockPosition, x: number, y: number, z: number): BlockPosition {
   return { x: position.x + x, y: position.y + y, z: position.z + z };
 }
-
 
 export interface EntityObservation {
   readonly id: number;

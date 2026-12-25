@@ -19,7 +19,6 @@ function withObservations(data: SqlBotData): SqlBotData {
   return data;
 }
 
-
 test("runtime lock contention reports an error without consuming the watchdog allowance", (t) => {
   const storage = persistentBotData(t);
   const data = storage.open("locked-runtime");

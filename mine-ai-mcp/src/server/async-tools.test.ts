@@ -158,7 +158,6 @@ test("objective Markdown projects the live step while the typed history retains 
   assert.doesNotMatch(formatFinalProgress(terminal.output.progress, terminal.output.request), /full route evidence|Steps 1/);
 });
 
-
 test("initial waits return typed results or progress, deduplicate retries, and cancellation stops only the wait", async (t) => {
   const gate = deferred();
   const entered = deferred();

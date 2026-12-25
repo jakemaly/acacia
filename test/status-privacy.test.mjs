@@ -15,7 +15,7 @@ test('resuming a world starts a fresh model context without replaying old messag
   const resumed = freshPrivateSession(dir);
   assert.notEqual(resumed.getSessionFile(), oldSession.getSessionFile());
   assert.doesNotMatch(JSON.stringify(resumed.getEntries()), /Visitor|private chat/);
-  assert.match(initialAgentPrompt('Beat the dragon.', 'old-session.jsonl'), /Beat the dragon.*world has resumed/is);
+  assert.match(initialAgentPrompt('Beat the dragon.', true), /Beat the dragon.*world has resumed/is);
 });
 
 test('the agent cannot use debug JavaScript to read the player table', () => {

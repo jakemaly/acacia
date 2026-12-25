@@ -76,7 +76,6 @@ function runway(
   return world;
 }
 
-
 interface OfferRow {
   readonly shape: string;
   readonly world: () => MemoryWorld;
@@ -383,7 +382,6 @@ test("walking and downward excavation reject suspended gravel but retain support
     true,
   );
 });
-
 
 test("a descent retains its landing floor as an execution precondition", () => {
   const world = flat([{ x: 0, y: 63, z: 0 }, SOLID], [{ x: 1, y: 64, z: 0 }, SOLID]);

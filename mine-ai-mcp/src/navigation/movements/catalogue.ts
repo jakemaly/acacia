@@ -245,7 +245,6 @@ function settleClearance(
   cells.settleColumn(slot, x, y, z, block.stateId, excavation.digs);
 }
 
-
 class Approach {
   dx = 0;
   dz = 0;
@@ -452,7 +451,6 @@ function diagonalClear(context: MovementGenerationContext, dx: number, dz: numbe
   return true;
 }
 
-
 const GAP_SPANS = [
   { distance: 2, kind: "jump", sprinting: false, rise: 0 },
   { distance: 3, kind: "sprint_jump", sprinting: true, rise: 0 },
@@ -525,7 +523,6 @@ function gapJumps(context: MovementGenerationContext, dx: number, dz: number, ou
     gapJump(context, dx, dz, span.distance, span.kind, span.rise, out);
   }
 }
-
 
 function climb(context: MovementGenerationContext, out: MovementCandidates): void {
   const { x, y, z } = context.state.node.feet;
@@ -616,7 +613,6 @@ function directDownward(context: MovementGenerationContext, out: MovementCandida
   if (destination === NO_CELL || !context.cells.cellDug(destination)) return;
   out.open("downward", x, y, z).cell(destination).offer();
 }
-
 
 export function createMovementCatalogue(): MovementCatalogue {
   const cells = new ExpansionCells();

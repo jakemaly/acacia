@@ -1,23 +1,21 @@
 {
-  "name": "minecraft-mine-ai",
+  "name": "acacia",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "engines": {
     "node": ">=24.15.0"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "build:bot": "bash deploy/build-bot-image.sh",
-    "release": "node src/release-cli.mjs",
-    "test": "node --test test/*.mjs",
-    "check": "find src deploy test web -name \"*.mjs\" -exec node --check {} +"
+    "start": "node src/main.mjs",
+    "build": "bash deploy/build-bot-image.sh",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@earendil-works/pi-mcp": "1.11.0",
     "pi-claude-bridge": "0.13.4",
     "prismarine-nbt": "2.8.0",
-    "undici": "7.28.0",
-    "ws": "^8.23.0"
+    "undici": "7.28.0"
   }
 }
