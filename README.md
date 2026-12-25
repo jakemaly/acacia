@@ -6,7 +6,7 @@
 - Docker
 - Git
 - Node.js 24.15+
-- [Claude Code](https://claude.com/claude-code), signed in
+- A model sign-in: Claude Agent SDK or ChatGPT
 - Python 3, FFmpeg and Chromium for the dashboard video
 
 ## Install
@@ -18,10 +18,25 @@ npm ci
 pip install -r requirements.txt
 ```
 
+## Sign in
+
+Claude Agent SDK:
+
+```sh
+node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude auth login
+```
+
+ChatGPT, then enter `/login`:
+
+```sh
+PI_CODING_AGENT_DIR=~/.local/share/acacia/agent npx pi
+```
+
 ## Run
 
 ```sh
 npm start
+ACACIA_PROVIDER=openai npm start
 ```
 
 ## Resume
@@ -39,11 +54,13 @@ npm start -- <run-id>
 
 | Variable | Default |
 | --- | --- |
+| `ACACIA_PROVIDER` | `claude` (`openai`) |
+| `ACACIA_MODEL` | `claude-sonnet-5-6`, `gpt-6-luna` |
 | `ACACIA_RUNS` | `~/.local/share/acacia` |
 | `ACACIA_IMAGE` | `minecraft-mine-ai:latest` |
 | `ACACIA_DASHBOARD_VIDEO` | `1` |
 | `ACACIA_AFTER_RUN` | executable, called with the run directory |
-| `CLAUDE_PATH` | `claude` on `PATH` |
+| `CLAUDE_PATH` | bundled with the Claude Agent SDK |
 | `CHROME_PATH` | found automatically |
 | `MINECRAFT_SERVER_JAR` | downloaded |
 

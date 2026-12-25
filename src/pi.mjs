@@ -12,7 +12,7 @@ import { openObjectiveLedger } from './objective-ledger.mjs';
 import { harnessTools } from './harness-tools.mjs';
 
 export const claudeModelId = 'claude-sonnet-5-6';
-export const thinkingLevel = 'low';
+export const openaiModelId = 'gpt-6-luna';
 const maxContinuationsWithoutAction = 3;
 const continuePlaying = 'The server has not verified a dragon kill. Continue playing from the current world state.';
 
@@ -69,12 +69,35 @@ function decisionFromRationale(rationale, reply) {
   return fallback ? { text: fallback } : undefined;
 }
 
+export async function openai(agentDir, { modelId: requestedModel = openaiModelId } = {}) {
+  const runtime = await ModelRuntime.create({
+    authPath: join(agentDir, 'auth.json'),
+    modelsPath: fileURLToPath(new URL('../deploy/models.json', import.meta.url)), refreshOnCreate: false,
+  });
+  const credential = (await runtime.listCredentials()).find(item => item.providerId === 'openai');
+  if (credential?.type !== 'oauth') throw new Error('Sign in to Pi with ChatGPT OAuth before starting a run.');
+  const model = runtime.getModel('openai', requestedModel);
+  if (model?.api !== 'openai-responses') throw new Error(`Pi does not support ${requestedModel} through OpenAI Responses.`);
+  const getAuth = runtime.getAuth.bind(runtime);
+  runtime.getAuth = async (target, options) => {
+    const resolution = await getAuth(target, options);
+    if (resolution?.source !== 'OAuth') throw new Error('Pi requires ChatGPT OAuth for every request.');
+    return resolution;
+  };
+  const stream = runtime.streamSimple.bind(runtime);
+  runtime.streamSimple = (target, context, options) => {
+    const { apiKey: _apiKey, ...request } = options ?? {};
+    return stream(target, context, { ...request, timeoutMs: Math.max(request.timeoutMs ?? 0, 30 * 60_000) });
+  };
+  return { runtime, model, thinkingLevel: 'high' };
+}
+
 const claudeBridge = fileURLToPath(import.meta.resolve('pi-claude-bridge/src/index.ts'));
 export const claudeBridgeConfig = {
   provider: { strictMcpConfig: true, userSettings: false, systemPromptPreset: false },
 };
 
-export async function claude(agentDir) {
+export async function claude(agentDir, { modelId = claudeModelId } = {}) {
   globalThis[Symbol.for('claude-bridge:activeStreamSimple')] = undefined;
   const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), refreshOnCreate: false });
   const { resourceLoader, diagnostics } = await createAgentSessionServices({
@@ -84,13 +107,18 @@ export async function claude(agentDir) {
   });
   const failure = diagnostics.find(item => item.type === 'error')?.message ?? resourceLoader.getExtensions().errors[0]?.error;
   if (failure) throw new Error(`Claude bridge did not load: ${failure}`);
-  const model = runtime.getModel('claude-bridge', claudeModelId);
-  if (!model) throw new Error(`The Claude bridge does not provide ${claudeModelId}.`);
-  return { runtime, model, extensionPaths: [claudeBridge], compactAtTokens: 300_000 };
+  const model = runtime.getModel('claude-bridge', modelId);
+  if (!model) throw new Error(`The Claude bridge does not provide ${modelId}.`);
+  return { runtime, model, thinkingLevel: 'low', extensionPaths: [claudeBridge], compactAtTokens: 300_000 };
 }
 
-export async function play({ directory, socket, agentDir, signal, record, promptText, resume = false, inference = claude }) {
-  const { runtime, model, extensionPaths, compactAtTokens } = await inference(agentDir);
+export const providers = {
+  claude: { connect: claude, modelId: claudeModelId, thinkingLevel: 'low' },
+  openai: { connect: openai, modelId: openaiModelId, thinkingLevel: 'high' },
+};
+
+export async function play({ directory, socket, agentDir, signal, record, promptText, resume = false, inference = claude, modelId }) {
+  const { runtime, model, thinkingLevel, extensionPaths = [], compactAtTokens } = await inference(agentDir, { modelId });
   const dispatcher = new Agent({ connect: { socketPath: socket } });
   let client;
   async function connectMcp() {
@@ -215,7 +243,7 @@ export async function play({ directory, socket, agentDir, signal, record, prompt
     async function playSession() {
       const tools = harnessTools(actionTools, ledger);
       const settingsManager = SettingsManager.inMemory({
-        compaction: { enabled: true, reserveTokens: model.contextWindow - compactAtTokens },
+        compaction: { enabled: true, reserveTokens: compactAtTokens ? model.contextWindow - compactAtTokens : Math.floor(model.contextWindow * 0.4) },
         cacheWarming: 'off',
       });
       const resourceLoader = new DefaultResourceLoader({

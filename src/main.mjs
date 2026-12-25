@@ -17,12 +17,12 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 
 const { claudeBridgeConfig } = await import('./pi.mjs');
 const { recoverRuns, startRun } = await import('./run.mjs');
-const claudePath = process.env.CLAUDE_PATH ?? (await exec('which', ['claude'])).stdout.trim();
 await writeFile(join(agentDir, 'claude-bridge.json'), JSON.stringify({ provider: {
-  ...claudeBridgeConfig.provider, pathToClaudeCodeExecutable: claudePath } }));
+  ...claudeBridgeConfig.provider, pathToClaudeCodeExecutable: process.env.CLAUDE_PATH } }));
 await recoverRuns(root);
 const run = startRun({
   root, agentDir, id: resumeId, resume: Boolean(resumeId), image: process.env.ACACIA_IMAGE,
+  provider: process.env.ACACIA_PROVIDER, model: process.env.ACACIA_MODEL,
   host: '127.0.0.1', viewerPort: 3177, gamePort: 25677, allowed: new Set(['127.0.0.1']),
   jar: process.env.MINECRAFT_SERVER_JAR,
 });

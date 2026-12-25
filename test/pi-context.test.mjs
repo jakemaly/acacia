@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { claude, play, gameplaySystemPrompt } from '../src/pi.mjs';
+import { claude, openai, play, providers, gameplaySystemPrompt } from '../src/pi.mjs';
 import { gameTools, gameArguments, hostileWithdrawalHint, statusContent } from '../src/game-tools.mjs';
 import { openObjectiveLedger } from '../src/objective-ledger.mjs';
 
@@ -30,6 +30,19 @@ test('only an independent hostile takeover exposes the optional defensive withdr
   assert.equal(hostileWithdrawalHint({ data: { state: 'refused', code: 'INVALID_ARGUMENTS', error } },
     { hasPolicy: true, objectiveHarness: true }), undefined);
   assert.match(hostileWithdrawalHint(response(error), { hasPolicy: true, objectiveHarness: false }), /set_survival_policy/);
+});
+
+test('each provider selects its own default model and accepts an explicit one', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'acacia-model-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'auth.json'), JSON.stringify({ openai: {
+    type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 3_600_000,
+  } }));
+  assert.equal((await openai(directory, { modelId: 'gpt-6.1-terra' })).model.id, 'gpt-6.1-terra');
+  for (const { connect, modelId, thinkingLevel } of Object.values(providers)) {
+    const selected = await connect(directory);
+    assert.deepEqual([selected.model.id, selected.thinkingLevel], [modelId, thinkingLevel]);
+  }
 });
 
 test('construction, storage and furnace modes expose separate argument sets', () => {

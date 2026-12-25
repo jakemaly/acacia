@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Agent, fetch } from 'undici';
-import { claudeModelId, play, thinkingLevel } from './pi.mjs';
+import { play, providers } from './pi.mjs';
 import { createRunNetwork } from './docker-network.mjs';
 import { createRecordingCamera } from './recording-camera.mjs';
 import { dragonEvidenceFile, readDragonFight, readSavedEndPlayer, readSavedPlayer, savedFightProof } from './dragon-proof.mjs';
@@ -260,6 +260,10 @@ export function startRun(config) {
       const [gameplay, decision] = await Promise.all(['hardcore.txt', 'decision.txt']
         .map(name => readFile(new URL(`../deploy/${name}`, import.meta.url), 'utf8')));
       const promptText = `${gameplay.trimEnd()}\n\n${decision.trim()}`;
+      const providerName = savedManifest ? savedManifest.provider ?? 'claude' : config.provider ?? 'claude';
+      const provider = providers[providerName];
+      if (!provider) throw new Error(`Unknown provider ${providerName}. Use ${Object.keys(providers).join(' or ')}.`);
+      const modelId = savedManifest?.model ?? config.model ?? provider.modelId;
       const selectedImage = savedManifest?.imageDigest || config.image || mineImage;
       const inspected = await inspectGameImage(selectedImage, { signal, onBuild: () => {
         run.detail = 'Minecraft image is missing. Building the current version automatically.';
@@ -282,7 +286,7 @@ export function startRun(config) {
         sourceCommit: labels['org.opencontainers.image.acacia-revision'],
         sourceWorkingTree: labels['org.opencontainers.image.acacia-working-tree'], sourceDigest, jarHash,
         promptSha256: createHash('sha256').update(promptText).digest('hex'),
-        hardcore: true, policy: basePolicy, model: claudeModelId, thinkingLevel,
+        hardcore: true, policy: basePolicy, provider: providerName, model: modelId, thinkingLevel: provider.thinkingLevel,
       }, null, 2));
       if (!savedManifest) await rename(join(directory, 'run.json.tmp'), join(directory, 'run.json'));
       hasManifest = true;
@@ -404,7 +408,8 @@ export function startRun(config) {
         forwards.push(await forward(config.host, config.gamePort, join(directory, 'game.sock'), config.allowed));
         signal.throwIfAborted();
         run.state = 'running';
-        agent = play({ directory, socket: mcp, agentDir: config.agentDir, signal, record, promptText, resume });
+        agent = play({ directory, socket: mcp, agentDir: config.agentDir, signal, record, promptText, resume,
+          inference: provider.connect, modelId });
         const watchConnection = minecraftConnectionWatchdog();
         const watchdog = async () => {
           while (!signal.aborted) {
