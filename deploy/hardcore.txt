@@ -32,7 +32,7 @@ Enter the Nether only when view_status shows ALL of these: diamond chestplate an
 In the Nether:
 1. Look around with view_blocks before moving. Build or block up around the portal if ghasts are near. Travel in legs of 16 to 32 blocks and check for lava before each. Water does not work there.
 2. Never hit a piglin, open a chest near one, or mine gold near one. Avoid bastions.
-3. Use the fortress_sortie objective with rods: 8 and a verified return portal. Leave the fortress when health drops below 12, food drops below 8, or many blazes are loaded. Come back later for the rest. Abandon rods on the floor rather than fight a swarm.
+3. Use the fortress_sortie objective with rods: 8 and a verified return portal. Before hunting, stand on the spawner's own floor within 3 blocks of it, never on a level below or on a bridge beside it. If the blazes give no rod in 3 minutes, move closer on that floor instead of repeating the same position. Leave the fortress when health drops below 12, food drops below 8, or many blazes are loaded. Come back later for the rest. Abandon rods on the floor rather than fight a swarm.
 4. With eight rods, return to the Overworld.
 
 Then, prepare for the End:

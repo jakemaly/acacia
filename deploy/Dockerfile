@@ -1,6 +1,7 @@
 FROM eclipse-temurin:21-jre@sha256:a80c51f2d09a3e7e00d521f1c817bbceb6b3be94109b4a784d46078099882dda AS camera-java
 FROM oven/bun:1.4.0@sha256:5ff609364c049b54eb0ff560ec96319729a972078ef2c755d758f0c6ef89c2d6
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg python3 xvfb \
+    pulseaudio pulseaudio-utils \
     libgl1-mesa-dri libglx-mesa0 libgl1 libegl1 libxrandr2 libxcursor1 libxi6 libxxf86vm1 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=camera-java /opt/java/openjdk /opt/native-camera/java

@@ -45,7 +45,6 @@ const facings = ["north", "east", "south", "west"];
 const minimumHealth = 16;
 const observationTicks = 18;
 const airborneSettlementTicks = 100;
-const fullDragonHealth = 200;
 const damageCooldownTicks = 11;
 const dyingPhase = 9;
 const landingBedRadius = 5.3;
@@ -171,7 +170,7 @@ export function createDragonBedSkill(bot: Bot) {
       const fail = (error: string) => ({ status: bedsUsed > 0 ? "partial" as const : "failed" as const, error, bed: evidence() });
       observe(() => ({ baseline: { targetId: request.entity_id, ...request.head }, checkpoint: evidence(),
         completion: { kind: "event", observed: request.one_cycle ? complete : exploded && bedGone && damaged(),
-          owes: request.one_cycle ? "Observe a full-health bed kill in the same dragon landing." : "Observe the targeted bed blast and damage to the same dragon." } }));
+          owes: request.one_cycle ? "Observe a bed kill in the same dragon landing." : "Observe the targeted bed blast and damage to the same dragon." } }));
 
       async function observeBlast(signal: AbortSignal) {
         for (;;) {
@@ -240,11 +239,10 @@ export function createDragonBedSkill(bot: Bot) {
           signal.throwIfAborted();
           capture();
           if (!loaded() || !dragon) return "The targeted dragon is no longer loaded.";
-          if (departed) return "The dragon left the original landing window before a full-health bed kill.";
+          if (departed) return "The dragon left the original landing window before a bed kill.";
           const readyHealth = entityHealth(bot, dragon);
           if (request.one_cycle && readyHealth !== null) {
-            if (bedsUsed === 0 && readyHealth !== fullDragonHealth) return "A bed one-cycle needs a dragon with 200 HP.";
-            if (readyHealth < (shots.at(-1)?.after ?? fullDragonHealth))
+            if (readyHealth < (shots.at(-1)?.after ?? 0))
               return "The dragon lost health outside a verified bed blast.";
           }
           const window = inWindow();
@@ -329,7 +327,7 @@ export function createDragonBedSkill(bot: Bot) {
           return fail("The requested bed halves must share an edge on the same level.");
         for (;;) {
           if (!released) {
-            if (departed) return fail("The dragon left the original landing window before a full-health bed kill.");
+            if (departed) return fail("The dragon left the original landing window before a bed kill.");
             const feet = bot.entity.position;
             if (request.center_stance && Math.hypot(feet.x - stance.x - 0.5, feet.z - stance.z - 0.5) > 0.17) {
               const reason = stanceBlocker(bot, stance);
@@ -342,15 +340,15 @@ export function createDragonBedSkill(bot: Bot) {
           }
           const result = await observeBlast(signal);
           if (!request.one_cycle || result.status !== "succeeded" || healthAtShot === null || healthAfter === null) return result;
-          healingObserved += healthAtShot - (shots.at(-1)?.after ?? fullDragonHealth);
+          healingObserved += healthAtShot - (shots.at(-1)?.after ?? healthAtShot);
           shots.push({ before: healthAtShot, after: healthAfter, phase: shotPhase, tick: shotTick });
           damage += healthAtShot - healthAfter;
           if (died) {
-            complete = !departed && shots[0]?.before === fullDragonHealth && damage === fullDragonHealth + healingObserved;
-            return complete ? { status: "succeeded" as const, bed: evidence() } : fail("The death did not verify a full-health kill in one landing.");
+            complete = !departed && damage === shots[0]!.before + healingObserved;
+            return complete ? { status: "succeeded" as const, bed: evidence() } : fail("The death did not verify a kill in one landing.");
           }
           if (bedsUsed >= request.max_beds) return fail("The bed limit was reached without an observed dragon death.");
-          if (departed) return fail("The dragon left the original landing window before a full-health bed kill.");
+          if (departed) return fail("The dragon left the original landing window before a bed kill.");
           released = exploded = bedGone = airborneDeath = settled = false;
           healthAtShot = healthAfter = null;
           state = "preparing";

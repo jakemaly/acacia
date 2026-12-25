@@ -321,9 +321,24 @@ function ascend(context: MovementGenerationContext, a: Approach, out: MovementCa
   }
 }
 
+const LONGEST_CLIMBABLE_COLUMN = 64;
+
+function climbableEndsOnSafeGround(context: MovementGenerationContext, x: number, topY: number, z: number): boolean {
+  let y = topY;
+  while (topY - y < LONGEST_CLIMBABLE_COLUMN && isClimbable(look(context, x, y, z))) y -= 1;
+  for (let drop = 0; drop <= context.policy.maximumDrop; drop += 1) {
+    const cell = look(context, x, y - drop, z);
+    if (isStandableTop(cell)) return isSafeSupport(cell);
+    if (cell.kind !== "loaded" || cell.traits.liquid === "lava" || cell.traits.damaging) return false;
+    if (isWater(cell)) return true;
+  }
+  return false;
+}
+
 function traverse(context: MovementGenerationContext, a: Approach, out: MovementCandidates): boolean {
   if (a.feet === NO_CELL || a.head === NO_CELL || !isSafeSupport(a.below)) return false;
   const hangingEntry = isClimbable(a.below);
+  if (hangingEntry && !climbableEndsOnSafeGround(context, a.x, a.y - 1, a.z)) return false;
   const kind = isWater(a.target)
     ? "swim"
     : canSprint(context) && !hangingEntry && sprintLookaheadClear(context, a.x, a.y, a.z, a.dx, a.dz)
@@ -521,7 +536,7 @@ function climb(context: MovementGenerationContext, out: MovementCandidates): voi
   if (!insideClimbable && !overClimbable) return;
   if (overClimbable || insideClimbable) {
     const feet = prepareCell(x, y - 1, z, context);
-    if (feet !== NO_CELL)
+    if (feet !== NO_CELL && (insideClimbable || climbableEndsOnSafeGround(context, x, y - 1, z)))
       out
         .open("climb", x, y - 1, z)
         .cell(feet)

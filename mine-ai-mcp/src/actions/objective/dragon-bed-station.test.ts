@@ -84,9 +84,11 @@ test("the native route bounds returns to the same built station after pre-shot d
       return step.value.action;
     };
     assert.equal(nextAction(), "wait_for_dragon_fountain");
+    assert.equal(nextAction(success), "wait_for_dragon_fountain");
     assert.equal(nextAction(success), "navigate");
     assert.equal(nextAction(success), "build_structure");
     for (const cell of plan.station.build.blocks) cells[`${cell.x},${cell.y},${cell.z}`] = cell.block_name;
+    assert.equal(nextAction(success), "wait_for_dragon_fountain");
     assert.equal(nextAction(success), "navigate");
     const armed = route.next(success);
     assert.ok(!armed.done);
@@ -98,12 +100,23 @@ test("the native route bounds returns to the same built station after pre-shot d
         cycle: { complete: false, bedsUsed, healthAtStart: 200, damage: 0, shots: [], closestHeadDistance: null, lastPhase: 0 } } };
     if (bedsUsed) {
       const recovery = route.next(displaced);
-      assert.ok(recovery.done, "a fired cycle cannot be restarted inside this objective");
-      assert.equal(recovery.value.blocked, displaced.error);
+      assert.ok(!recovery.done, "remaining beds are used on the next landing");
+      assert.equal(recovery.value.action, "wait_for_dragon_fountain");
+      assert.deepEqual(recovery.value.args, {});
       continue;
     }
-    for (let retry = 0; retry < 2; retry++) {
-      const recovery = route.next(displaced);
+    for (let retry = 0; retry < 40; retry++) {
+      const wait = route.next(displaced);
+      assert.ok(!wait.done);
+      assert.deepEqual(wait.value.args, { breath_clear_at: plan.station.stance });
+      if (retry === 0) {
+        route.next(success);
+        const breath = route.next({ status: "failed", error: "Breath closed the route." });
+        assert.ok(!breath.done, "a refused route waits for the breath again");
+        assert.equal(breath.value.action, "wait_for_dragon_fountain");
+        retry++;
+      }
+      const recovery = route.next(success);
       assert.ok(!recovery.done);
       assert.equal(recovery.value.action, "navigate");
       assert.deepEqual(recovery.value.args, { ...plan.station.stance, range: 0, dig: false, scaffold: false });

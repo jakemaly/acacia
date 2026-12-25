@@ -1,0 +1,54 @@
+template: ../../templates/single-action.yaml
+
+tags: [slow]
+description: >-
+  A Hardcore arrival kit starts beside the native fountain on Hard with every
+  crystal alive and endermen spawning. The one_cycle objective must build its
+  bed station, wait for the first landing and kill the full-health dragon
+  while the bot lives.
+
+world:
+  type: default
+  dimension: the_end
+  seed: "81360492"
+  difficulty: hard
+  gamerules: { doMobSpawning: true }
+
+players:
+  - name: DragonFighter
+    pos: [14.5, 61, 12.5]
+    health: 20
+    equipment:
+      head: iron_helmet
+      chest: diamond_chestplate
+      legs: diamond_leggings
+      feet: golden_boots
+      offhand: shield
+    inventory:
+      - { item: diamond_sword }
+      - { item: diamond_pickaxe }
+      - { item: white_bed, count: 12 }
+      - { item: obsidian, count: 16 }
+      - { item: cobblestone, count: 128 }
+      - { item: cooked_beef, count: 32 }
+      - { item: shield }
+      - { item: water_bucket }
+
+client:
+  command: bun
+  cwd: ../..
+  args: [client-host.ts, drivers/nether-expedition.ts]
+params:
+  idleWithinTicks: 400
+  actions:
+    - action: run_objective
+      input: { objective: { kind: dragon_fight, strategy: one_cycle } }
+      expect: { status: succeeded }
+
+goal:
+  kind: all
+  timeout: 900
+  goals:
+    - { kind: kill, target: ender_dragon }
+    - { kind: survive, who: DragonFighter, seconds: 1 }
+    - { kind: completion, who: DragonFighter }

@@ -123,7 +123,7 @@ async function recoverRecording(directory) {
     await rm(temporary, { force: true });
     await runImageTool(directory, 'ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y', '-i', '/recording/recording.part.webm',
-      '-map', '0:v:0', '-c:v', 'copy', '/recording/recording.recovery.webm',
+      '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '/recording/recording.recovery.webm',
     ]);
     const probe = await runImageTool(directory, 'ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1',

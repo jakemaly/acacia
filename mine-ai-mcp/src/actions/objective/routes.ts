@@ -1,7 +1,7 @@
 import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { dragonPhase, entityHealth, isDragonLanding, isDragonPerched } from "../../world/end-fight.js";
-import { carriedDragonBeds, oneCycleBedMinimum } from "../dragon-loadout.js";
+import { carriedAutoEdibleFood, carriedDragonBeds, oneCycleBedMinimum } from "../dragon-loadout.js";
 import { carriedCount } from "../../world/watchers/inventory-count.js";
 import type { Facts } from "../../utils/facts.js";
 import type { Position3 } from "../../utils/geometry.js";
@@ -100,6 +100,7 @@ function* fortress(bot: Bot, objective: Extract<Objective, { kind: "fortress_sor
   let issue = count() < targetRods ? yield* series(travel(objective.approach)) : null;
   const hasBlaze = () => loaded(bot, "blaze").length > 0;
   let fortress: FortressEvidence | undefined;
+  let hunted = false;
   if (!issue) {
     for (const approach of [null, ...objective.search]) {
       if (count() >= targetRods) break;
@@ -132,6 +133,7 @@ function* fortress(bot: Bot, objective: Extract<Objective, { kind: "fortress_sor
       }
       for (let round = 0; round < 3 && count() < targetRods; round++) {
         const before = count();
+        hunted = true;
         if (objective.camp_spawner) {
           issue = failure(yield command("navigate", "Return near the named spawner", { ...objective.camp_spawner, range: 3, dig: false }));
           if (issue) break;
@@ -149,6 +151,13 @@ function* fortress(bot: Bot, objective: Extract<Objective, { kind: "fortress_sor
     }
   }
   const huntBlocker = issue;
+  if (objective.search.length && !hunted && count() < targetRods && !hasBlaze() &&
+      bot.health >= 16 && carriedAutoEdibleFood(bot) >= 8) {
+    return blocked(`${huntBlocker ?? "No fortress found."} Still healthy in the Nether, so the sortie stayed here instead of returning. ` +
+      (fortress ? "Travel to the observed fortress in short legs, then start a sortie there. "
+        : "Continue from this position with a new sortie on another heading. ") + "Go back only for a concrete shortage.",
+      { rods: count(), target: targetRods, returned: false, returnPortal: objective.return_portal, ...(fortress && { fortress }) });
+  }
   issue = failure(yield {
     ...command("enter_nether_portal", "Return to the Overworld through the known portal", objective.return_portal),
     returnPortal: objective.return_portal,
@@ -269,14 +278,17 @@ function* stronghold(bot: Bot, objective: Extract<Objective, { kind: "stronghold
 }
 
 type DragonObjective = Extract<Objective, { kind: "dragon_fight" }>;
-const maximumStanceReturns = 2;
+const maximumStanceReturns = 40;
 
 function* oneCycleDragonFight(bot: Bot, manualBed: DragonObjective["bed"]): Route {
   let bed = manualBed;
   if (!bed) {
     if (bot.version !== "1.21.4") return blocked("Automatic bed cycles need Minecraft Java 1.21.4.");
     const carriedBeds = carriedDragonBeds(bot);
-    if (carriedBeds < oneCycleBedMinimum) return blocked(`Carry at least ${oneCycleBedMinimum} beds for the full-health attempt. Twelve leaves a reserve.`,
+    const observedDragon = loaded(bot, "ender_dragon")[0];
+    const dragonHealth = (observedDragon && entityHealth(bot, observedDragon)) ?? 200;
+    const bedMinimum = oneCycleBedMinimum(dragonHealth);
+    if (carriedBeds < bedMinimum) return blocked(`Carry at least ${bedMinimum} beds for a dragon at ${Math.ceil(dragonHealth)} health. Twelve leaves a reserve against a full-health dragon.`,
       { bedsCarried: carriedBeds });
     if (bot.health < 16 || bot.food < 18) return blocked("Recover at least 16 health and 18 food before approaching the one-cycle station.");
     const fountain = yield command(WAIT_FOR_FOUNTAIN, "Observe the intact exit fountain before planning the bed station", {});
@@ -285,6 +297,7 @@ function* oneCycleDragonFight(bot: Bot, manualBed: DragonObjective["bed"]): Rout
     if (plan.kind === "blocked") return blocked(plan.reason);
     const station = plan.station;
     const site = { head: { ...station.head }, foot: { ...station.foot }, stance: { ...station.stance } };
+    yield command(WAIT_FOR_FOUNTAIN, "Wait for dragon breath to leave the bed station", { breath_clear_at: site.stance });
     const approach = yield command("navigate", "Reach the observed dry approach to the fountain station", {
       ...station.approach, range: 0, dig: true, scaffold: true,
     });
@@ -300,11 +313,15 @@ function* oneCycleDragonFight(bot: Bot, manualBed: DragonObjective["bed"]): Rout
   const stationEvidence: Record<string, Facts> = !manualBed ? { bedStation: site } : {};
   const target = new Vec3(bed.stance.x, bed.stance.y, bed.stance.z);
   for (let attempt = 0; ; attempt++) {
+    if (!manualBed) yield command(WAIT_FOR_FOUNTAIN, "Wait for dragon breath to leave the bed stance", { breath_clear_at: bed.stance });
     const stance = yield command("navigate", attempt
       ? "Return to the protected stance after the survival reflex" : "Reach the protected bed stance without modifying terrain", {
       ...bed.stance, range: 0, dig: false, scaffold: false,
     });
-    if (stance.status !== "succeeded") return blocked(stance.error, stationEvidence);
+    if (stance.status !== "succeeded") {
+      if (!manualBed && attempt < maximumStanceReturns) continue;
+      return blocked(stance.error, stationEvidence);
+    }
     const dragon = loaded(bot, "ender_dragon")[0];
     if (!dragon) return blocked("A loaded dragon is required for a bed one-cycle.", stationEvidence);
     const shot = yield command(DRAGON_BED, "Chain protected bed blasts during a single landing", {
@@ -317,12 +334,13 @@ function* oneCycleDragonFight(bot: Bot, manualBed: DragonObjective["bed"]): Rout
       dragonHealthAtStart: cycle?.healthAtStart ?? null, bedDamage: cycle?.damage ?? 0, dragonDeathObserved: blast?.dragonDied ?? false,
       ...(cycle?.healingObserved ? { dragonHealingObserved: cycle.healingObserved } : {}),
       ...stationEvidence };
-    if (shot.status === "succeeded" && cycle?.complete) return done(verified);
+    if (blast?.dragonDied || (shot.status === "succeeded" && cycle?.complete)) return done(verified);
+    if (!manualBed && cycle?.bedsUsed) return yield* oneCycleDragonFight(bot, undefined);
     const feet = bot.entity.position;
     const canReturn = !manualBed && attempt < maximumStanceReturns && shot.status === "failed" && blast?.released === false && cycle?.bedsUsed === 0 &&
-      dimension(bot) === "the_end" && bot.health >= 16 && bot.food >= 18 && dragon.isValid && entityHealth(bot, dragon) === 200 &&
+      dimension(bot) === "the_end" && bot.health >= 16 && bot.food >= 18 && dragon.isValid &&
       !feet.floored().equals(target) && feet.distanceTo(target) <= 16;
-    if (!canReturn) return blocked(failure(shot) ?? "The dragon death was not verified as a full-health one-cycle.", verified);
+    if (!canReturn) return blocked(failure(shot) ?? "The dragon death was not verified.", verified);
   }
 }
 
@@ -332,6 +350,7 @@ function* dragonFight(bot: Bot, objective: DragonObjective): Route {
   if (issue) return blocked(issue);
   const autoCycle = objective.strategy === "one_cycle" || (!objective.strategy && !objective.bed && bot.game.hardcore);
   if (autoCycle || objective.bed?.one_cycle) return yield* oneCycleDragonFight(bot, objective.bed);
+  if (!loaded(bot, "ender_dragon").length && !loaded(bot, "end_crystal").length) yield command(WAIT_FOR_FOUNTAIN, "Observe the End fight before choosing a target", {});
   let crystalCount = 0;
   const skipped = new Map<number, string>();
   for (let cycles = 0; cycles < 12; cycles++) {

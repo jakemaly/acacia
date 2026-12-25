@@ -101,6 +101,104 @@ function actionAsset(call) {
   return id ? { id, kind: asset.kind } : undefined;
 }
 
+const ASSET_ROOT = 'https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/1.21.4';
+const BED_COLORS = {
+  white: '#e9ecec', light_gray: '#9d9d97', gray: '#474f52', black: '#1d1d21',
+  brown: '#835432', red: '#b02e26', orange: '#f9801d', yellow: '#fed83d',
+  lime: '#80c71f', green: '#5e7c16', cyan: '#169c9c', light_blue: '#3ab3da',
+  blue: '#3c44aa', purple: '#8932b8', magenta: '#c74ebd', pink: '#f38baa',
+};
+const ITEM_ICON_OVERRIDES = {
+  crafting_table: 'blocks/crafting_table_front.png',
+  furnace: 'blocks/furnace_front.png',
+  smoker: 'blocks/smoker_front.png',
+  blast_furnace: 'blocks/blast_furnace_front.png',
+  basalt: 'blocks/basalt_side.png',
+  polished_basalt: 'blocks/polished_basalt_side.png',
+  nether_brick_fence: 'blocks/nether_bricks.png',
+  grass_block: 'blocks/grass_block_side.png',
+  podzol: 'blocks/podzol_side.png',
+  mycelium: 'blocks/mycelium_side.png',
+  hay_block: 'blocks/hay_block_side.png',
+  tnt: 'blocks/tnt_side.png',
+  bone_block: 'blocks/bone_block_side.png',
+  quartz_block: 'blocks/quartz_block_side.png',
+  pumpkin: 'blocks/pumpkin_side.png',
+  melon: 'blocks/melon_side.png',
+  cactus: 'blocks/cactus_side.png',
+  magma_block: 'blocks/magma.png',
+  enchanting_table: 'blocks/enchanting_table_top.png',
+  anvil: 'blocks/anvil_top.png',
+  barrel: 'blocks/barrel_side.png',
+  crossbow: 'items/crossbow_standby.png',
+  compass: 'items/compass_16.png',
+  clock: 'items/clock_00.png',
+  snow_block: 'blocks/snow.png',
+  dried_kelp_block: 'blocks/dried_kelp_side.png',
+  crimson_nylium: 'blocks/crimson_nylium_side.png',
+  warped_nylium: 'blocks/warped_nylium_side.png',
+};
+
+function pixelSvgDataUri(svgBody) {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">${svgBody}</svg>`,
+  )}`;
+}
+
+function itemIconSrc(name) {
+  if (name === 'shield') {
+    return pixelSvgDataUri(
+      '<rect x="3" y="1" width="10" height="14" fill="#6b7280"/>'
+      + '<rect x="4" y="2" width="8" height="12" fill="#9c7a4c"/>'
+      + '<rect x="5" y="3" width="6" height="10" fill="#b8945f"/>'
+      + '<rect x="3" y="1" width="10" height="1" fill="#cbd5e1"/>'
+      + '<rect x="7" y="5" width="2" height="6" fill="#7c5e36"/>',
+    );
+  }
+  if (name.endsWith('_bed')) {
+    const color = BED_COLORS[name.slice(0, -4)] ?? '#b02e26';
+    return pixelSvgDataUri(
+      `<rect x="1" y="7" width="14" height="5" fill="${color}"/>`
+      + '<rect x="1" y="6" width="5" height="3" fill="#f5f5f4"/>'
+      + '<rect x="1" y="12" width="14" height="2" fill="#8b5a2b"/>'
+      + '<rect x="1" y="12" width="2" height="3" fill="#6d4320"/>'
+      + '<rect x="13" y="12" width="2" height="3" fill="#6d4320"/>',
+    );
+  }
+  if (name === 'chest' || name === 'trapped_chest' || name === 'ender_chest') {
+    const body = name === 'ender_chest' ? '#1f3b3a' : '#a87439';
+    const trim = name === 'ender_chest' ? '#0f1f21' : '#6e491f';
+    const latch = name === 'ender_chest' ? '#d4af37' : '#d6d3d1';
+    return pixelSvgDataUri(
+      `<rect x="2" y="2" width="12" height="12" fill="${trim}"/>`
+      + `<rect x="3" y="3" width="10" height="10" fill="${body}"/>`
+      + `<rect x="2" y="6" width="12" height="1" fill="${trim}"/>`
+      + `<rect x="7" y="5" width="2" height="3" fill="${latch}"/>`,
+    );
+  }
+  if (ITEM_ICON_OVERRIDES[name]) return `${ASSET_ROOT}/${ITEM_ICON_OVERRIDES[name]}`;
+  return `${ASSET_ROOT}/items/${name}.png`;
+}
+
+function attachIconFallback(image, name) {
+  if (image.src.startsWith('data:')) return;
+  const fallbacks = [
+    `${ASSET_ROOT}/blocks/${name}.png`,
+    `${ASSET_ROOT}/blocks/${name}_front.png`,
+    `${ASSET_ROOT}/blocks/${name}_side.png`,
+    `${ASSET_ROOT}/blocks/${name}_top.png`,
+  ];
+  let idx = 0;
+  image.onerror = () => {
+    if (idx < fallbacks.length) {
+      image.src = fallbacks[idx++];
+    } else {
+      image.onerror = null;
+      image.hidden = true;
+    }
+  };
+}
+
 function renderActionIcon(call) {
   const image = $('activity-icon');
   const asset = actionAsset(call);
@@ -114,19 +212,11 @@ function renderActionIcon(call) {
   const assetKey = `${asset.kind}/${asset.id}`;
   if (image.dataset.asset === assetKey) return;
   image.dataset.asset = assetKey;
-  image.dataset.fallback = '0';
   image.alt = `${asset.id.replaceAll('_', ' ')} ${asset.kind === 'blocks' ? 'block' : 'item'}`;
   image.hidden = false;
-  const root = 'https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/1.21.4';
-  const primary = `${root}/${asset.kind}/${asset.id}.png`;
-  const fallback = `${root}/${asset.kind === 'blocks' ? 'items' : 'blocks'}/${asset.id}.png`;
-  image.onerror = () => {
-    if (image.dataset.fallback === '0') {
-      image.dataset.fallback = '1';
-      image.src = fallback;
-    } else image.hidden = true;
-  };
+  const primary = itemIconSrc(asset.id);
   image.src = primary;
+  attachIconFallback(image, asset.id);
 }
 
 function renderDecision(rationale) {
@@ -205,7 +295,7 @@ function renderInventory(items) {
         ? `<span class="inventory-durability" aria-hidden="true"><span style="width:${durabilityPercent}%;background:hsl(${Math.round(durabilityPercent * 1.2)} 100% 50%)"></span></span>`
         : '';
       const count = item.count > 1 ? `<span class="inventory-count">${esc(item.count)}</span>` : '';
-      return `<span class="inventory-slot${item.held ? ' inventory-slot-held' : ''}" role="listitem" tabindex="0" aria-label="${esc(titleText)}" title="${esc(titleText)}"><img class="inventory-icon" alt="" loading="lazy" src="https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/1.21.4/items/${name}.png">${count}${durabilityBar}</span>`;
+      return `<span class="inventory-slot${item.held ? ' inventory-slot-held' : ''}" role="listitem" tabindex="0" aria-label="${esc(titleText)}" title="${esc(titleText)}"><img class="inventory-icon" alt="" loading="lazy" data-item-name="${esc(name)}" src="${esc(itemIconSrc(name))}">${count}${durabilityBar}</span>`;
     };
     const equipment = [
       [5, 'helmet'], [6, 'chest armor'], [7, 'leg armor'], [8, 'boots'], [45, 'off hand'],
@@ -216,13 +306,10 @@ function renderInventory(items) {
     list.innerHTML = stacks.map((item) => {
       const name = String(item.name).replace(/^minecraft:/, '').replace(/[^a-zA-Z0-9_]/g, '');
       const label = name.replaceAll('_', ' ');
-      return `<span class="inventory-item" role="listitem" aria-label="${esc(label)} × ${esc(item.count)}" title="${esc(label)} × ${esc(item.count)}"><img class="inventory-icon" alt="" loading="lazy" src="https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/1.21.4/items/${name}.png"><span class="inventory-item-name">${esc(label)}</span><span class="inventory-count">×${esc(item.count)}</span></span>`;
+      return `<span class="inventory-item" role="listitem" aria-label="${esc(label)} × ${esc(item.count)}" title="${esc(label)} × ${esc(item.count)}"><img class="inventory-icon" alt="" loading="lazy" data-item-name="${esc(name)}" src="${esc(itemIconSrc(name))}"><span class="inventory-item-name">${esc(label)}</span><span class="inventory-count">×${esc(item.count)}</span></span>`;
     }).join('') || '<span class="inventory-empty">Empty</span>';
   }
-  for (const image of list.querySelectorAll('img')) image.onerror = () => {
-    image.onerror = () => { image.hidden = true; };
-    image.src = image.src.replace('/items/', '/blocks/');
-  };
+  for (const image of list.querySelectorAll('img')) attachIconFallback(image, image.dataset.itemName ?? '');
 }
 
 function renderStatus() {

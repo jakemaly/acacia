@@ -26,7 +26,7 @@ export const huntMobInputSchema = z
       .union([z.boolean(), z.strictObject({ x: z.number().int().safe(), y: z.number().int().safe(), z: z.number().int().safe() })])
       .default(false)
       .describe(
-        "True remembers the closest loaded spawner. Coordinates require that exact loaded spawner and admit quarry and requested drops only within 16 blocks of it. After an absence wait return near the spawner and wait once more. Requires positive observe_for_ms. Spawner mob type and spawn eligibility are not verified; hostile defense remains unrestricted.",
+        "True remembers the closest loaded spawner. Coordinates require that exact loaded spawner. Both admit quarry and requested drops only within 16 blocks of it, so a hunt never follows quarry away. After an absence wait return near the spawner and wait once more. Requires positive observe_for_ms. Spawner mob type and spawn eligibility are not verified; hostile defense remains unrestricted.",
       ),
   })
   .refine((value) => !value.camp_spawner || value.observe_for_ms > 0, {

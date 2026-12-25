@@ -517,7 +517,8 @@ function beginHuntMob(
   const inventoryBefore = drop ? bot.inventory.count(drop.id, null) : 0;
   const ground = bot.entity.position.clone();
   const anchor = typeof request.campSpawner === "object"
-    ? new Vec3(request.campSpawner.x, request.campSpawner.y, request.campSpawner.z) : undefined;
+    ? new Vec3(request.campSpawner.x, request.campSpawner.y, request.campSpawner.z)
+    : request.campSpawner ? closestLoadedSpawner(bot) ?? undefined : undefined;
   const anchorAdmitted = !anchor || bot.blockAt(anchor)?.name === "spawner";
   const camp = request.campSpawner ? dependencies.createCamp(request.observeForMs, anchor) : null;
   const inCamp = (position: Vec3) => !anchor || position.distanceTo(anchor) <= SPAWNER_ADMISSION_RADIUS;

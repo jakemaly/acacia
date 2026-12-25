@@ -118,6 +118,7 @@ export const claudeBridgeConfig = {
 };
 
 export async function claude(agentDir, { modelId: requestedModel = claudeModelId } = {}) {
+  globalThis[Symbol.for('claude-bridge:activeStreamSimple')] = undefined;
   const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), refreshOnCreate: false });
   const { resourceLoader, diagnostics } = await createAgentSessionServices({
     cwd: agentDir, agentDir, modelRuntime: runtime, settingsManager: SettingsManager.inMemory(),

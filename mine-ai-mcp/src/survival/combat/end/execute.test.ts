@@ -505,3 +505,14 @@ test("a crystal return that the perched wings close waits for the perch to chang
   assert.equal(result.outcome, "crystal_destroyed", result.reason ?? "");
   assert.equal(f.routes(), 2);
 });
+
+test("a strafing dragon that never fires releases the perch wait with a way out", async () => {
+  const bot = Object.assign(botFixture({ dimension: "the_end", entities: { 42: dragon(1, { y: 90 }) } }, { version: "1.21.4" }),
+    { clearControlStates: () => {}, deactivateItem: () => {} });
+  using _physics = physicsEveryMillisecond(bot);
+  using observation = new PerchObservation(bot, 42);
+  const navigation = { navigate: async () => { throw new Error("A flying dragon has no melee approach"); } } as unknown as NavigationRuntime;
+  const result = await new EndCombat(bot, navigation, steady).perch(42, new AbortController().signal, observation);
+  assert.equal(result.outcome, "stopped");
+  assert.match(result.reason ?? "", /STRAFE_UNRESOLVED.*open island surface/);
+});

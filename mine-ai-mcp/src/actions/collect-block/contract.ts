@@ -24,6 +24,13 @@ export const COLLECT_BLOCK_DESCRIPTION =
 export const MAX_COLLECT_BLOCKS = 32;
 export const NON_MINEABLE_FLUIDS = new Set(["water", "lava", "bubble_column"]);
 export const MAX_EXTRA_BREAKS = 4;
+const FLINT_DROP_CHANCE = 0.1;
+const CHANCE_DROP_MARGIN = 2;
+
+export function breakBudget(requested: number, itemName?: string): number {
+  const expected = itemName === "flint" ? Math.ceil((requested + 1) * CHANCE_DROP_MARGIN / FLINT_DROP_CHANCE) : requested;
+  return expected + MAX_EXTRA_BREAKS;
+}
 
 export const HIGHLIGHT_COLOURS = {
   candidate: "#ffaa0d",

@@ -5,6 +5,7 @@ import test from "node:test";
 import { Vec3 } from "vec3";
 import { botFixture } from "../../test-support/bot.js";
 import { combatTestContext } from "../../test-support/combat.js";
+import { DEFAULT_SCAFFOLD_BLOCKS } from "../../navigation/policy.js";
 import { DEFAULT_COMBAT_POLICY } from "../policy/combat/contract.js";
 import { hideInPlace } from "./hide.js";
 import { capBlock, countCapBlocks, DRAGON_PROTECTION_BLOCKS } from "../positioning/combat/hide-blocks.js";
@@ -172,6 +173,11 @@ test("with nothing to dig and nothing to place, the failure says the bot carried
 
   assert.equal(result.kind, "failed");
   assert.match(result.error ?? "", /no block worth placing is carried/);
+});
+
+test("every block routes may bridge with, and blackstone, can also build the emergency shelter", () => {
+  for (const name of [...DEFAULT_SCAFFOLD_BLOCKS, "blackstone"])
+    assert.equal(countCapBlocks(botFixture({ items: [{ name, count: 37 }] })), 37, name);
 });
 
 test("a wall-in that cannot clear the body's overlap refuses before placing walls", async () => {

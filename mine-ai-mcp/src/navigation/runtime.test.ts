@@ -1,6 +1,6 @@
 import { exactBlockGoal } from "./goals/index.js";
 import { createMovementPolicy } from "./movements/policy.js";
-import { avoidingObservedBreath, createMovements, createNavigationRuntime } from "./runtime.js";
+import { avoidingObservedBreath, createMovements, createNavigationRuntime, penalizingObservedBreath } from "./runtime.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { botFixture } from "../test-support/bot.js";
@@ -76,6 +76,20 @@ test("a step-up whose jump rises into breath above its landing is refused", () =
     "a block lower, the jump's head stays below the cloud");
   assert.equal(movements.decideMovement?.("step_up", { x: -36, y: 77, z: 10 }, { x: -36, y: 78, z: 11 }).kind, "allowed",
     "beyond the radius a jump is free");
+});
+
+test("penalizingObservedBreath allows stepping up out of a breath-covered basin with a penalty", () => {
+  const cloud = { id: 456, x: 0, y: 63, z: 0, radius: 7 };
+  const start = { x: -1.5, y: 63, z: -0.5 };
+  const strict = avoidingObservedBreath(createMovementPolicy(), [cloud], start);
+  const fallback = penalizingObservedBreath(createMovementPolicy(), [cloud], start);
+  const world = flatWorld();
+  assert.equal(strict.decideStep(-1, 63, 0, world).kind, "prohibited", "strict mode blocks deeper breath steps");
+  const stepped = fallback.decideStep(-1, 63, 0, world);
+  assert.equal(stepped.kind, "penalized", "fallback escape penalizes breath steps instead of prohibiting them");
+  assert.ok(stepped.cost >= 25, "exposed steps carry a strong cost so A* takes the shortest exit");
+  assert.equal(fallback.decideMovement?.("step_up", { x: -2, y: 63, z: -1 }, { x: -3, y: 64, z: -1 }).kind ?? "allowed", "allowed",
+    "fallback escape allows stepping up over a 1-block rim to exit the cloud");
 });
 
 test("a route skirts spreading lava outside the cells its next update fills", async () => {

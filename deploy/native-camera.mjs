@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url';
 
 export const nativeCamera = Object.freeze({
   attachmentFilename: 'camera.attached',
-  width: 854,
-  height: 480,
-  framesPerSecond: 18,
+  width: 960,
+  height: 540,
+  framesPerSecond: 30,
 });
 
 const executable = fileURLToPath(new URL('../native-camera/native-camera.py', import.meta.url));

@@ -324,7 +324,6 @@ test("Hardcore End admission checks the full bed kit without requiring a shield,
   bot.game.hardcore = true;
   assert.equal(endRespawnProblem(bot, request, "the_end"), null);
   assert.equal(portalSupplyWarning(bot, "the_end"), null);
-  assert.match(portalSupplyWarning(bot, "the_nether")!, /0\/32 regular arrows/);
   const lostBlocks = stock[4]!;
   const controller = new AbortController();
   try {
@@ -351,6 +350,32 @@ test("Hardcore End admission checks the full bed kit without requiring a shield,
   assert.match(portalSupplyWarning(bot, "the_end")!, /0\/32 regular arrows/);
   assert.equal(portalSupplyWarning(bot, "the_end", true), null);
   assert.match(endRespawnProblem(bot, request, "the_end")!, /RESPAWN_UNKNOWN/);
+});
+
+test("Hardcore Nether admission requires worn protection and cannot be overridden", () => {
+  const items: FakeStack[] = [{ name: "bread", count: 16 }, { name: "cobblestone", count: 64 }];
+  const ready = botFixture({ items, slots: { 6: { name: "diamond_chestplate" }, 7: { name: "diamond_leggings" }, 8: { name: "golden_boots" } } });
+  ready.game.hardcore = true;
+  ready.health = 20;
+  assert.equal(portalSupplyWarning(ready, "the_nether"), null);
+  ready.health = 17.5;
+  assert.match(portalSupplyWarning(ready, "the_nether", true)!, /Health \(17\/18\)/);
+  const carriedOnly = botFixture({ items: [...items, { name: "diamond_chestplate", count: 1 }] });
+  carriedOnly.game.hardcore = true;
+  carriedOnly.health = 20;
+  assert.match(portalSupplyWarning(carriedOnly, "the_nether", true)!, /chestplate \(0\/1\).*leggings \(0\/1\).*golden boots \(0\/1\)/);
+  assert.equal(portalSupplyWarning(carriedOnly, "overworld"), null);
+});
+
+test("Hardcore End admission accepts a complete crystal kit without beds", () => {
+  const stock: FakeStack[] = [{ name: "bread", count: 24 }, { name: "arrow", count: 32 }, { name: "bow", count: 1 },
+    { name: "diamond_sword", count: 1 }, { name: "diamond_pickaxe", count: 1 }, { name: "cobblestone", count: 64 },
+    { name: "cobblestone", count: 64 }];
+  const bot = botFixture({ items: stock });
+  bot.game.hardcore = true;
+  assert.equal(portalSupplyWarning(bot, "the_end"), null);
+  stock[1]!.count = 31;
+  assert.match(portalSupplyWarning(bot, "the_end")!, /Bed kit needs: Beds.*Crystal kit needs: Regular arrows \(31\/32\)/);
 });
 
 test("personal respawn knowledge is confirmed separately from world spawn and invalidated by spawnReset", () => {

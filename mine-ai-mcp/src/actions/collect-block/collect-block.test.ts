@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Vec3 } from "vec3";
 import { collectBlockInputSchema, formatCollectBlockResult, parseCollectBlockRequest } from "./index.js";
+import { breakBudget } from "./contract.js";
 import type { Navigate, NavigationRuntime } from "../../navigation/index.js";
 import { blockReader } from "../../navigation/mineflayer/world.js";
 import { botFixture, type FakeStack } from "../../test-support/bot.js";
@@ -133,6 +134,13 @@ test("exact product refuses impossible loot before movement", async () => {
   assert.equal(result.status, "failed");
   assert.match(result.error, /COLLECT_ITEM_NOT_DROPPED.*diamond.*gravel/);
   assert.equal(result.collected.gained, 0);
+});
+
+test("a chance drop gets enough breaks to be likely while guaranteed drops keep a tight budget", () => {
+  assert.equal(breakBudget(32, "cobblestone"), 36);
+  assert.equal(breakBudget(32), 36);
+  assert.ok(0.9 ** breakBudget(1, "flint") < 0.02);
+  assert.ok(breakBudget(8, "flint") >= 160);
 });
 
 test("only flint gained during a flint request can satisfy the requested product", async () => {

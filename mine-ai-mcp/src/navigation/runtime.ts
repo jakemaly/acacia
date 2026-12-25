@@ -63,6 +63,27 @@ export function avoidingObservedBreath(movements: MovementPolicy, clouds: readon
   };
 }
 
+export function penalizingObservedBreath(movements: MovementPolicy, clouds: readonly DragonCloud[], start: Position3): MovementPolicy {
+  const initialExposure = new Map(clouds.map((c) => [c.id, cloudExposure(c, start)]));
+  const deeper = (feet: Position3, clearance = 0) =>
+    clouds.some((cloud) => cloudExposure(cloud, feet, clearance) > (initialExposure.get(cloud.id) ?? 0));
+  return {
+    ...movements,
+    get scaffold() {
+      return movements.scaffold;
+    },
+    decideStep(x, y, z, view) {
+      const base = movements.decideStep(x, y, z, view);
+      if (base.kind === "prohibited") return base;
+      if (deeper({ x: x + 0.5, y, z: z + 0.5 })) {
+        const prior = base.kind === "penalized" ? base.cost : 0;
+        return { kind: "penalized", reason: "Observed dragon breath during escape", cost: prior + 25 };
+      }
+      return base;
+    },
+  };
+}
+
 export function createNavigationRuntime(bot: Bot): NavigationRuntime {
   const world = new MineflayerWorldView(bot);
   const diving = new Diving(bot, world, (state) => telemetry.emit({ kind: "dive", runId: "dive", atMs: Date.now(), state }));
@@ -155,7 +176,11 @@ export function createNavigationRuntime(bot: Bot): NavigationRuntime {
         const clouds = readDragonCloudHazards(bot);
         const start = bot.entity.position.floored().offset(0.5, 0, 0.5);
         const movements: MovementPolicy =
-          clouds.length === 0 ? options.movements : avoidingObservedBreath(options.movements, clouds, start);
+          clouds.length === 0
+            ? options.movements
+            : options.allowBreathEscape
+              ? penalizingObservedBreath(options.movements, clouds, start)
+              : avoidingObservedBreath(options.movements, clouds, start);
         const changed = new AbortController();
         const known = new Map(clouds.map((c) => [c.id, c.radius]));
         const watchClouds = () => {

@@ -17,7 +17,7 @@ export const RUN_OBJECTIVE = "run_objective" as const;
 export const RUN_OBJECTIVE_DESCRIPTION =
   "Complete one medium Minecraft objective while keeping the body and survival controller active. " +
   "Use journey for multiple observed waypoints; prepare for a workstation, resource batches, cooking, and equipment; mine for an expedition with an optional return; " +
-  "build for construction; nether_portal to build and light a known frame or enter an existing lit portal from the Overworld or Nether; fortress_sortie to scout for fortress evidence, collect blaze rods, and return; " +
+  "build for construction; nether_portal to build and light a known frame or enter an existing lit portal from the Overworld or Nether; fortress_sortie to scout for fortress evidence, collect blaze rods, and return, or stay in the Nether to continue on another heading when a healthy search finds no fortress; " +
   `pearls for sheltered Enderman hunting within ${ENDERMAN_HUNT_RADIUS} blocks in 3D of the planned shelter, with up to two short walk-only relocations to observed building sites; ` +
   "stronghold for Eye-of-Ender search and optional activation/entry; dragon_fight builds and runs a bed one-cycle by default in Hardcore, with an explicit conventional strategy for crystal, bow, and perch combat. " +
   "Coordinates must be observed or known. On partial work or failure, change approach using the verified blocker and live state. " +
@@ -33,7 +33,7 @@ export const dragonBedShape = {
   foot: cell.describe("Adjacent same-level bed foot; it must be reachable from the stance."),
   stance: cell.describe("Feet cell with obsidian or bedrock footing and full blast cover, with a reachable bed half."),
   wait_for_ticks: z.number().int().min(1).max(7200).default(320).describe("Maximum ticks to wait for a protected shot window."),
-  one_cycle: z.boolean().default(false).describe("Try to kill a full-health dragon with beds during one landing and departure. Ends without conventional fallback."),
+  one_cycle: z.boolean().default(false).describe("Try to kill the dragon with beds during one landing and departure. Ends without conventional fallback."),
   max_beds: z.number().int().min(1).max(12).default(8).describe("Maximum bed detonations in one_cycle mode."),
 };
 
@@ -67,10 +67,10 @@ export const objectiveSchema = z.discriminatedUnion("kind", [
     allow_distant_respawn: z.boolean().default(false) }).refine(value => !value.enter || value.activate,
     "Enter requires checking and activating the frame."),
   z.strictObject({ kind: z.literal("dragon_fight"), approach: waypoints.optional(),
-    strategy: z.enum(["one_cycle", "conventional"]).optional().describe("One-cycle builds a protected bed station beside the observed exit fountain and uses beds on a 200 HP dragon in one landing. It leaves crystals intact. Defaults to one_cycle in Hardcore when no manual bed is given."),
+    strategy: z.enum(["one_cycle", "conventional"]).optional().describe("One-cycle builds a protected bed station beside the observed exit fountain and chains beds during each landing until the dragon dies or the beds run out. It leaves crystals intact. Defaults to one_cycle in Hardcore when no manual bed is given."),
     rounds: z.number().int().min(1).max(8).default(4),
     crystal_weapon: z.enum(["auto", "bow", "melee"]).default("auto"),
-    crystal_approach: z.enum(["staircase", "pillar"]).default("staircase"),
+    crystal_approach: z.enum(["staircase", "pillar"]).default("pillar"),
     bed: z.strictObject(dragonBedShape).optional().describe("Manual protected bed setup using observed cells. Omit to let the one_cycle strategy build its own.") })
     .refine(value => !(value.strategy === "one_cycle" && value.bed), "Omit bed for an automatic one-cycle; use bed.one_cycle for a manual station.")
     .refine(value => !(value.strategy === "conventional" && value.bed?.one_cycle), "Omit strategy for a manual bed one-cycle."),

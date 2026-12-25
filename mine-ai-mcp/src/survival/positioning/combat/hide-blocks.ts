@@ -8,6 +8,8 @@ const HIDE_CAP_BLOCKS: readonly string[] = [
   "cobbled_deepslate",
   "end_stone",
   "stone",
+  "blackstone",
+  "basalt",
   "netherrack",
   "oak_planks",
   "spruce_planks",

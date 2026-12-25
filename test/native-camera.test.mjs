@@ -11,12 +11,12 @@ test('native camera starts its supervisor with the recording defaults and stops 
   });
   assert.equal(recorder, child);
   assert.equal(nativeCamera.attachmentFilename, 'camera.attached');
-  assert.deepEqual([nativeCamera.width, nativeCamera.height, nativeCamera.framesPerSecond], [854, 480, 18]);
+  assert.deepEqual([nativeCamera.width, nativeCamera.height, nativeCamera.framesPerSecond], [960, 540, 30]);
   const [program, args, options] = launches[0];
   assert.equal(program, 'python3');
   assert.match(args[0], /\/native-camera\/native-camera\.py$/);
-  assert.deepEqual(args.slice(1), ['--output', '/recording/recording.part.webm', '--width', '854',
-    '--height', '480', '--fps', '18']);
+  assert.deepEqual(args.slice(1), ['--output', '/recording/recording.part.webm', '--width', '960',
+    '--height', '540', '--fps', '30']);
   assert.deepEqual(options.stdio, ['ignore', 'ignore', 'pipe']);
   await recorder.stopCapture();
   assert.deepEqual(signals, ['SIGTERM']);

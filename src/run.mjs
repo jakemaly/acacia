@@ -298,7 +298,7 @@ export function startRun(config) {
     const common = [
       '--rm', '--pull=never', '--init', '--user', `${process.getuid()}:${process.getgid()}`,
       '--label', label, '--network', network, '--cap-drop=ALL', '--security-opt', 'no-new-privileges',
-      '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=128m',
+      '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     ];
     let server, serverExit, mineExit, agent, networkCreated, hasManifest, proof, stopped = false, savedManifest;
     let ready = false;
@@ -500,7 +500,7 @@ export function startRun(config) {
         }
       }
       ({ done: mineExit } = launch('mine-ai', [
-        ...common, '--name', mineName, '--memory', '3g', '--cpus', '2', '--pids-limit', '512',
+        ...common, '--name', mineName, '--memory', '4g', '--cpus', '4', '--pids-limit', '512',
         '-v', `${data}:/data:rw`, '-v', `${recording}:/recording:rw`, '-v', `${sockets}:/sockets:rw`,
         '-e', 'HOME=/data', '-e', `MINECRAFT_BOT=${bot}`, '-e', 'MINE_AI_RECORDING_DIR=/recording',
         ...(camera ? ['-e', `MINE_AI_CAMERA_NAME=${cameraName}`] : []),

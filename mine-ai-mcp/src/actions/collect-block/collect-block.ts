@@ -26,7 +26,7 @@ import {
   cellLabel,
   decimal,
   HIGHLIGHT_COLOURS,
-  MAX_EXTRA_BREAKS,
+  breakBudget,
   outcomes,
   parseCollectBlockRequest,
   COLLECT_BLOCK,
@@ -231,7 +231,7 @@ function beginCollectBlock(
         movements,
         castSearchRadius: LOADED_SEARCH_RADIUS,
         explore: exactCell === null,
-        maximumBreaks: Math.max(0, request.requested + MAX_EXTRA_BREAKS - broken.length),
+        maximumBreaks: Math.max(0, breakBudget(request.requested, request.itemName) - broken.length),
         signal: AbortSignal.any([...(context.signal ? [context.signal] : []), capacity.signal]),
         ...(request.onToolLoss === "stop" && { stopSignal: toolLoss.signal }),
         onTargets: (targets) => {
