@@ -1,4 +1,8 @@
 # Acacia
+Read how Acacia became the first open-source (third in the world) agent to beat Minecraft Hardcore [here :)](https://www.jakemaly.me/writing/acacia.html)
+
+https://github.com/user-attachments/assets/20d70f1c-b300-441d-9271-a638bbf14143
+
 
 ## Requirements
 
